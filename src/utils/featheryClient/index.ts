@@ -295,11 +295,22 @@ export default class FeatheryClient extends IntegrationClient {
     );
   }
 
+  // Form loads and submissions name the ecosystem they're served from
+  private ecosystemParams(): Record<string, string> {
+    const { ecosystem } = initInfo();
+    return ecosystem ? { ecosystem } : {};
+  }
+
+  private withEcosystem(url: string) {
+    const params = this.ecosystemParams();
+    return params.ecosystem ? `${url}?${encodeGetParams(params)}` : url;
+  }
+
   async _submitJSONData(servars: any, stepKey: string, noComplete: boolean) {
     if (servars.length === 0) return Promise.resolve();
 
     const { userId, collaboratorId } = initInfo();
-    const url = `${API_URL}panel/step/submit/v3/`;
+    const url = this.withEcosystem(`${API_URL}panel/step/submit/v3/`);
     const data: Record<string, any> = {
       fuser_key: userId,
       step_key: stepKey,
@@ -700,7 +711,8 @@ export default class FeatheryClient extends IntegrationClient {
     const params = encodeGetParams({
       form_key: this.formKey,
       draft: this.draft,
-      theme
+      theme,
+      ...this.ecosystemParams()
     });
     const baseURL = this.bypassCDN ? API_URL : CDN_URL;
     const url = `${baseURL}panel/v20/?${params}`;
@@ -1400,7 +1412,7 @@ export default class FeatheryClient extends IntegrationClient {
 
     const { userId, collaboratorId } = initInfo();
 
-    const url = `${API_URL}event/`;
+    const url = this.withEcosystem(`${API_URL}event/`);
     const data: Record<string, any> = {
       form_key: this.formKey,
       ...eventData,

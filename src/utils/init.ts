@@ -62,6 +62,9 @@ type InitOptions = {
   // style tag the SDK injects, including those inside custom component
   // iframes, so forms render under a strict CSP without 'unsafe-inline'.
   cspNonce?: string;
+  // Ecosystem (id or name, e.g. 'Staging') to serve forms from. Live when
+  // unset; any other ecosystem needs a test environment SDK key.
+  ecosystem?: string;
   _enterpriseRegion?: string;
   _localBackendUrl?: string;
 };
@@ -132,6 +135,7 @@ const initState: InitState = {
   isTestEnv: false,
   initNoSave: false,
   theme: '',
+  ecosystem: '',
   region: '',
   completedSteps: new Set(),
   completedStepsLoaded: new Set(),
@@ -181,6 +185,7 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
   if (options.noSave) initState.initNoSave = true;
   if (options.userTracking) initState.userTracking = options.userTracking;
   if (options.theme) initState.theme = options.theme;
+  if (options.ecosystem) initState.ecosystem = options.ecosystem;
   if (options.collaboratorId) initState.collaboratorId = options.collaboratorId;
   if (options.linkToken) initState.linkToken = options.linkToken;
   if (options.collaboratorReview)
