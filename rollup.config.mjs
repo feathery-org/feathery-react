@@ -132,6 +132,16 @@ export default {
         ]
       },
       declaration: false
+    }),
+    // Consumer bundles have no `process`, so bake in the backend for local builds.
+    // Runs after TypeScript so the inlined literal isn't type-checked.
+    replace({
+      preventAssignment: true,
+      values: {
+        'process.env.BACKEND_ENV': JSON.stringify(
+          process.env.BACKEND_ENV || 'production'
+        )
+      }
     })
   ]
 };
