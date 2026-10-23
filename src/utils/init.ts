@@ -65,6 +65,10 @@ type InitOptions = {
   // Ecosystem (id or name, e.g. 'Staging') to serve forms from. Live when
   // unset; any other ecosystem needs a test environment SDK key.
   ecosystem?: string;
+  // Draft loads show this account's (Account.key) personal draft, or its Robin
+  // conversation's draft when _robinThread names one
+  _draftAuthor?: string;
+  _robinThread?: string;
   _enterpriseRegion?: string;
   _localBackendUrl?: string;
 };
@@ -186,6 +190,8 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
   if (options.userTracking) initState.userTracking = options.userTracking;
   if (options.theme) initState.theme = options.theme;
   if (options.ecosystem) initState.ecosystem = options.ecosystem;
+  if (options._draftAuthor) initState._draftAuthor = options._draftAuthor;
+  if (options._robinThread) initState._robinThread = options._robinThread;
   if (options.collaboratorId) initState.collaboratorId = options.collaboratorId;
   if (options.linkToken) initState.linkToken = options.linkToken;
   if (options.collaboratorReview)

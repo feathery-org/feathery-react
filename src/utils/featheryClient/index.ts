@@ -301,6 +301,17 @@ export default class FeatheryClient extends IntegrationClient {
     return ecosystem ? { ecosystem } : {};
   }
 
+  // Whose draft a draft load overlays; the backend shows none on a versioned
+  // form without an author
+  private draftParams(): Record<string, string> {
+    if (!this.draft) return {};
+    const { _draftAuthor, _robinThread } = initInfo();
+    const params: Record<string, string> = {};
+    if (_draftAuthor) params.draft_author = _draftAuthor;
+    if (_robinThread) params.robin_thread = _robinThread;
+    return params;
+  }
+
   private withEcosystem(url: string) {
     const params = this.ecosystemParams();
     return params.ecosystem ? `${url}?${encodeGetParams(params)}` : url;
@@ -711,6 +722,7 @@ export default class FeatheryClient extends IntegrationClient {
     const params = encodeGetParams({
       form_key: this.formKey,
       draft: this.draft,
+      ...this.draftParams(),
       theme,
       ...this.ecosystemParams()
     });
@@ -849,6 +861,7 @@ export default class FeatheryClient extends IntegrationClient {
     let params: Record<string, any> = {
       form_key: this.formKey,
       draft: this.draft,
+      ...this.draftParams(),
       override: overrideUserId,
       // This version reads a null in file_values as an empty repeat row.
       // Versions before it map over the array dereferencing `.url`, so the
