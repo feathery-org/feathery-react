@@ -305,11 +305,8 @@ export default class FeatheryClient extends IntegrationClient {
   // form without an author
   private draftParams(): Record<string, string> {
     if (!this.draft) return {};
-    const { _draftAuthor, _robinThread } = initInfo();
-    const params: Record<string, string> = {};
-    if (_draftAuthor) params.draft_author = _draftAuthor;
-    if (_robinThread) params.robin_thread = _robinThread;
-    return params;
+    const { _draftAuthor } = initInfo();
+    return _draftAuthor ? { draft_author: _draftAuthor } : {};
   }
 
   private withEcosystem(url: string) {
