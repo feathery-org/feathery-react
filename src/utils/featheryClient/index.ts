@@ -295,19 +295,23 @@ export default class FeatheryClient extends IntegrationClient {
     );
   }
 
-  // Whose draft a draft load overlays; the backend shows none on a versioned
-  // form without an author
-  private draftParams(): Record<string, string> {
-    if (!this.draft) return {};
-    const { _draftAuthor } = initInfo();
-    return _draftAuthor ? { draft_author: _draftAuthor } : {};
+  // Form runtime requests name the release they're served from, so the
+  // backend resolves that release's content, field keys and rule ids
+  private releaseParams(): Record<string, string> {
+    const { release } = initInfo();
+    return release ? { release } : {};
+  }
+
+  private withRelease(url: string) {
+    const params = this.releaseParams();
+    return params.release ? `${url}?${encodeGetParams(params)}` : url;
   }
 
   async _submitJSONData(servars: any, stepKey: string, noComplete: boolean) {
     if (servars.length === 0) return Promise.resolve();
 
     const { userId, collaboratorId } = initInfo();
-    const url = `${API_URL}panel/step/submit/v3/`;
+    const url = this.withRelease(`${API_URL}panel/step/submit/v3/`);
     const data: Record<string, any> = {
       fuser_key: userId,
       step_key: stepKey,
@@ -429,7 +433,7 @@ export default class FeatheryClient extends IntegrationClient {
 
   async _submitFileData(servar: any, stepKey: string) {
     const { userId } = initInfo();
-    const url = `${API_URL}panel/step/submit/file/${userId}/`;
+    const url = this.withRelease(`${API_URL}panel/step/submit/file/${userId}/`);
 
     const formData = new FormData();
     const fileValue = await this._getFileValue(servar);
@@ -588,7 +592,7 @@ export default class FeatheryClient extends IntegrationClient {
       merge,
       ...(oldUserId ? { fuser_key: oldUserId } : {})
     };
-    const url = `${API_URL}fuser/update_key/`;
+    const url = this.withRelease(`${API_URL}fuser/update_key/`);
     const options = {
       headers: { 'Content-Type': 'application/json' },
       method: 'PATCH',
@@ -708,8 +712,8 @@ export default class FeatheryClient extends IntegrationClient {
     const params = encodeGetParams({
       form_key: this.formKey,
       draft: this.draft,
-      ...this.draftParams(),
-      theme
+      theme,
+      ...this.releaseParams()
     });
     const baseURL = this.bypassCDN ? API_URL : CDN_URL;
     const url = `${baseURL}panel/v20/?${params}`;
@@ -765,7 +769,8 @@ export default class FeatheryClient extends IntegrationClient {
 
     let params: Record<string, any> = {
       form_key: this.formKey,
-      override: overrideUserId
+      override: overrideUserId,
+      ...this.releaseParams()
     };
     if (userId) params.fuser_key = userId;
     if (collaboratorId) params.collaborator_user = collaboratorId;
@@ -846,12 +851,12 @@ export default class FeatheryClient extends IntegrationClient {
     let params: Record<string, any> = {
       form_key: this.formKey,
       draft: this.draft,
-      ...this.draftParams(),
       override: overrideUserId,
       // This version reads a null in file_values as an empty repeat row.
       // Versions before it map over the array dereferencing `.url`, so the
       // backend holds the dense shape back until a client asks like this.
-      repeat_holes: 'true'
+      repeat_holes: 'true',
+      ...this.releaseParams()
     };
     if (userId) params.fuser_key = userId;
     if (collaboratorId) params.collaborator_user = collaboratorId;
@@ -1016,7 +1021,7 @@ export default class FeatheryClient extends IntegrationClient {
       repeat_holes: true,
       ...(userId ? { fuser_key: userId } : {})
     };
-    const url = `${API_URL}panel/update_auth/v3/`;
+    const url = this.withRelease(`${API_URL}panel/update_auth/v3/`);
     const options = {
       headers: { 'Content-Type': 'application/json' },
       method: 'PATCH',
@@ -1090,7 +1095,7 @@ export default class FeatheryClient extends IntegrationClient {
       this.pendingRepeatedFileKeys = new Set();
 
       const { userId } = initInfo();
-      const url = `${API_URL}panel/custom/submit/v3/`;
+      const url = this.withRelease(`${API_URL}panel/custom/submit/v3/`);
 
       const jsonKeyVals: Record<string, any> = {};
       const formData = new FormData();
@@ -1410,7 +1415,7 @@ export default class FeatheryClient extends IntegrationClient {
 
     const { userId, collaboratorId } = initInfo();
 
-    const url = `${API_URL}event/`;
+    const url = this.withRelease(`${API_URL}event/`);
     const data: Record<string, any> = {
       form_key: this.formKey,
       ...eventData,
@@ -1494,7 +1499,7 @@ export default class FeatheryClient extends IntegrationClient {
     };
     if (collaboratorId) data.collaborator_id = collaboratorId;
 
-    const url = `${API_URL}panel/logic-rule/execute/`;
+    const url = this.withRelease(`${API_URL}panel/logic-rule/execute/`);
     const options = {
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
@@ -1751,7 +1756,7 @@ export default class FeatheryClient extends IntegrationClient {
     await initFormsPromise;
     const { userId } = initInfo();
     if (!userId) return;
-    const url = `${API_URL}panel/step/submit/file/${userId}/`;
+    const url = this.withRelease(`${API_URL}panel/step/submit/file/${userId}/`);
     await Promise.all(
       fieldKeys.map((key) =>
         this.offlineRequestHandler.resetRetryAttemptsByUrl(url, {

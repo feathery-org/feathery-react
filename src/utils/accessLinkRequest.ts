@@ -37,6 +37,8 @@ const isLinkGatedRequest = (url: any): url is string => {
 const COLLABORATOR_HEADER = 'X-Feathery-Collaborator';
 // Review mode reopens a completed role; the backend refuses its writes without it
 const COLLABORATOR_REVIEW_HEADER = 'X-Feathery-Collaborator-Review';
+// Release the form is served from, for requests that can't take a query param
+const RELEASE_HEADER = 'X-Feathery-Release';
 
 /**
  * The credentials a request to `url` should carry so the backend can resolve a
@@ -44,7 +46,8 @@ const COLLABORATOR_REVIEW_HEADER = 'X-Feathery-Collaborator-Review';
  * access link and the collaborator id are independent of each other: a link
  * without a collaborator is the ordinary case, a collaborator without a link is
  * everyone invited after the first, and both together is a link that opened a
- * collaborative submission.
+ * collaborative submission. The release the form is served from rides along,
+ * so connector, hub and extraction calls resolve that release too.
  *
  * This is the whole contract client-utils' header provider needs, so it is
  * registered there as one call; `withLinkRequestHeaders` is the SDK-side caller
@@ -65,6 +68,7 @@ export const linkHeadersForUrl = (
   if (initState.collaboratorId)
     headers[COLLABORATOR_HEADER] = initState.collaboratorId;
   if (initState.collaboratorReview) headers[COLLABORATOR_REVIEW_HEADER] = '1';
+  if (initState.release) headers[RELEASE_HEADER] = initState.release;
 
   return Object.keys(headers).length ? headers : undefined;
 };

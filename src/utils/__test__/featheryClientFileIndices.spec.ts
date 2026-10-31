@@ -8,22 +8,34 @@ import FeatheryClient from '../featheryClient';
 // module from here would be circular. Stub it with the same mutable stores the
 // client reads. babel-plugin-jest-hoist lifts this above the import, and the
 // factory owns the stores because that hoist also clears any const.
-jest.mock('../init', () => ({
-  initInfo: () => ({ sdkKey: 'key', userId: 'user' }),
-  initFormsPromise: Promise.resolve(),
-  initState: { defaultErrors: {}, language: '', formSessions: {} },
-  fieldValues: {},
-  filePathMap: {},
-  fileDeduplicationCount: {},
-  fileRetryStatus: {},
-  restoredFileKeys: new Set(),
-  setFieldValues: () => {},
-  markStepCompleted: () => {},
-  registerKnownFieldKeys: () => {},
-  registerTextVariableFields: () => {}
-}));
+jest.mock('../init', () => {
+  const initState: Record<string, any> = {
+    defaultErrors: {},
+    language: '',
+    formSessions: {}
+  };
+  return {
+    initInfo: () => ({
+      sdkKey: 'key',
+      userId: 'user',
+      formSchemas: {},
+      release: initState.release
+    }),
+    initFormsPromise: Promise.resolve(),
+    initState,
+    fieldValues: {},
+    filePathMap: {},
+    fileDeduplicationCount: {},
+    fileRetryStatus: {},
+    restoredFileKeys: new Set(),
+    setFieldValues: () => {},
+    markStepCompleted: () => {},
+    registerKnownFieldKeys: () => {},
+    registerTextVariableFields: () => {}
+  };
+});
 
-const { fieldValues, filePathMap, fileDeduplicationCount } =
+const { fieldValues, filePathMap, fileDeduplicationCount, initState } =
   jest.requireMock('../init');
 
 const servar = { key: 'f', type: 'file_upload', repeated: true };
@@ -49,7 +61,26 @@ beforeEach(() => {
   Object.keys(fileDeduplicationCount).forEach(
     (k) => delete fileDeduplicationCount[k]
   );
+  delete initState.release;
   jest.restoreAllMocks();
+});
+
+describe('release on form runtime requests', () => {
+  it('names the release on the CDN form load and a step submit', async () => {
+    initState.release = 'Staging';
+    const client = newClient();
+    client._fetch.mockResolvedValue(undefined);
+    await client.fetchCacheForm();
+    await client._submitJSONData([{ key: 'k', checkbox: true }], 'step');
+
+    const [loadUrl, submitUrl] = client._fetch.mock.calls.map((c: any) => c[0]);
+    expect(loadUrl).toMatch(/panel\/v20\/\?.*release=Staging/);
+    expect(submitUrl).toMatch(/panel\/step\/submit\/v3\/\?release=Staging$/);
+
+    delete initState.release;
+    await client._submitJSONData([{ key: 'k', checkbox: true }], 'step');
+    expect(client._fetch.mock.calls[2][0]).toMatch(/submit\/v3\/$/);
+  });
 });
 
 describe('repeatable file upload wire format', () => {
@@ -116,10 +147,14 @@ describe('repeatable file upload wire format', () => {
 
   it('sends the repeat index of an uploaded file', async () => {
     const file = new Blob(['x']);
+    initState.release = 'staging';
     const client = newClient();
     await client._submitFileData(
       { ...servar, file_upload: [null, null, Promise.resolve(file)] },
       'step'
+    );
+    expect(client._fetch.mock.calls[0][0]).toMatch(
+      /submit\/file\/user\/\?release=staging$/
     );
     const body = bodyOf(client);
     expect(body.get('__feathery_sdk_version')).toBe('0.0.0-test');
@@ -136,6 +171,7 @@ describe('repeatable file upload wire format', () => {
       { ...servar, file_upload: [Promise.resolve(new Blob(['x'])), 'ignored'] },
       'step'
     );
+    expect(client._fetch.mock.calls[0][0]).toMatch(/submit\/file\/user\/$/);
     const body = bodyOf(client);
     expect(indicesOf(body)).toBe(
       JSON.stringify({ f: { keep: [1], new: [0], length: 2 } })

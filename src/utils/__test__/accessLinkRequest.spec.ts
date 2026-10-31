@@ -19,7 +19,8 @@ jest.mock('../init', () => ({
     linkToken: '',
     linkSecret: '',
     collaboratorId: '',
-    collaboratorReview: ''
+    collaboratorReview: '',
+    release: ''
   }
 }));
 
@@ -46,6 +47,7 @@ beforeEach(() => {
   setEnvironment(US_PRODUCTION);
   openedWithLink('');
   actingAsCollaborator('');
+  initState.release = '';
 });
 
 describe('the credentials a gated request carries', () => {
@@ -69,6 +71,13 @@ describe('the credentials a gated request carries', () => {
       'X-Feathery-Link': 'tok.secret',
       'X-Feathery-Collaborator': 'collab'
     });
+
+    initState.release = 'Staging';
+    expect(linkHeadersForUrl(sessionUrl())).toEqual({
+      'X-Feathery-Link': 'tok.secret',
+      'X-Feathery-Collaborator': 'collab',
+      'X-Feathery-Release': 'Staging'
+    });
   });
 
   it('marks a review so the backend lets it reopen a completed role', () => {
@@ -86,6 +95,7 @@ describe('the credentials a gated request carries', () => {
 
   it('keeps the collaborator id off a host the backend does not gate', () => {
     actingAsCollaborator('collab');
+    initState.release = 'Staging';
 
     expect(linkHeadersForUrl(getCdnUrl())).toBeUndefined();
   });
