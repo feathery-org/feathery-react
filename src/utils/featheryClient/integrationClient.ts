@@ -55,6 +55,7 @@ import {
   signsViaDocusign
 } from '../document';
 import { withLinkRequestHeaders } from '../accessLinkRequest';
+import { trackRequest } from '../networkDebug';
 
 export type ReviewSignerExclusion = {
   email: string;
@@ -277,7 +278,9 @@ export default class IntegrationClient {
       return Promise.resolve(undefined);
     }
     const requestOptions = withLinkRequestHeaders(url, options);
-    return apiFetch(sdkKey, url, requestOptions, parseResponse).catch((e) => {
+    return trackRequest(url, requestOptions, () =>
+      apiFetch(sdkKey, url, requestOptions, parseResponse)
+    ).catch((e) => {
       if (e instanceof FormConflictError) {
         handleFormConflict();
         return;
