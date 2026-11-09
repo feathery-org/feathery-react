@@ -316,7 +316,6 @@ import {
   PRINT_LOAD_ERROR
 } from '../utils/reviewPrint';
 
-
 // Long enough to batch signature strokes and files picked one after another
 const FILE_AUTOSAVE_DELAY_MS = 1000;
 
