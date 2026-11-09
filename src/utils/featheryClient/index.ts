@@ -206,6 +206,11 @@ export default class FeatheryClient extends IntegrationClient {
    */
   debouncedSubmitCustom: DebouncedFunc<(override: boolean) => Promise<void>>;
   customSubmitInFlight: Record<string, any>;
+  // Set by the form when its autosave setting is on
+  autosaveEnabled = false;
+  // The latest autosave upload of each file field, so uploads of one field
+  // land in order and the step submit waits for them
+  private fileAutosaves: Record<string, Promise<unknown>> = {};
   // A Robin form-fill driver's session, whose saves and events never complete
   // the form
   formFill: boolean;
@@ -1246,8 +1251,12 @@ export default class FeatheryClient extends IntegrationClient {
         );
       const answerRequests = [
         this._submitJSONData(jsonServars, step.key, hasNext),
+        // An autosave upload of the same field finishes first, so the step's
+        // upload is deduped against it rather than racing it
         ...fileServars.map((servar: any) =>
-          this._submitFileData(servar, step.key)
+          this._afterFileAutosave(servar.key).then(() =>
+            this._submitFileData(servar, step.key)
+          )
         )
       ];
       answersStarted = true;
@@ -1299,6 +1308,36 @@ export default class FeatheryClient extends IntegrationClient {
     this.submissionResults.set(submission, Promise.allSettled(tasks));
     this.submitQueue = submission;
     return submission;
+  }
+
+  // Uploads autosaved files one at a time per field. Kept out of submitQueue,
+  // so a failed background upload doesn't fail the step's events
+  autosaveFiles(fileEntries: { servar: any; stepKey: string }[]) {
+    if (this.draft || this.getNoSave()) return Promise.resolve();
+    return Promise.all(
+      fileEntries.map(({ servar, stepKey }) => {
+        const upload = this._afterFileAutosave(servar.key).then(() =>
+          this._submitFileData(servar, stepKey)
+        );
+        this.fileAutosaves[servar.key] = upload;
+        return upload;
+      })
+    );
+  }
+
+  _afterFileAutosave(fieldKey: string) {
+    return (this.fileAutosaves[fieldKey] ?? Promise.resolve()).catch(
+      () => undefined
+    );
+  }
+
+  // Withdraws an autosaved value not sent yet, unless something newer replaced it
+  discardPendingCustomField(fieldKey: string, value: unknown) {
+    if (
+      fieldKey in this.pendingCustomFieldUpdates &&
+      this.pendingCustomFieldUpdates[fieldKey] === value
+    )
+      delete this.pendingCustomFieldUpdates[fieldKey];
   }
 
   async registerEvent(eventData: any) {
