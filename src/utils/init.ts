@@ -150,6 +150,12 @@ export const fileRetryStatus: Record<string, boolean> = {};
 // File fields whose values were restored from the server, not uploaded here
 export const restoredFileKeys = new Set<string>();
 
+// Scoped by release so a visitor moving between releases gets a fresh user id.
+function userIdCookieKey(sdkKey: string) {
+  const base = `feathery-user-id-${sdkKey}`;
+  return initState.release ? `${base}-${initState.release}` : base;
+}
+
 function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
   if (!sdkKey || typeof sdkKey !== 'string') {
     throw new errors.SDKKeyError();
@@ -215,7 +221,7 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
     // sending the tracked id alongside the header costs nothing and keeps every
     // form on the page that the link does not open working normally.
     if (initState.userTracking === 'cookie') {
-      const cookieKey = `feathery-user-id-${sdkKey}`;
+      const cookieKey = userIdCookieKey(sdkKey);
       const cookieId = getCookie(cookieKey) || uuidv4();
       if (!initState.userId) {
         initState.userId = cookieId;
@@ -314,7 +320,7 @@ async function updateUserId(newUserId?: string, merge = false): Promise<void> {
   if (merge) await defaultClient.updateUserId(newUserId, true);
   initState.userId = newUserId;
   if (initState.userTracking === 'cookie') {
-    setCookie(`feathery-user-id-${initState.sdkKey}`, newUserId);
+    setCookie(userIdCookieKey(initState.sdkKey), newUserId);
   }
   if (!merge) {
     resetSubmissionState();
