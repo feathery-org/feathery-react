@@ -1412,6 +1412,18 @@ describe('DocumentEditorContainer signing outcomes', () => {
       }
     );
 
+    it('drops a saved Print, which only the overlay renders', async () => {
+      seedPdf({ editor_toolbar_actions: ['print', 'download'] });
+      const { getByTestId } = mount();
+
+      await waitFor(() =>
+        expect(getByTestId(`pdf-viewer:${PDF}`)).toHaveAttribute(
+          'data-toolbar',
+          'download'
+        )
+      );
+    });
+
     it('saves the current file to the field and fires the review logic', async () => {
       const runDocumentReviewLogic = jest.fn();
       setFormInternalState('form-1', {

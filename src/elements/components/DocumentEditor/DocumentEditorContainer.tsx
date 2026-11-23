@@ -741,15 +741,17 @@ export default function DocumentEditorContainer({
     },
     [runSigningAction, fireReviewAction, targetAction, writeBackFields]
   );
-  // Create Draft needs DocuSign, as in containerToolbarOutcomes. Once
-  // finalized the document is read-only, with Sign kept to retry a send.
+  // Create Draft needs DocuSign, as in containerToolbarOutcomes, and Print is
+  // overlay-only. Once finalized the document is read-only, with Sign kept to
+  // retry a send.
   const pdfAction = useMemo(() => {
     const base = targetAction ?? {};
     const toolbar: string[] = base.editor_toolbar_actions ?? [];
     return {
       ...base,
       editor_toolbar_actions: toolbar.filter(
-        (a) => a !== 'draft' || base.sign_method === 'docusign'
+        (a) =>
+          a !== 'print' && (a !== 'draft' || base.sign_method === 'docusign')
       ),
       editor_read_only: readOnly
     };
