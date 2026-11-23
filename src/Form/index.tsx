@@ -90,7 +90,8 @@ import {
   fileRetryStatus,
   initInfo,
   initState,
-  updateUserId
+  updateUserId,
+  withRelease
 } from '../utils/init';
 import { isEmptyArray, justInsert, justRemove, toList } from '../utils/array';
 import { InlineErrors, shiftInlineErrorRows } from '../utils/inlineErrors';
@@ -2124,9 +2125,8 @@ function Form({
         setSteps(steps);
         if (res.completion_behavior === 'redirect' && res.redirect_url)
           initState.redirectCallbacks[_internalId] = () => {
-            featheryWindow().location.href = replaceTextVariables(
-              res.redirect_url,
-              0
+            featheryWindow().location.href = withRelease(
+              replaceTextVariables(res.redirect_url, 0)
             );
           };
         if (res.save_url_params) saveUrlParamsFormSetting = true;
@@ -3455,6 +3455,7 @@ function Form({
         let url = replaceTextVariables(action.url, element.repeat);
         if (url) {
           if (!url.includes(':')) url = 'https://' + url;
+          url = withRelease(url);
           if (action.open_tab) {
             const preOpened = preOpenedWindows.get(i);
             if (preOpened) {

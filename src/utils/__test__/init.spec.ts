@@ -4,7 +4,8 @@ import {
   initState,
   registerTextVariableFields,
   restoredFileKeys,
-  updateUserId
+  updateUserId,
+  withRelease
 } from '../init';
 import { processFileValues } from '../formHelperFunctions';
 import { clearOptionLabels, getOptionLabel } from '../optionLabels';
@@ -23,6 +24,24 @@ describe('init', () => {
 
       // Assert
       expect(actual).toMatchObject(expected);
+    });
+
+    it('carries the release only onto links to forms on this domain', () => {
+      const origin = window.location.origin;
+      const form = `${origin}/to/other?_id=1`;
+      initState.release = '';
+      expect(withRelease(form)).toBe(form);
+      initState.release = 'rel-1';
+      expect(withRelease(form)).toBe(`${form}&_release=rel-1`);
+      expect(withRelease('/to/other')).toBe(`${origin}/to/other?_release=rel-1`);
+      // Other sites, other paths and an explicit release are left alone
+      for (const url of [
+        'https://example.com/to/other',
+        `${origin}/about`,
+        `${origin}/to/other?_release=rel-2`
+      ])
+        expect(withRelease(url)).toBe(url);
+      initState.release = '';
     });
   });
 

@@ -358,6 +358,28 @@ function adoptLinkRedemption(token: string, redemption: LinkRedemption): void {
   resetSubmissionState();
 }
 
+const RELEASE_URL_PARAM = '_release';
+
+// A link to another hosted form on this domain opens the release this run is on
+function withRelease(url: string) {
+  const { release } = initState;
+  if (!release || !url || !runningInClient()) return url;
+  try {
+    const here = featheryWindow().location;
+    const target = new URL(url, here.href);
+    if (
+      target.origin !== here.origin ||
+      !target.pathname.startsWith('/to/') ||
+      target.searchParams.has(RELEASE_URL_PARAM)
+    )
+      return url;
+    target.searchParams.set(RELEASE_URL_PARAM, release);
+    return target.toString();
+  } catch {
+    return url;
+  }
+}
+
 async function updateTheme(newTheme = '') {
   initState.theme = newTheme;
   await remountAllForms(true);
@@ -501,6 +523,7 @@ export {
   markStepCompleted,
   loadCompletedSteps,
   adoptLinkRedemption,
+  withRelease,
   initState,
   initFormsPromise,
   fieldValues,

@@ -8,7 +8,7 @@ import {
 import { ActionData } from '../utils';
 import SimplifiedProduct from './SimplifiedProduct';
 import Cart from './Cart';
-import { fieldValues, initState } from '../../utils/init';
+import { fieldValues, initState, withRelease } from '../../utils/init';
 import { ACTION_PURCHASE_PRODUCTS } from '../../utils/elementActions';
 import BigDecimal from 'js-big-decimal';
 import { applyCspNonce, getCspNonce } from '../../utils/csp';
@@ -590,7 +590,9 @@ export async function checkForPaymentCheckoutCompletion(
           );
         if (purchaseCartAction?.success_url)
           // redirect to any success url
-          featheryWindow().location.href = purchaseCartAction.success_url;
+          featheryWindow().location.href = withRelease(
+            purchaseCartAction.success_url
+          );
       }
     }
   }
