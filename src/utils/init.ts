@@ -367,14 +367,20 @@ function withRelease(url: string) {
   try {
     const here = featheryWindow().location;
     const target = new URL(url, here.href);
+    const { origin, pathname, search, hash, searchParams } = target;
+    const isFormLink =
+      pathname.startsWith('/to/') ||
+      (pathname === '/' &&
+        (searchParams.has('slug') || searchParams.has('_slug')));
     if (
-      target.origin !== here.origin ||
-      !target.pathname.startsWith('/to/') ||
-      target.searchParams.has(RELEASE_URL_PARAM)
+      origin !== here.origin ||
+      !isFormLink ||
+      searchParams.has(RELEASE_URL_PARAM)
     )
       return url;
-    target.searchParams.set(RELEASE_URL_PARAM, release);
-    return target.toString();
+    // Append rather than re-serialize so the existing query keeps its encoding
+    const param = `${RELEASE_URL_PARAM}=${encodeURIComponent(release)}`;
+    return `${origin}${pathname}${search}${search ? '&' : '?'}${param}${hash}`;
   } catch {
     return url;
   }

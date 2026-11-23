@@ -487,8 +487,9 @@ export async function purchaseCart(
       const successUrl = `${origin}${pathname}?${queryParams}${hash}`;
 
       // If the cancel url not supplied, default to the current step
-      const cancelUrl =
-        purchaseCartAction?.cancel_url || featheryWindow().location.href;
+      const cancelUrl = purchaseCartAction?.cancel_url
+        ? withRelease(purchaseCartAction.cancel_url)
+        : featheryWindow().location.href;
       const { checkout_url: checkoutUrl } = await client.createCheckoutSession(
         successUrl,
         cancelUrl
