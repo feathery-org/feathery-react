@@ -1023,6 +1023,8 @@ describe('step save and completion ordering', () => {
     const unhandled = jest.fn();
     process.on('unhandledRejection', unhandled);
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    // Faked so the wait can't run timers earlier tests left behind
+    jest.useFakeTimers('modern');
     try {
       const { client } = createClientWithStorage();
       jest
@@ -1031,7 +1033,9 @@ describe('step save and completion ordering', () => {
 
       // Nothing awaits a save the debounce timer fires
       client.debouncedSubmitCustom(true);
-      await new Promise((resolve) => setTimeout(resolve, 1100));
+      jest.advanceTimersByTime(1100);
+      jest.useRealTimers();
+      await new Promise((resolve) => setImmediate(resolve));
 
       expect(warn).toHaveBeenCalledWith(
         'Error saving field values',
@@ -1039,6 +1043,7 @@ describe('step save and completion ordering', () => {
       );
       expect(unhandled).not.toHaveBeenCalled();
     } finally {
+      jest.useRealTimers();
       process.off('unhandledRejection', unhandled);
     }
   });
