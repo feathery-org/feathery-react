@@ -203,6 +203,25 @@ describe('autosave on field change', () => {
     expect(ClientMod._spies.submitCustom).toHaveBeenCalledWith({ name: 'Ada' });
   });
 
+  it('withdraws a queued save of a field the step submit carries', async () => {
+    const form = await renderForm(true, 'withdrawn');
+    FieldHelperMod._spies.formattedFields = {
+      name: { value: 'Ada', type: 'text_field' }
+    };
+    changeField(form, 'Ada', textField);
+    changeField(form, 'Paris', cityField);
+
+    try {
+      await submit(form);
+    } finally {
+      FieldHelperMod._spies.formattedFields = {};
+    }
+
+    const { discardPendingCustomField } = ClientMod._spies;
+    expect(discardPendingCustomField).toHaveBeenCalledTimes(1);
+    expect(discardPendingCustomField).toHaveBeenCalledWith('name', 'Ada');
+  });
+
   it('autosaves a new edit after a submit that kept the user on the step', async () => {
     const form = await renderForm(true, 'stayed');
     act(() => {

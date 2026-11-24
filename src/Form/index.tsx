@@ -2630,6 +2630,12 @@ function Form({
       return field;
     });
 
+    // The submit carries these fields as a submit formats them, so a save of
+    // one still queued must not follow it with the unformatted value
+    featheryFields.forEach(({ key }) => {
+      if (key in autosaveQueued.current)
+        client.discardPendingCustomField(key, autosaveQueued.current[key]);
+    });
     const submittingKey = activeStep.key;
     submittedStepKey.current = submittingKey;
     const stepPromise = client.submitStep(featheryFields, activeStep, hasNext);
