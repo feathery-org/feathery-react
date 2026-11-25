@@ -56,6 +56,7 @@ import {
   signsViaDocusign
 } from '../document';
 import { withLinkRequestHeaders } from '../accessLinkRequest';
+import type { TemplateCopyValues } from '../templateCopies';
 
 export type ReviewSignerExclusion = {
   email: string;
@@ -98,6 +99,10 @@ export type GenerateDocumentRef =
       // Skip this many repeat rows, then one copy per page of rows (sized by
       // the template's slot mappings). Not allowed with open_in_editor.
       repeat_start?: number;
+      // One { field key: value } object per generated copy, in order. A value
+      // wins over the saved answer ('' is an intentional blank); a field left
+      // out falls back to it. PDF templates only.
+      values?: TemplateCopyValues[];
     };
 
 // The template id a document entry names, or null for a non-template source.
