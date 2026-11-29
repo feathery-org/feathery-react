@@ -92,6 +92,55 @@ describe('feathery.generateDocuments logic-rule method routing', () => {
     }
   );
 
+  it('forwards named mergeGroups intact next to plain ones', async () => {
+    const named = { name: 'Packet A', documents: ['tpl-1', 'tpl-2'] };
+    await getFormContext(uuid).generateDocuments({
+      documentIds: ['tpl-1', 'tpl-2', 'tpl-3'],
+      mergeGroups: [named, ['tpl-3']]
+    });
+    const groups = flow.mock.calls[0][0].merge_groups;
+    expect(groups).toEqual([
+      { name: 'Packet A', documents: ['tpl-1', 'tpl-2'] },
+      ['tpl-3']
+    ]);
+    // Captured copy: later caller edits must not leak in.
+    named.documents.push('x');
+    expect(groups[0].documents).toEqual(['tpl-1', 'tpl-2']);
+  });
+
+  it('maps named packet fileName to file_name, omitted when absent', async () => {
+    await getFormContext(uuid).generateDocuments({
+      documentIds: ['tpl-1', 'tpl-2'],
+      mergeGroups: [
+        { name: 'A', documents: ['tpl-1'], fileName: 'Package A.pdf' },
+        { name: 'B', documents: ['tpl-2'] }
+      ]
+    });
+    const groups = flow.mock.calls[0][0].merge_groups;
+    expect(groups[0]).toEqual({
+      name: 'A',
+      documents: ['tpl-1'],
+      file_name: 'Package A.pdf'
+    });
+    expect(groups[1]).toEqual({ name: 'B', documents: ['tpl-2'] });
+    expect('fileName' in groups[0]).toBe(false);
+  });
+
+  it('maps CC excludedPackets to excluded_packets, omitted when absent', async () => {
+    await getFormContext(uuid).generateDocuments({
+      documentIds: ['tpl-1'],
+      signMethod: 'docusign',
+      envelopeAction: 'sign',
+      ccRecipients: [
+        { email: 'a@example.com', excludedPackets: ['Packet A'] },
+        { email: 'b@example.com' }
+      ]
+    });
+    const cc = flow.mock.calls[0][0].cc_recipients;
+    expect(cc[0].excluded_packets).toEqual(['Packet A']);
+    expect('excluded_packets' in cc[1]).toBe(false);
+  });
+
   it('rejects CC recipients for other sign methods before saving', async () => {
     await expect(
       getFormContext(uuid).generateDocuments({
@@ -693,6 +742,45 @@ describe('feathery.generateDocuments logic-rule method routing', () => {
     expect(client.generateDocuments).toHaveBeenCalledTimes(1);
   });
 
+  it('sends packets through the flow as a fill, captured before saves', async () => {
+    const mergeGroups = [['tpl-1', 'tpl-2']];
+    client.flushCustomFields.mockImplementation(async () => {
+      mergeGroups[0].push('tpl-3');
+    });
+    await getFormContext(uuid).generateDocuments({
+      documentIds: [
+        'tpl-1',
+        { kind: 'template', document_id: 'tpl-2', repeat_start: 10 }
+      ],
+      mergeGroups
+    });
+    const action = flow.mock.calls[0][0];
+    // A packet call with no signing inputs fills; it must not default to sign.
+    expect(action.envelope_action).toBe('fill');
+    expect(action.merge_groups).toEqual([['tpl-1', 'tpl-2']]);
+    // repeat_start survives the template-object passthrough.
+    expect(action.documents[1]).toMatchObject({ repeat_start: 10 });
+    expect(client.generateDocuments).not.toHaveBeenCalled();
+
+    await expect(
+      getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        mergeGroups: [['tpl-1']],
+        merge: true
+      })
+    ).rejects.toThrow(/mergeGroups cannot combine/);
+
+    // A packet that resolves to a sign without DocuSign fails fast in the SDK,
+    // not as a late backend 400 after field flushes and source-file saves.
+    await expect(
+      getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        mergeGroups: [['tpl-1']],
+        signers: [{ documentId: 'tpl-1', email: 'a@x.com' }]
+      })
+    ).rejects.toThrow(/mergeGroups signing requires signMethod/);
+  });
+
   it('rejects options the headless path cannot honor instead of dropping them', async () => {
     // A source object stringifies to "[object Object]" in the client path's
     // poll URL and never matches the cache key the backend wrote, so the poll
@@ -711,6 +799,12 @@ describe('feathery.generateDocuments logic-rule method routing', () => {
         signers: [{ documentId: 'tpl-1', email: 'a@x.com' }]
       })
     ).rejects.toThrow(/per-role signers require a mounted <Form \/>/);
+    await expect(
+      headless.generateDocuments({
+        documentIds: ['tpl-1'],
+        mergeGroups: [['tpl-1']]
+      })
+    ).rejects.toThrow(/mergeGroups require a mounted <Form \/>/);
     expect(client.generateDocuments).not.toHaveBeenCalled();
   });
 

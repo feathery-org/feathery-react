@@ -437,6 +437,7 @@ export const getFormContext = (formUuid: string) => {
       repeatable,
       download,
       merge,
+      mergeGroups,
       mergedFileName,
       zipName,
       saveDocumentFieldKey,
@@ -512,8 +513,19 @@ export const getFormContext = (formUuid: string) => {
       // every signer; false sends with no SMS, even for a signer's phone.
       smsAuthentication?: boolean;
       // Completion copies added to the integration's configured recipients.
-      // excludedDocuments uses 0-based positions in the generated packet.
-      ccRecipients?: SendDocusignParams['ccRecipients'];
+      // excludedDocuments hides documents by 0-based position (not allowed with
+      // mergeGroups, since positions shift on merge); excludedPackets hides them
+      // by mergeGroups packet name instead — each name must be a named packet in
+      // this call's mergeGroups.
+      ccRecipients?: (
+        | string
+        | {
+            email: string;
+            name?: string;
+            excludedDocuments?: number[];
+            excludedPackets?: string[];
+          }
+      )[];
       // DocuSign envelope metadata (not PDF fields), e.g. account_submission_id.
       customFields?: Record<
         string,
@@ -522,6 +534,15 @@ export const getFormContext = (formUuid: string) => {
       repeatable?: boolean;
       download?: boolean;
       merge?: boolean;
+      // Packets: each entry merges its document references / template ids into
+      // one PDF (one DocuSign document, or one download file). An entry is a
+      // plain id list, or { name, documents, fileName? }: name makes the packet
+      // referenceable from ccRecipients.excludedPackets (names must be unique);
+      // fileName names the merged file (defaults to name).
+      mergeGroups?: (
+        | string[]
+        | { name: string; documents: string[]; fileName?: string }
+      )[];
       mergedFileName?: string;
       zipName?: string;
       saveDocumentFieldKey?: string;
@@ -545,7 +566,10 @@ export const getFormContext = (formUuid: string) => {
               name: cc.name,
               excluded_documents: cc.excludedDocuments
                 ? [...cc.excludedDocuments]
-                : undefined
+                : undefined,
+              ...(cc.excludedPackets?.length
+                ? { excluded_packets: [...cc.excludedPackets] }
+                : {})
             }
       );
       if (smsAuthentication !== undefined && signMethod !== 'docusign') {
@@ -679,7 +703,20 @@ export const getFormContext = (formUuid: string) => {
         !!envelopeAction ||
         !!toolbarActions?.length ||
         !!repeatable ||
+        !!mergeGroups?.length ||
         documentIds.some((doc) => typeof doc !== 'string');
+      // Captured before awaits below, like the document sources.
+      mergeGroups = mergeGroups?.map((group) =>
+        Array.isArray(group)
+          ? [...group]
+          : {
+              name: group.name,
+              documents: [...group.documents],
+              // fileName (API) -> file_name (wire); the backend defaults it to
+              // the packet name when omitted.
+              ...(group.fileName ? { file_name: group.fileName } : {})
+            }
+      ) as typeof mergeGroups;
       // Capture explicit Quik inputs before awaiting saves or opening review.
       // Caller edits to the original object must not change this request.
       documentIds = documentIds.map((doc) =>
@@ -710,6 +747,44 @@ export const getFormContext = (formUuid: string) => {
         return Promise.reject(
           new Error(
             "generateDocuments: references require signMethod 'docusign' and cannot be merged"
+          )
+        );
+      }
+      if (
+        mergeGroups?.length &&
+        (merge || envelopeAction === 'open_in_editor')
+      ) {
+        // Fail fast; the backend rejects both combinations anyway.
+        return Promise.reject(
+          new Error(
+            'generateDocuments: mergeGroups cannot combine with merge or ' +
+              "envelopeAction 'open_in_editor'"
+          )
+        );
+      }
+      // A packet call with no signing inputs means fill, not the flow's
+      // default sign; undefined below becomes 'sign' in generateEnvelopes.
+      const resolvedEnvelopeAction =
+        envelopeAction ??
+        (!signMethod && !signers?.length && !toolbarActions?.length && !redirect
+          ? download
+            ? 'download'
+            : mergeGroups?.length
+            ? 'fill'
+            : undefined
+          : undefined);
+      if (
+        mergeGroups?.length &&
+        signMethod !== 'docusign' &&
+        (resolvedEnvelopeAction === undefined ||
+          resolvedEnvelopeAction === 'sign')
+      ) {
+        // Signing a packet needs DocuSign; otherwise the backend 400s only
+        // after field flushes and source-file saves. Fail fast instead.
+        return Promise.reject(
+          new Error(
+            "generateDocuments: mergeGroups signing requires signMethod 'docusign'; " +
+              'set envelopeAction to fill/download/save, or signMethod to docusign'
           )
         );
       }
@@ -764,16 +839,8 @@ export const getFormContext = (formUuid: string) => {
             type: 'open_fuser_envelopes',
             documents: documentIds,
             // The flow has no separate download flag; it's an envelope action,
-            // unless the call already asks to sign.
-            envelope_action:
-              envelopeAction ??
-              (download &&
-              !signMethod &&
-              !signers?.length &&
-              !toolbarActions?.length &&
-              !redirect
-                ? 'download'
-                : undefined),
+            // unless the call already asks to sign (see resolvedEnvelopeAction).
+            envelope_action: resolvedEnvelopeAction,
             sign_method: signMethod,
             ...(draft !== undefined ? { draft } : {}),
             // Omitted rather than nulled: the backend's role_id rejects an
@@ -824,6 +891,7 @@ export const getFormContext = (formUuid: string) => {
             custom_fields: customFields,
             repeatable,
             merge_docs: merge,
+            merge_groups: mergeGroups,
             merged_file_name: mergedFileName,
             envelope_zip_name: zipName,
             save_document_field_key: saveDocumentFieldKey,
@@ -851,6 +919,13 @@ export const getFormContext = (formUuid: string) => {
         return Promise.reject(
           new Error(
             'generateDocuments: per-role signers require a mounted <Form />.'
+          )
+        );
+      }
+      if (mergeGroups?.length) {
+        return Promise.reject(
+          new Error(
+            'generateDocuments: mergeGroups require a mounted <Form />.'
           )
         );
       }

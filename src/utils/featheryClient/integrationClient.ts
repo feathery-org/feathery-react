@@ -94,6 +94,9 @@ export type GenerateDocumentRef =
       document_id: string;
       // Exactly one opaque reference per generated copy, in repeat order.
       references?: string[];
+      // Skip this many repeat rows, then one copy per page of rows (sized by
+      // the template's slot mappings). Not allowed with open_in_editor.
+      repeat_start?: number;
     };
 
 // The template id a document entry names, or null for a non-template source.
@@ -900,9 +903,34 @@ export default class IntegrationClient {
       };
     }
 
+    // The usual container action (open_in_editor) is handled above via
+    // generateEnvelopesForEditor, which forwards these. This catches the
+    // leftover case — a container with a non-overlay editor_mode that isn't
+    // open_in_editor — which falls through to client-utils and would silently
+    // drop them; error rather than deliver unmerged/unchunked copies.
+    if (
+      editorContainerId(action) &&
+      (action.merge_groups?.length ||
+        documentIds.some(
+          (doc: GenerateDocumentRef) =>
+            typeof doc !== 'string' &&
+            (doc as Record<string, any>).repeat_start !== undefined
+        ))
+    ) {
+      return {
+        status: 'error',
+        message:
+          'Merge groups and repeat_start are not supported with a document ' +
+          'editor container action.'
+      };
+    }
+
     if (
       openInEditor ||
-      ((isDocusignSignAction(action) || hasPolymorphicDocument) &&
+      ((isDocusignSignAction(action) ||
+        hasPolymorphicDocument ||
+        // client-utils can't forward merge_groups either.
+        action.merge_groups?.length) &&
         !editorContainerId(action))
     ) {
       return await this.generateEnvelopesForEditor({
@@ -912,6 +940,8 @@ export default class IntegrationClient {
         runAsync,
         toolbarActions: action.editor_toolbar_actions ?? [],
         mergeDocs: action.merge_docs ?? false,
+        mergeGroups: action.merge_groups,
+        mergedFileName: action.merged_file_name,
         openInEditor,
         editorMode: openInEditor ? action.editor_mode : undefined,
         envelopeAction,
@@ -1225,6 +1255,8 @@ export default class IntegrationClient {
     runAsync,
     toolbarActions,
     mergeDocs,
+    mergeGroups,
+    mergedFileName,
     openInEditor,
     editorMode,
     envelopeAction,
@@ -1245,6 +1277,10 @@ export default class IntegrationClient {
     runAsync: boolean;
     toolbarActions: string[];
     mergeDocs: boolean;
+    // Packets: each inner list of document references / template ids merges
+    // into one PDF (one download file, or one DocuSign document).
+    mergeGroups?: (string[] | { name: string; documents: string[] })[];
+    mergedFileName?: string;
     // False for a direct DocuSign sign, which also needs this call because
     // client-utils can't forward sign_method.
     openInEditor: boolean;
@@ -1263,7 +1299,11 @@ export default class IntegrationClient {
     sourceElementId?: string;
     ccRecipients?: (
       | string
-      | { email: string; name?: string; excluded_documents?: number[] }
+      | {
+          email: string;
+          name?: string;
+          excluded_documents?: number[];
+        }
     )[];
     customFields?: Record<
       string,
@@ -1301,6 +1341,8 @@ export default class IntegrationClient {
       // document and pressed a button that finalize would then refuse.
       merge_docs: mergeDocs
     };
+    if (mergeGroups?.length) payload.merge_groups = mergeGroups;
+    if (mergedFileName) payload.merged_file_name = mergedFileName;
     if (openInEditor || reviewBeforeSend) {
       // Generate reads the toolbar only to decide whether default field values
       // are baked in; the pressed action is sent to finalize separately.
@@ -1562,6 +1604,18 @@ export default class IntegrationClient {
     ignoreTemplateFieldMapping
   }: SendDocusignParams) {
     const { userId } = initInfo();
+    // excludedPackets only works on generateDocuments (merge packets). This
+    // endpoint has no merge_groups to resolve a packet name against, so reject
+    // it loudly: dropping it would send the CC every document the author meant
+    // to hide (fail-open). Logic rules are untyped, so guard the runtime shape.
+    if (
+      ccRecipients?.some(
+        (cc) => cc && typeof cc === 'object' && 'excludedPackets' in cc
+      )
+    )
+      throw new Error(
+        'ccRecipients.excludedPackets is only supported on generateDocuments (merge packets); sendDocusignEnvelope has no packets to exclude.'
+      );
     const url = `${API_URL}docusign/envelope/`;
     const options = {
       headers: { 'Content-Type': 'application/json' },
@@ -1632,6 +1686,7 @@ export default class IntegrationClient {
                   email: cc.email,
                   name: cc.name,
                   excluded_documents: cc.excludedDocuments
+                  // No excluded_packets: this endpoint has no merge_groups.
                 }
               : cc
           ) ?? undefined,
