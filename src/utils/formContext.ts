@@ -471,10 +471,10 @@ export const getFormContext = (formUuid: string) => {
         phone?: string;
         filler?: boolean;
         // DocuSign visibility only; the filler still sees every PDF in review.
-        // Use template IDs (all copies) or per-copy document references for
-        // mixed/repeated packets. Numeric positions require one PDF per source.
-        // In a mixed packet, only template IDs/references can be excluded;
-        // uploaded files and Quik forms cannot be exclusion targets in v1.
+        // Use template IDs, quik:<form_id> (all copies of that Quik form), or
+        // per-copy document references for mixed/repeated packets. The quik:
+        // prefix is reserved for Quik forms. Numeric positions require one PDF
+        // per template source. Uploaded files cannot be exclusion targets in v1.
         // DocuSign enables envelope-wide tab-based visibility. Each signer must
         // explicitly exclude other signers' tabbed documents they have no fields
         // on, or generation fails rather than silently hiding more documents.
