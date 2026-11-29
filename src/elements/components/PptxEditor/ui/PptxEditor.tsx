@@ -13,6 +13,7 @@ import { JsonPanel } from './JsonPanel';
 import PptxPanelRail, { type PptxPanelKind } from './PptxPanelRail';
 import PptxRightPanel from './PptxRightPanel';
 import PptxChangesPanel from './PptxChangesPanel';
+import { useReviewPanelPresentation } from '../../DocxEditor/reviewPanelPresentation';
 import {
   EDITOR_PLACEHOLDER_ERROR_COLOR,
   EDITOR_PLACEHOLDER_STYLE
@@ -50,10 +51,6 @@ import { prepareInWorker } from '../loading/packageWorker';
 import { savePresentation } from '../persistence';
 import { withShortcut } from './shortcuts';
 import { onFontMetricsSettled } from '../core/render/fonts';
-
-// Tracked edits and version history are built but not user-ready; keep the
-// right rail and panels hidden until their flows are approved.
-const SHOW_REVIEW_RAIL = false;
 
 // The host-facing PowerPoint editor: Feathery-styled toolbar, slide navigator
 // on the left, editable SVG stage in the center, extensible right rail/panel.
@@ -343,6 +340,13 @@ function PptxEditorInner({
 
   const dirty = state.rev >= 0 ? store.engine.isDirty() : false;
   const historyEnabled = !!historyHost;
+  const changesCount = store.engine.pendingChangeCount();
+  useReviewPanelPresentation({
+    activePanel,
+    count: changesCount,
+    reviewChanges,
+    setActivePanel
+  });
 
   // Identical to the host's placeholder so the loading handoff is invisible.
   const placeholder = (content: React.ReactNode, error = false) => (
@@ -596,7 +600,7 @@ function PptxEditorInner({
           />
         </div>
         {devJsonPanel && state.showJson && <JsonPanel />}
-        {SHOW_REVIEW_RAIL && (
+        {reviewChanges && (
           <>
             <PptxRightPanel
               open={activePanel !== null}
@@ -610,7 +614,7 @@ function PptxEditorInner({
               onToggle={(panel) =>
                 setActivePanel((current) => (current === panel ? null : panel))
               }
-              changesCount={store.engine.pendingChangeCount()}
+              changesCount={changesCount}
               historyEnabled={historyEnabled}
             />
           </>

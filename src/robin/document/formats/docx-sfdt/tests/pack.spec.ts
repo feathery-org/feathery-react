@@ -199,6 +199,27 @@ describe('the format pack', () => {
     expect(mount(doc('sum(Row4Fees)')).session.descriptor()).not.toHaveProperty('bindingErrors');
   });
 
+  it('lets a total read a blank number (Hilb f02471c8)', () => {
+    const control = (tag: string, title: string, text: string) => ({ inlines: [{ text }], contentControlProperties: { lockContents: true, tag, color: '#00000000', title, type: 'Text' } });
+    const doc = JSON.stringify({
+      sections: [
+        {
+          blocks: [
+            { inlines: [{ text: 'Prior term ' }, control('[[name=PriorTermPremium|type=currency]]', 'PriorTermPremium', '')] },
+            { inlines: [{ text: 'Total' }] }
+          ]
+        }
+      ]
+    });
+    const { session, call } = mount(doc);
+    expect(session.descriptor()).not.toHaveProperty('bindingErrors');
+    const total = session.state.view.nodes().find((n) => n.kind === 'paragraph' && JSON.stringify(n).includes('"Total"')) as NfNode;
+    const node = { kind: 'paragraph', inlines: [{ kind: 'run', text: 'Total ' }, { kind: 'control', binding: { name: 'PriorTermTotalPremium', expr: 'sum(PriorTermPremium)', type: 'currency' }, inlines: [{ kind: 'run', text: '$0.00' }] }] };
+    const out = call('write', { intent: 'Add the prior term total.', scope: { ids: [total.id] }, changes: [{ kind: 'replace', id: total.id, base: baseOf(total), node }] }) as { ok: boolean };
+    expect(out.ok).toBe(true);
+    expect(session.descriptor()).not.toHaveProperty('bindingErrors');
+  });
+
   it('flags a paragraph or row holding tracked changes in the outline and on find hits, since its text joins both sides', () => {
     const doc = JSON.stringify({
       sections: [
@@ -227,6 +248,27 @@ describe('the format pack', () => {
     expect(shallow.find((l) => / cell /.test(l))).toMatch(/"Premium \$1,000" \(tracked changes inside: by Robin\)/);
     const sections = (call('find', { kind: 'section' }) as { hits: Array<{ trackedChangesInside?: boolean }> }).hits;
     expect(sections.map((h) => h.trackedChangesInside)).toEqual([undefined]);
+  });
+
+  it("finds no text in a person's pending deletion of a whole paragraph, and still finds a paragraph they deleted part of", () => {
+    const doc = JSON.stringify({
+      sections: [
+        {
+          blocks: [
+            { characterFormat: { revisionIds: ['p1'] }, inlines: [{ text: 'Commercial lines', revisionIds: ['p1'] }] },
+            { inlines: [{ text: 'Commercial ' }, { text: 'auto', revisionIds: ['p1'] }] },
+            { inlines: [{ text: 'Commercial property' }] }
+          ]
+        }
+      ],
+      revisions: [{ author: 'Reviewer', date: '2026-11-24T00:00:00Z', revisionType: 'Deletion', revisionId: 'p1' }]
+    });
+    const { call } = mount(doc);
+    const hits = (call('find', { text: 'Commercial' }) as { hits: Array<{ snippet: string; trackedChangesInside?: boolean }> }).hits;
+    expect(hits.map((h) => [h.snippet, h.trackedChangesInside])).toEqual([
+      ['Commercial auto', true],
+      ['Commercial property', undefined]
+    ]);
   });
 
   const williams = path.join(process.env.ROBIN_DOCUMENT_PRIVATE_CORPUS ?? '/nonexistent', 'hilb-williams.sfdt.json');
@@ -428,7 +470,6 @@ describe('verifying a write the model got wrong', () => {
         intent: 'Give the row a new look.',
         scope: { ids: [row.id] },
         ...(formats ? { formats } : {}),
-        dryRun: true,
         changes: [{ kind: 'replace', id: row.id, base: baseOf(row), node: { id: row.id, kind: 'row', style, cells: cells.map((c) => ({ id: c.id, kind: c.kind })) } }]
       } as never);
 

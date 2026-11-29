@@ -158,7 +158,10 @@ import {
 import usePrevious from '../hooks/usePrevious';
 import ReactPortal from './components/ReactPortal';
 import { replaceTextVariables } from '../elements/components/TextNodes';
-import { getFormContext } from '../utils/formContext';
+import {
+  getFormContext,
+  waitForPendingStepSubmission
+} from '../utils/formContext';
 import { FormWebMCPTools, hasWebMCPRuntime } from '../utils/formTools/webmcp';
 import { getPrivateActions } from '../utils/sensitiveActions';
 import { v4 as uuidv4 } from 'uuid';
@@ -166,6 +169,8 @@ import internalState, {
   CreateEgnyteFolderParams,
   FormToolsCallbacks,
   GetDocusignEnvelopeParams,
+  GetEgnyteFileParams,
+  ListEgnyteFolderParams,
   UploadFileToEgnyteParams,
   RunComputerAgentOptions,
   SendDocusignParams,
@@ -298,6 +303,11 @@ import {
   STEP_EVENT_SKIP,
   STEP_EVENT_SUBMIT
 } from '../utils/stepEvents';
+import {
+  loadReviewPrinter,
+  printFinalizedFiles,
+  PRINT_LOAD_ERROR
+} from '../utils/reviewPrint';
 
 const DocumentViewer = React.lazy(
   () => import('../elements/components/DocumentViewer')
@@ -1420,7 +1430,14 @@ function Form({
         if (canRunAction(logicRule, currentStepId, props, altMatchId)) {
           logicRan = true;
 
-          if (toAwait) await toAwait;
+          // Client-side rules that run before click actions don't wait on the
+          // step response; the client holds their field writes until the step
+          // answers land. Server-side rules read saved answers, so they wait.
+          if (
+            toAwait &&
+            (logicRule.server_side || logicRule.metadata?.after_click)
+          )
+            await toAwait;
 
           try {
             if (logicRule.server_side) {
@@ -1443,11 +1460,19 @@ function Form({
         }
       }
       // Change event can happen too frequently to flush every time
-      if (event !== 'change' && flush) await defaultClient.flushCustomFields();
+      if (event !== 'change' && flush)
+        await Promise.all([
+          client.flushCustomFields(),
+          defaultClient.flushCustomFields()
+        ]);
     }
 
     // Flush field updates to backend before form completes
-    if (event === 'form_complete') await defaultClient.flushCustomFields();
+    if (event === 'form_complete')
+      await Promise.all([
+        client.flushCustomFields(),
+        defaultClient.flushCustomFields()
+      ]);
 
     return logicRan;
   };
@@ -1614,26 +1639,39 @@ function Form({
                   envelopes,
                   envelopeAction,
                   draft,
+                  print,
                   refreshDraft,
+                  signerExclusions,
                   completes
                 }: any) => {
+                  const printer = print ? await loadReviewPrinter() : null;
+                  if (print && !printer) return PRINT_LOAD_ERROR;
                   const result = await client.finalizeEnvelopeReview(action, {
                     envelopes,
                     envelopeAction,
                     draft,
-                    refreshDraft
+                    refreshDraft,
+                    signerExclusions
                   });
                   if (!result) {
                     return { status: 'error', message: 'Finalize failed' };
                   }
                   if (result.status === 'error') return result;
-                  await runEnvelopeAction(result, envelopeAction, draft);
+                  // Print finalizes as a download, then prints the files
+                  // instead of saving them.
+                  if (printer) {
+                    const printError = await printFinalizedFiles(
+                      printer,
+                      result.files
+                    );
+                    if (printError) return printError;
+                  } else await runEnvelopeAction(result, envelopeAction, draft);
                   await runDocumentReviewLogic(
                     buildDocumentReviewTrigger({
                       action,
                       elementId: '',
                       envelopes,
-                      envelopeAction,
+                      envelopeAction: print ? 'print' : envelopeAction,
                       draft,
                       result
                     })
@@ -1644,7 +1682,11 @@ function Form({
                   if (completes)
                     finalized = {
                       ...result,
-                      reviewAction: draft ? 'draft' : envelopeAction
+                      reviewAction: draft
+                        ? 'draft'
+                        : print
+                        ? 'print'
+                        : envelopeAction
                     };
                   return result;
                 },
@@ -1773,6 +1815,7 @@ function Form({
           }
         },
         sendDocusignEnvelope: async (params: SendDocusignParams) => {
+          await waitForPendingStepSubmission(client);
           await Promise.all([
             client.flushCustomFields(),
             defaultClient.flushCustomFields()
@@ -1783,10 +1826,34 @@ function Form({
           client.getDocusignEnvelope(params),
         updateDocusignEnvelope: (params: UpdateDocusignEnvelopeParams) =>
           client.updateDocusignEnvelope(params),
-        uploadFileToEgnyte: (params: UploadFileToEgnyteParams) =>
-          client.uploadFileToEgnyte(params),
-        createEgnyteFolder: (params: CreateEgnyteFolderParams) =>
-          client.createEgnyteFolder(params),
+        uploadFileToEgnyte: async (params: UploadFileToEgnyteParams) => {
+          await Promise.all([
+            client.flushCustomFields(),
+            defaultClient.flushCustomFields()
+          ]);
+          return client.uploadFileToEgnyte(params);
+        },
+        createEgnyteFolder: async (params: CreateEgnyteFolderParams) => {
+          await Promise.all([
+            client.flushCustomFields(),
+            defaultClient.flushCustomFields()
+          ]);
+          return client.createEgnyteFolder(params);
+        },
+        listEgnyteFolder: async (params: ListEgnyteFolderParams = {}) => {
+          await Promise.all([
+            client.flushCustomFields(),
+            defaultClient.flushCustomFields()
+          ]);
+          return client.listEgnyteFolder(params);
+        },
+        getEgnyteFile: async (params: GetEgnyteFileParams) => {
+          await Promise.all([
+            client.flushCustomFields(),
+            defaultClient.flushCustomFields()
+          ]);
+          return client.getEgnyteFile(params);
+        },
         getDocusignBrands: async () => {
           await Promise.all([
             client.flushCustomFields(),
@@ -1803,6 +1870,7 @@ function Form({
           envelopes,
           attachments
         }: FillQuikParams) => {
+          await waitForPendingStepSubmission(client);
           await Promise.all([
             client.flushCustomFields(),
             defaultClient.flushCustomFields()
@@ -3807,18 +3875,25 @@ function Form({
                 envelopes,
                 envelopeAction,
                 draft,
-                refreshDraft
+                print,
+                refreshDraft,
+                signerExclusions
               }: {
                 envelopes: { envelopeId: string }[];
                 envelopeAction: 'sign' | 'fill' | 'download' | 'save';
                 draft: boolean;
+                print: boolean;
                 refreshDraft: boolean;
+                signerExclusions?: import('../utils/featheryClient/integrationClient').ReviewSignerExclusion[];
               }) => {
+                const printer = print ? await loadReviewPrinter() : null;
+                if (print && !printer) return PRINT_LOAD_ERROR;
                 const result = await client.finalizeEnvelopeReview(action, {
                   envelopes,
                   envelopeAction,
                   draft,
-                  refreshDraft
+                  refreshDraft,
+                  signerExclusions
                 });
                 // A missing result is a failure, not a success: _fetch
                 // resolves undefined on a network blip / 403 / 409, and
@@ -3831,13 +3906,21 @@ function Form({
                     message: 'Failed to finalize documents. Please try again.'
                   };
                 if (result.status === 'error') return result;
-                await runEnvelopeAction(result, envelopeAction, draft);
+                // Print finalizes as a download, then prints the files
+                // instead of saving them.
+                if (printer) {
+                  const printError = await printFinalizedFiles(
+                    printer,
+                    result.files
+                  );
+                  if (printError) return printError;
+                } else await runEnvelopeAction(result, envelopeAction, draft);
                 await runDocumentReviewLogic(
                   buildDocumentReviewTrigger({
                     action,
                     elementId: element.id,
                     envelopes,
-                    envelopeAction,
+                    envelopeAction: print ? 'print' : envelopeAction,
                     draft,
                     result
                   })

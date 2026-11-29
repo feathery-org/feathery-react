@@ -123,6 +123,52 @@ describe('feathery.generateDocuments logic-rule method routing', () => {
     }
   );
 
+  it('waits for pending step answers before generating documents', async () => {
+    let finishSubmission!: () => void;
+    client.submitQueue = new Promise<void>((resolve) => {
+      finishSubmission = resolve;
+    });
+    const defaultFlush = jest
+      .spyOn(defaultClient, 'flushCustomFields')
+      .mockResolvedValue(undefined);
+
+    const generation = getFormContext(uuid).generateDocuments({
+      documentIds: ['tpl-1']
+    });
+    await Promise.resolve();
+    expect(client.flushCustomFields).not.toHaveBeenCalled();
+    expect(client.generateDocuments).not.toHaveBeenCalled();
+
+    finishSubmission();
+    await generation;
+
+    expect(client.flushCustomFields).toHaveBeenCalledTimes(1);
+    expect(client.generateDocuments).toHaveBeenCalledTimes(1);
+    defaultFlush.mockRestore();
+  });
+
+  it('waits for pending step answers before completing a collaborator', async () => {
+    let finishSubmission!: () => void;
+    client.submitQueue = new Promise<void>((resolve) => {
+      finishSubmission = resolve;
+    });
+    client.setCollaboratorAsCompleted = jest.fn().mockResolvedValue(undefined);
+    const defaultFlush = jest
+      .spyOn(defaultClient, 'flushCustomFields')
+      .mockResolvedValue(undefined);
+
+    const completion = getFormContext(uuid).setCollaboratorAsCompleted('tpl-1');
+    await Promise.resolve();
+    expect(client.setCollaboratorAsCompleted).not.toHaveBeenCalled();
+
+    finishSubmission();
+    await completion;
+
+    expect(client.setCollaboratorAsCompleted).toHaveBeenCalledWith('tpl-1');
+    expect(client.flushCustomFields).toHaveBeenCalledTimes(1);
+    defaultFlush.mockRestore();
+  });
+
   it.each([undefined, 'sign'] as const)(
     'creates a DocuSign draft with envelopeAction %s and preserves signer roles',
     async (envelopeAction) => {
@@ -224,14 +270,71 @@ describe('feathery.generateDocuments logic-rule method routing', () => {
     ).rejects.toThrow('smsAuthentication requires');
   });
 
+  it('rejects invalid signer exclusions before saving fields and ignores empty lists', async () => {
+    const generate = getFormContext(uuid).generateDocuments;
+    const signer = { documentId: 'tpl-1', email: 'client@example.com' };
+    for (const excludedDocuments of [
+      null,
+      '12',
+      1,
+      [-1],
+      [1.5],
+      [true],
+      ['']
+    ]) {
+      await expect(
+        generate({
+          documentIds: ['tpl-1'],
+          signMethod: 'docusign',
+          // @ts-expect-error exercise untyped logic-rule input
+          signers: [{ ...signer, excludedDocuments }]
+        })
+      ).rejects.toThrow('generateDocuments: excludedDocuments');
+    }
+    for (const options of [
+      { signMethod: 'feathery' },
+      { merge: true },
+      { envelopeAction: 'download' },
+      { envelopeAction: 'open_in_editor', toolbarActions: ['download'] }
+    ]) {
+      // @ts-expect-error exercise untyped logic-rule input
+      await expect(
+        generate({
+          documentIds: ['tpl-1'],
+          signMethod: 'docusign',
+          signers: [{ ...signer, excludedDocuments: [1] }],
+          ...options
+        })
+      ).rejects.toThrow('generateDocuments: signer exclusions require');
+    }
+    await expect(
+      generate({
+        documentIds: ['tpl-1'],
+        signMethod: 'docusign',
+        signers: [{ ...signer, email: '', excludedDocuments: [1] }]
+      })
+    ).rejects.toThrow('nonempty email');
+    expect(client.flushCustomFields).not.toHaveBeenCalled();
+    expect(flow).not.toHaveBeenCalled();
+    await generate({
+      documentIds: ['tpl-1'],
+      signers: [{ ...signer, excludedDocuments: [] }]
+    });
+    expect(flow.mock.calls[0][0].envelope_signers[0]).not.toHaveProperty(
+      'excluded_documents'
+    );
+  });
+
   it('routes the editor + signer options through the form flow with a built action', async () => {
     await getFormContext(uuid).generateDocuments({
       documentIds: ['tpl-1'],
+      signMethod: 'docusign',
       signers: [
         {
           documentId: 'tpl-1',
           roleId: 'role-1',
           email: 'a@x.com',
+          excludedDocuments: [1],
           filler: true
         },
         { documentId: 'tpl-2', email: 'b@x.com' }
@@ -274,6 +377,7 @@ describe('feathery.generateDocuments logic-rule method routing', () => {
         document_id: 'tpl-1',
         role_id: 'role-1',
         email: 'a@x.com',
+        excluded_documents: [1],
         filler: true
       },
       { document_id: 'tpl-2', email: 'b@x.com', filler: false }

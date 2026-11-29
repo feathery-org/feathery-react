@@ -19,6 +19,8 @@ import internalState, {
   CreateEgnyteFolderParams,
   DocusignNotification,
   GetDocusignEnvelopeParams,
+  GetEgnyteFileParams,
+  ListEgnyteFolderParams,
   UploadFileToEgnyteParams,
   LoanProCustomerObject,
   RunComputerAgentOptions,
@@ -80,6 +82,24 @@ const formHasDocumentElement = (steps: any): boolean =>
       (container: any) => !!container?.properties?.document_editor
     )
   );
+
+/** Wait for step saves already started by this form, including a newer save
+ * queued while an earlier one was settling. */
+export const waitForPendingStepSubmission = async (client: any) => {
+  let submission = client.submitQueue;
+  while (submission) {
+    try {
+      await submission;
+    } catch (error) {
+      // A reconnect can acknowledge a failed save without replacing its promise.
+      // Only the original write's acknowledgement can recover that rejection.
+      if (!(await client.hasRecoveredSubmission?.(submission, error)))
+        throw error;
+    }
+    if (submission === client.submitQueue) return;
+    submission = client.submitQueue;
+  }
+};
 
 /**
  * Used by contextRef in <Form />, renderAt for vanillajs, and the lifecycle
@@ -334,6 +354,10 @@ export const getFormContext = (formUuid: string) => {
       formState.uploadFileToEgnyte(params),
     createEgnyteFolder: (params: CreateEgnyteFolderParams) =>
       formState.createEgnyteFolder(params),
+    listEgnyteFolder: (params: ListEgnyteFolderParams = {}) =>
+      formState.listEgnyteFolder(params),
+    getEgnyteFile: (params: GetEgnyteFileParams) =>
+      formState.getEgnyteFile(params),
     getDocusignBrands: () => formState.getDocusignBrands(),
     applyAlloyJourney: (journeyToken: string, entities: AlloyEntities) =>
       formState.client.alloyJourneyApplication(journeyToken, entities),
@@ -341,8 +365,14 @@ export const getFormContext = (formUuid: string) => {
       formState.client.searchLoanProCustomerByAuthorizedEmail(),
     createLoanProCustomer: (bodyParams: LoanProCustomerObject) =>
       formState.client.createLoanProCustomerWithAuthorizedEmail(bodyParams),
-    setCollaboratorAsCompleted: (templateId: string) =>
-      formState.client.setCollaboratorAsCompleted(templateId),
+    setCollaboratorAsCompleted: async (templateId: string) => {
+      await waitForPendingStepSubmission(formState.client);
+      await Promise.all([
+        formState.client.flushCustomFields(),
+        defaultClient.flushCustomFields()
+      ]);
+      return formState.client.setCollaboratorAsCompleted(templateId);
+    },
     setTaskStatus: (templateId: string, taskStatusId: string) =>
       formState.client.setTaskStatus(templateId, taskStatusId),
     dataHubAction: async ({
@@ -431,7 +461,8 @@ export const getFormContext = (formUuid: string) => {
       // It requires roleId. Omit it to apply that role to every copy; a
       // copy-specific entry overrides the default for the same role.
       signers?: {
-        documentId: string;
+        // Omit only for an exclusion-only entry, e.g. a Quik recipient.
+        documentId?: string;
         roleId?: string;
         repeatIndex?: number;
         // DocuSign-only identity across documents; omit for email grouping.
@@ -440,6 +471,17 @@ export const getFormContext = (formUuid: string) => {
         name?: string;
         phone?: string;
         filler?: boolean;
+        // DocuSign visibility only; the filler still sees every PDF in review.
+        // Use template IDs, quik:<form_id> (all copies of that Quik form), or
+        // per-copy document references for mixed/repeated packets. The quik:
+        // prefix is reserved for Quik forms. Numeric positions require one PDF
+        // per template source. Uploaded files cannot be exclusion targets in v1.
+        // DocuSign enables envelope-wide tab-based visibility. Each signer must
+        // explicitly exclude other signers' tabbed documents they have no fields
+        // on, or generation fails rather than silently hiding more documents.
+        // Unsigned documents remain visible unless explicitly excluded.
+        // Nonempty lists must agree on every row for the same person.
+        excludedDocuments?: (number | string)[];
       }[];
       envelopeAction?: 'sign' | 'fill' | 'download' | 'save' | 'open_in_editor';
       signMethod?: 'feathery' | 'docusign';
@@ -448,8 +490,8 @@ export const getFormContext = (formUuid: string) => {
       draft?: boolean;
       // Only for envelopeAction 'open_in_editor': which buttons the editor
       // toolbar offers. 'draft' is DocuSign-only (it finalizes as a sign with
-      // draft=true).
-      toolbarActions?: ('sign' | 'download' | 'save' | 'draft')[];
+      // draft=true); 'print' shows only in the overlay review screen.
+      toolbarActions?: ('sign' | 'download' | 'save' | 'draft' | 'print')[];
       // Only for envelopeAction 'open_in_editor': true locks the PDF fields in
       // the review viewer, like the Generate Documents action's editor "Read
       // only" setting. Has no effect on docx or pptx documents. Defaults to
@@ -524,6 +566,55 @@ export const getFormContext = (formUuid: string) => {
           )
         );
       }
+      for (const signer of signers ?? []) {
+        const excluded = signer.excludedDocuments;
+        if (excluded === undefined) continue;
+        if (
+          !Array.isArray(excluded) ||
+          !excluded.every(
+            (value) =>
+              (typeof value === 'number' &&
+                Number.isInteger(value) &&
+                value >= 0) ||
+              (typeof value === 'string' &&
+                value.trim().length > 0 &&
+                value.length <= 255)
+          )
+        ) {
+          return Promise.reject(
+            new Error(
+              'generateDocuments: excludedDocuments must be an array of nonnegative integer positions or document IDs/references'
+            )
+          );
+        }
+        if (!excluded.length) continue;
+        if (typeof signer.email !== 'string' || !signer.email.trim()) {
+          return Promise.reject(
+            new Error(
+              'generateDocuments: signer exclusions require a nonempty email'
+            )
+          );
+        }
+        if (
+          signMethod !== 'docusign' ||
+          merge ||
+          download ||
+          (envelopeAction &&
+            envelopeAction !== 'sign' &&
+            !(
+              envelopeAction === 'open_in_editor' &&
+              toolbarActions?.some(
+                (action) => action === 'sign' || action === 'draft'
+              )
+            ))
+        ) {
+          return Promise.reject(
+            new Error(
+              'generateDocuments: signer exclusions require separate-document DocuSign signing or a review with Draft/Sign'
+            )
+          );
+        }
+      }
       // Capture before pending field saves or document review can yield.
       customFields =
         customFields === undefined
@@ -536,7 +627,12 @@ export const getFormContext = (formUuid: string) => {
                   : { ...value, listItems: [...value.listItems] }
               ])
             );
-      signers = signers?.map((signer) => ({ ...signer }));
+      signers = signers?.map((signer) => ({
+        ...signer,
+        ...(signer.excludedDocuments?.length
+          ? { excludedDocuments: [...signer.excludedDocuments] }
+          : {})
+      }));
       if (
         signMethod !== 'docusign' &&
         (signers?.some((signer) => signer.signerId?.trim()) ||
@@ -695,11 +791,13 @@ export const getFormContext = (formUuid: string) => {
       }
       // Document generation reads whatever the fuser has on file, so pending
       // field edits have to land before it runs or it fills/signs stale data.
-      const flushFields = () =>
-        Promise.all([
+      const flushFields = async () => {
+        await waitForPendingStepSubmission(formState.client);
+        await Promise.all([
           formState.client.flushCustomFields(),
           defaultClient.flushCustomFields()
         ]);
+      };
       // Source objects, DocuSign, signers, the editor, and the sign/save
       // envelope actions all need the same endpoint + editor flow the Generate
       // Documents action uses, so route through the <Form />-registered flow
@@ -728,7 +826,8 @@ export const getFormContext = (formUuid: string) => {
                 email,
                 name,
                 phone,
-                filler
+                filler,
+                excludedDocuments
               }) => ({
                 document_id: documentId,
                 ...(roleId ? { role_id: roleId } : {}),
@@ -739,7 +838,10 @@ export const getFormContext = (formUuid: string) => {
                 ...(signerId?.trim() ? { signer_id: signerId.trim() } : {}),
                 ...(name ? { name } : {}),
                 ...(phone ? { phone } : {}),
-                filler: !!filler
+                filler: !!filler,
+                ...(excludedDocuments?.length
+                  ? { excluded_documents: excludedDocuments }
+                  : {})
               })
             ),
             editor_toolbar_actions: toolbarActions,
