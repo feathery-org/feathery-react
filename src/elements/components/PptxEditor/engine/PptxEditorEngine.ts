@@ -30,6 +30,7 @@ import {
   deleteShape,
   insertImage,
   insertSlideNumber,
+  fitTableColumns,
   insertTable,
   mergeTableCells,
   removeTableColumn,
@@ -60,9 +61,24 @@ import {
   snapTableRowsToContent,
   unmergeTableCells
 } from '../core/model/edit';
+import { readTextBody } from '../core/model/read';
+import { tableCell } from '../core/model/table';
 import type { Deck, Shape, Slide } from '../core/model/types';
-import type { OTree } from '../core/opc/xml';
-import type { CommandMeta, EditorCommand, Invalidation } from './commands';
+import {
+  buildXml,
+  child,
+  childrenOf,
+  descendant,
+  el,
+  getAttr,
+  type OTree
+} from '../core/opc/xml';
+import type {
+  CommandMeta,
+  EditorCommand,
+  Invalidation,
+  TableCellAddress
+} from './commands';
 import { deriveChangeRecord, type PptxChangeRecord } from './changes';
 
 const HISTORY_LIMIT = 100;
@@ -168,6 +184,44 @@ function jsonInvalidations(
   return invalidations;
 }
 
+/** A top-level shape's place on its slide and its XML, found by its id */
+function placedShape(
+  slide: OTree | undefined,
+  shapeId: string
+): { at: number; xml: string } | null {
+  const spTree = slide
+    ?.map((node) => descendant(node, 'p:spTree'))
+    .find(Boolean);
+  const shapes = spTree ? childrenOf(spTree) : [];
+  const at = shapes.findIndex(
+    (node) => getAttr(descendant(node, 'p:cNvPr') ?? {}, 'id') === shapeId
+  );
+  return at < 0 ? null : { at, xml: buildXml([shapes[at]]) };
+}
+
+// A transaction's command that left its shape as it was has nothing to review
+function changedOnly(
+  invalidations: Invalidation[],
+  before: PptxHistorySnapshot,
+  after: PptxHistorySnapshot
+): Invalidation[] {
+  return invalidations.flatMap((invalidation): Invalidation[] => {
+    if (invalidation.kind !== 'shapes') return [invalidation];
+    const shapeIds = invalidation.shapeIds.filter((shapeId) => {
+      const was = placedShape(
+        before.sourceSlides[invalidation.slideId],
+        shapeId
+      );
+      const now = placedShape(
+        after.sourceSlides[invalidation.slideId],
+        shapeId
+      );
+      return !was || !now || was.at !== now.at || was.xml !== now.xml;
+    });
+    return shapeIds.length ? [{ ...invalidation, shapeIds }] : [];
+  });
+}
+
 /** Framework-free owner of PPTX mutations, JSON projection, transactions and history. */
 export class PptxEditorEngine {
   private deck: Deck | null;
@@ -185,6 +239,16 @@ export class PptxEditorEngine {
   private pendingSnapshots = new Map<
     string,
     { before: PptxHistorySnapshot; after: PptxHistorySnapshot }
+  >();
+
+  // Suggestions each accept or reject settled, so undoing it makes them pending again
+  private settledSuggestions = new Map<
+    string,
+    {
+      status: 'accepted' | 'rejected';
+      record: PptxChangeRecord;
+      snapshots: { before: PptxHistorySnapshot; after: PptxHistorySnapshot };
+    }
   >();
 
   private openTransaction: OpenTransaction | null = null;
@@ -233,6 +297,7 @@ export class PptxEditorEngine {
       throw new Error('Reopening a deck with a different set of slides');
 
     for (const slide of slides) deck.pkg.setXmlPart(slide.path, slide.raw);
+    deck.slides = [];
     rebuildSlides(deck);
     this.adopt(deck);
   }
@@ -256,11 +321,12 @@ export class PptxEditorEngine {
     this.openTransaction = open;
     const close = () => {
       this.openTransaction = null;
+      const after = this.present || captureHistorySnapshot(deck, before);
       return this.record(
         before,
-        this.present || captureHistorySnapshot(deck, before),
+        after,
         meta.label || open.labels[0] || 'Edit',
-        open.invalidations,
+        changedOnly(open.invalidations, before, after),
         'change',
         open.createdShapeIds,
         meta
@@ -280,7 +346,7 @@ export class PptxEditorEngine {
     // untouched slides structurally). Consumers must deepClone before mutating
     // a draft - the JSON panel and applySlideJson callers already do.
     const document =
-      this.present?.document || (this.deck ? deckToJSON(this.deck) : null);
+      this.current()?.document || (this.deck ? deckToJSON(this.deck) : null);
     return {
       document,
       dirty: !!(
@@ -333,7 +399,11 @@ export class PptxEditorEngine {
       }
       case 'format-text': {
         const slide = this.requireSlide(command.slideId);
-        const shape = this.requireTextShape(slide, command.shapeId);
+        const shape = this.requireTextTarget(
+          slide,
+          command.shapeId,
+          command.cell
+        );
         if (command.ranges?.length)
           setTextRangeStyle(deck, slide, shape, command.ranges, command.style);
         else setTextStyle(deck, slide, shape, command.style);
@@ -380,7 +450,11 @@ export class PptxEditorEngine {
       }
       case 'replace-rich-text': {
         const slide = this.requireSlide(command.slideId);
-        const shape = this.requireTextShape(slide, command.shapeId);
+        const shape = this.requireTextTarget(
+          slide,
+          command.shapeId,
+          command.cell
+        );
         setShapeRichText(deck, slide, shape, command.paragraphs);
         invalidations = [
           { kind: 'shapes', slideId: slide.path, shapeIds: [shape.id] }
@@ -420,7 +494,7 @@ export class PptxEditorEngine {
       }
       case 'edit-table': {
         const slide = this.requireSlide(command.slideId);
-        const shape = this.requireShape(slide, command.shapeId);
+        const shape = this.requireShapeOrGroupMember(slide, command.shapeId);
         if (shape.type !== 'table')
           throw new Error(
             `Table ${command.shapeId} was not found on ${slide.path}`
@@ -438,16 +512,25 @@ export class PptxEditorEngine {
               );
               break;
             case 'add-row':
-              addTableRow(deck, slide, shape, operation.index);
+              addTableRow(deck, slide, shape, operation.index, operation.like);
               break;
             case 'remove-row':
               removeTableRow(deck, slide, shape, operation.index);
               break;
             case 'add-column':
-              addTableColumn(deck, slide, shape, operation.index);
+              addTableColumn(
+                deck,
+                slide,
+                shape,
+                operation.index,
+                operation.like
+              );
               break;
             case 'remove-column':
               removeTableColumn(deck, slide, shape, operation.index);
+              break;
+            case 'fit-columns':
+              fitTableColumns(deck, slide, shape, operation.width);
               break;
             case 'set-column-width':
               setTableColumnWidth(
@@ -748,6 +831,13 @@ export class PptxEditorEngine {
       this.shelvedRecords.set(undone.transactionId, undone);
       this.changeLog = this.changeLog.filter((record) => record !== undone);
     }
+    const settled = this.settledSuggestions.get(String(entry.id));
+    if (settled) {
+      this.changeLog = this.changeLog.map((record) =>
+        record.id === settled.record.id ? settled.record : record
+      );
+      this.pendingSnapshots.set(settled.record.id, settled.snapshots);
+    }
     this.present = entry.before;
     this.revision += 1;
     this.historyRevision += 1;
@@ -768,12 +858,44 @@ export class PptxEditorEngine {
       this.shelvedRecords.delete(String(entry.id));
       this.changeLog = [...this.changeLog, shelved];
     }
+    const settled = this.settledSuggestions.get(String(entry.id));
+    if (settled) {
+      this.changeLog = this.changeLog.map((record) =>
+        record.id === settled.record.id
+          ? {
+              ...record,
+              status: settled.status,
+              beforeSlides: undefined,
+              beforeSlideRels: undefined,
+              changedSlides: undefined
+            }
+          : record
+      );
+      this.pendingSnapshots.delete(settled.record.id);
+    }
     this.present = entry.after;
     this.revision += 1;
     this.historyRevision += 1;
     const result = this.result(true, historyInvalidations(restored));
     this.emit('redo', result);
     return result;
+  }
+
+  /** Drop what undo set aside, so nothing undone can come back */
+  discardRedo(): void {
+    this.dropRedo(this.redoStack.length);
+  }
+
+  // Drop the redo entries that would replay last, with what they set aside
+  private dropRedo(count: number): void {
+    for (const entry of this.redoStack.slice(0, count)) {
+      const id = String(entry.id);
+      this.settledSuggestions.delete(id);
+      const shelved = this.shelvedRecords.get(id);
+      if (shelved) this.pendingSnapshots.delete(shelved.id);
+      this.shelvedRecords.delete(id);
+    }
+    this.redoStack = this.redoStack.slice(count);
   }
 
   canUndo(): boolean {
@@ -794,14 +916,40 @@ export class PptxEditorEngine {
       .length;
   }
 
-  /** Accept a pending suggestion: the deck already carries it, only the
-   *  record's status flips. */
+  /** Accept a pending suggestion: the deck already carries it, so only the
+   *  record's status flips, as its own undo step. */
   acceptChange(id: string): boolean {
     const record = this.changeLog.find((candidate) => candidate.id === id);
     if (!record || record.status !== 'pending') return false;
+    // Redo must not replay an undone accept or reject of this suggestion, or what follows it
+    const settledAt = this.redoStack.findIndex(
+      (entry) => this.settledSuggestions.get(String(entry.id))?.record.id === id
+    );
+    if (settledAt >= 0) this.dropRedo(settledAt + 1);
+    const snapshots = this.pendingSnapshots.get(id);
+    if (snapshots && this.present && !this.openTransaction) {
+      const entryId = ++this.sequence;
+      this.pushHistory({
+        id: entryId,
+        label: 'Accept suggestion',
+        before: this.present,
+        after: this.present
+      });
+      this.settledSuggestions.set(String(entryId), {
+        status: 'accepted',
+        record,
+        snapshots
+      });
+    }
     this.changeLog = this.changeLog.map((candidate) =>
       candidate === record
-        ? { ...candidate, status: 'accepted' as const, beforeSlides: undefined }
+        ? {
+            ...candidate,
+            status: 'accepted' as const,
+            beforeSlides: undefined,
+            beforeSlideRels: undefined,
+            changedSlides: undefined
+          }
         : candidate
     );
     this.pendingSnapshots.delete(id);
@@ -833,7 +981,7 @@ export class PptxEditorEngine {
         deck,
         keepingOtherSlides(
           snapshots.before,
-          this.present as PptxHistorySnapshot,
+          this.current() as PptxHistorySnapshot,
           slidesChangedBetween(snapshots.before, snapshots.after)
         )
       );
@@ -909,9 +1057,27 @@ export class PptxEditorEngine {
         authorLabel: 'Reject'
       }
     );
+    const rejectEntry =
+      result.changed && !this.openTransaction
+        ? String(this.sequence)
+        : undefined;
+    if (rejectEntry)
+      this.settledSuggestions.set(rejectEntry, {
+        status: 'rejected',
+        record,
+        snapshots
+      });
     this.changeLog = this.changeLog.map((candidate) =>
       candidate.id === id
-        ? { ...candidate, status: 'rejected' as const, beforeSlides: undefined }
+        ? {
+            ...candidate,
+            status: 'rejected' as const,
+            beforeSlides: undefined,
+            beforeSlideRels: undefined,
+            changedSlides: undefined
+          }
+        : candidate.transactionId === rejectEntry
+        ? { ...candidate, rejects: id }
         : candidate
     );
     this.pendingSnapshots.delete(id);
@@ -921,7 +1087,7 @@ export class PptxEditorEngine {
 
   // Every target's XML still looks the way the suggestion left it, wherever it sits now
   private isUnchangedSince(record: PptxChangeRecord): boolean {
-    const present = this.present;
+    const present = this.current();
     const snapshots = this.pendingSnapshots.get(record.id);
     if (!present || !snapshots) return false;
     return record.targets.every((target) => {
@@ -947,16 +1113,24 @@ export class PptxEditorEngine {
 
   /** Cheap dirty check against the saved baseline (no snapshot cloning). */
   isDirty(): boolean {
+    const present = this.current();
     return !!(
-      this.present &&
+      present &&
       this.baseline &&
-      !sameHistoryDocument(this.present, this.baseline)
+      !sameHistoryDocument(present, this.baseline)
     );
   }
 
   /** Handle to the current state, to pass to markSaved once an export of it
    *  has been persisted (edits made meanwhile stay dirty). */
   savePoint(): PptxSavePoint | null {
+    return this.current();
+  }
+
+  // A transaction snapshots the deck when it closes, a read before then takes one on demand
+  private current(): PptxHistorySnapshot | null {
+    if (!this.present && this.deck)
+      this.present = captureHistorySnapshot(this.deck);
     return this.present;
   }
 
@@ -990,6 +1164,7 @@ export class PptxEditorEngine {
     this.changeLog = [];
     this.shelvedRecords.clear();
     this.pendingSnapshots.clear();
+    this.settledSuggestions.clear();
     this.historyRevision += 1;
   }
 
@@ -1002,6 +1177,7 @@ export class PptxEditorEngine {
     this.changeLog = [];
     this.shelvedRecords.clear();
     this.pendingSnapshots.clear();
+    this.settledSuggestions.clear();
     this.deck = null;
     this.present = null;
     this.baseline = null;
@@ -1017,28 +1193,43 @@ export class PptxEditorEngine {
     meta: CommandMeta = {}
   ): CommandResult {
     const deck = this.requireDeck();
-    const before = this.present || captureHistorySnapshot(deck);
-    const after = captureHistorySnapshot(deck, before);
-    this.present = after;
     invalidations = this.groupOwnedInvalidations(invalidations);
     const open = this.openTransaction;
-    if (!open)
-      return this.record(
-        before,
-        after,
-        label,
-        invalidations,
-        event,
-        createdShapeIds,
-        meta
-      );
-    const changed = !sameHistoryDocument(before, after);
-    if (changed) {
+    // A transaction snapshots the deck once when it closes, not after every command
+    if (open) {
+      this.present = null;
       open.labels.push(label);
       open.invalidations.push(...invalidations);
       open.createdShapeIds.push(...createdShapeIds);
+      const snapshot = () => this.snapshot();
+      return {
+        changed: true,
+        invalidations,
+        createdShapeIds,
+        get snapshot() {
+          return snapshot();
+        }
+      };
     }
-    return this.result(changed, invalidations, createdShapeIds);
+    const before = this.present || captureHistorySnapshot(deck);
+    const after = captureHistorySnapshot(deck, before);
+    this.present = after;
+    return this.record(
+      before,
+      after,
+      label,
+      invalidations,
+      event,
+      createdShapeIds,
+      meta
+    );
+  }
+
+  private pushHistory(entry: PptxHistoryEntry): void {
+    const history = [...this.undoStack, entry];
+    for (const dropped of history.slice(0, -HISTORY_LIMIT))
+      this.settledSuggestions.delete(String(dropped.id));
+    this.undoStack = history.slice(-HISTORY_LIMIT);
   }
 
   private record(
@@ -1053,15 +1244,8 @@ export class PptxEditorEngine {
     this.present = after;
     if (sameHistoryDocument(before, after)) return this.result(false, []);
     const entryId = ++this.sequence;
-    this.undoStack = [
-      ...this.undoStack,
-      { id: entryId, label, before, after }
-    ].slice(-HISTORY_LIMIT);
-    this.redoStack = [];
-    // Redo is gone, so records shelved by undo can never come back.
-    for (const shelved of this.shelvedRecords.values())
-      this.pendingSnapshots.delete(shelved.id);
-    this.shelvedRecords.clear();
+    this.pushHistory({ id: entryId, label, before, after });
+    this.discardRedo();
     const changeRecord = deriveChangeRecord({
       transactionId: entryId,
       label,
@@ -1073,6 +1257,8 @@ export class PptxEditorEngine {
     if (changeRecord.status === 'pending') {
       this.pendingSnapshots.set(changeRecord.id, { before, after });
       changeRecord.beforeSlides = slidesBefore(changeRecord, before);
+      changeRecord.changedSlides = [...slidesChangedBetween(before, after)];
+      changeRecord.beforeSlideRels = before.manifest.slideRels;
     }
     this.changeLog = [...this.changeLog, changeRecord];
     this.revision += 1;
@@ -1139,6 +1325,29 @@ export class PptxEditorEngine {
     if (!shape?.text)
       throw new Error(`Text shape ${shapeId} was not found on ${slide.path}`);
     return shape;
+  }
+
+  // A table cell's text is edited like a shape's, through a view of the cell's text body
+  private requireTextTarget(
+    slide: Slide,
+    shapeId: string,
+    cell: TableCellAddress | undefined
+  ): Shape {
+    if (!cell) return this.requireTextShape(slide, shapeId);
+    const shape = this.requireShapeOrGroupMember(slide, shapeId);
+    const cellNode =
+      shape.type === 'table' ? tableCell(shape, cell.row, cell.col) : undefined;
+    // A cell may leave out its text body until it holds text
+    if (cellNode && !child(cellNode, 'a:txBody'))
+      childrenOf(cellNode).unshift(
+        el('a:txBody', undefined, [el('a:bodyPr'), el('a:lstStyle'), el('a:p')])
+      );
+    const text = readTextBody(cellNode && child(cellNode, 'a:txBody'));
+    if (!text)
+      throw new Error(
+        `Cell ${cell.row},${cell.col} of table ${shapeId} has no text on ${slide.path}`
+      );
+    return { ...shape, text };
   }
 
   private requireShape(slide: Slide, shapeId: string): Shape {

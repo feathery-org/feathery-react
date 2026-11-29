@@ -243,6 +243,8 @@ export interface InvariantContext {
   changed: ReadonlySet<string>;
   removed: ReadonlySet<string>;
   created: ReadonlySet<string>;
+  /** Each created node the write copied, by its new id: the id of the node it copies. */
+  copies?: Readonly<Record<string, string>>;
 }
 
 export interface Invariant {
@@ -366,11 +368,14 @@ export interface EditorHost {
   undo(): void;
   canRedo(): boolean;
   redo(): void;
+  discardRedo?(): void;
   readOnly(): boolean;
   /** The person's selection as the editor reports it, opaque to the core; null when there is none. */
   selection?(): unknown;
   /** Where each page the editor lays out starts, opaque to the core, null when it has no pages */
   pages?(): unknown;
+  /** Accept or reject cards with the editor's own suggestion tracking, false and nothing changed when it cannot */
+  resolveCards?(changeSetIds: string[], accept: boolean): boolean;
 }
 
 export interface SeamContext {
@@ -436,6 +441,8 @@ export interface PlanContext {
   intended: DocumentView;
   beforeResidue: Residue;
   intendedResidue: Residue;
+  /** Each created node the write copied, by its new id: the id of the node it copies. */
+  copies?: Readonly<Record<string, string>>;
   beforeNative: string;
   /** What the card says: the engine's title and the write's intent, for the group tag. */
   card?: { title: string; intent: string };
@@ -520,6 +527,7 @@ export interface Pack {
   residueKeys?: Readonly<Record<string, string>>;
   /** Own fields that are content rather than formatting (a binding): a change to one is an edit. */
   featureKeys?: readonly string[];
+  featureSpecs?: readonly PropertySpec[];
   /**
    * The editor's selection (`EditorHost.selection`) as node ids and character offsets into each
    * node's own text, with the selected text; null when it does not fall in addressable nodes.
