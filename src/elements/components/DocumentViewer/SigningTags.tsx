@@ -108,12 +108,12 @@ const VISUALLY_HIDDEN = {
 // A nameless recipient goes by their email, so it isn't repeated beside it.
 const signerIdentity = (signers: SigningRecipient[], signer: number) => {
   const { name, email } = signers[signer] ?? {};
-  const shown = name || email || `Signer ${signer + 1}`;
-  const extra = name && email ? email : null;
+  const primary = name || email || `Signer ${signer + 1}`;
+  const secondary = name && email ? email : null;
   return {
-    name: shown,
-    email: extra,
-    label: extra ? `${shown} (${extra})` : shown
+    primary,
+    secondary,
+    label: secondary ? `${primary} (${secondary})` : primary
   };
 };
 
@@ -249,9 +249,11 @@ export function SignerLegend({ signers, tags, onJump }: SignerLegendProps) {
       <li css={{ color: color.textMuted, fontSize: fontSize.sm }}>Signers</li>
       {tagged.map((signer) => {
         const { fill, border } = signerColor(signer);
-        const { name, email, label } = signerIdentity(signers, signer);
+        const { primary, secondary, label } = signerIdentity(signers, signer);
         return (
-          <li key={signer}>
+          // Shrinkable, so on a phone a long email ellipsises instead of
+          // pushing the count out of view.
+          <li key={signer} css={{ minWidth: 0, maxWidth: '100%' }}>
             <button
               type='button'
               title={`Go to the next field for ${label}`}
@@ -260,6 +262,7 @@ export function SignerLegend({ signers, tags, onJump }: SignerLegendProps) {
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
+                maxWidth: '100%',
                 padding: '4px 8px',
                 border: '1px solid transparent',
                 borderRadius: radius.sm,
@@ -274,6 +277,7 @@ export function SignerLegend({ signers, tags, onJump }: SignerLegendProps) {
               <span
                 aria-hidden='true'
                 css={{
+                  flex: 'none',
                   width: 12,
                   height: 12,
                   boxSizing: 'border-box',
@@ -282,10 +286,11 @@ export function SignerLegend({ signers, tags, onJump }: SignerLegendProps) {
                   border: `1px solid ${border}`
                 }}
               />
-              {name}
-              {email && (
+              {primary}
+              {secondary && (
                 <span
                   css={{
+                    minWidth: 0,
                     maxWidth: 240,
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
@@ -294,7 +299,7 @@ export function SignerLegend({ signers, tags, onJump }: SignerLegendProps) {
                     fontSize: fontSize.sm
                   }}
                 >
-                  {email}
+                  {secondary}
                 </span>
               )}
               <span css={{ color: color.textMuted, fontSize: fontSize.sm }}>
