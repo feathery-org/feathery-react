@@ -27,7 +27,8 @@ export interface SigningTag {
 }
 
 export interface SigningRecipient {
-  name: string;
+  name: string | null;
+  email?: string | null;
 }
 
 interface SignerColor {
@@ -104,8 +105,17 @@ const VISUALLY_HIDDEN = {
   whiteSpace: 'nowrap'
 } as const;
 
-const signerName = (signers: SigningRecipient[], signer: number) =>
-  signers[signer]?.name || `Signer ${signer + 1}`;
+// A nameless recipient goes by their email, so it isn't repeated beside it.
+const signerIdentity = (signers: SigningRecipient[], signer: number) => {
+  const { name, email } = signers[signer] ?? {};
+  const shown = name || email || `Signer ${signer + 1}`;
+  const extra = name && email ? email : null;
+  return {
+    name: shown,
+    email: extra,
+    label: extra ? `${shown} (${extra})` : shown
+  };
+};
 
 const PenIcon = ({ size }: { size: number }) => (
   <svg
@@ -146,10 +156,9 @@ export function SigningTagLayer({
         const height = tag.height * scale;
         const isInline = INLINE_TYPES.includes(tag.type);
         const isMark = MARK_TYPES.includes(tag.type);
-        const label = `${TAG_LABEL[tag.type]}: ${signerName(
-          signers,
-          tag.signer
-        )}`;
+        const label = `${TAG_LABEL[tag.type]}: ${
+          signerIdentity(signers, tag.signer).label
+        }`;
         return (
           <div
             key={`${tag.signer}-${tag.type}-${tag.x}-${tag.y}`}
@@ -240,11 +249,12 @@ export function SignerLegend({ signers, tags, onJump }: SignerLegendProps) {
       <li css={{ color: color.textMuted, fontSize: fontSize.sm }}>Signers</li>
       {tagged.map((signer) => {
         const { fill, border } = signerColor(signer);
+        const { name, email, label } = signerIdentity(signers, signer);
         return (
           <li key={signer}>
             <button
               type='button'
-              title={`Go to the next field for ${signerName(signers, signer)}`}
+              title={`Go to the next field for ${label}`}
               onClick={() => onJump(signer)}
               css={{
                 display: 'flex',
@@ -272,7 +282,21 @@ export function SignerLegend({ signers, tags, onJump }: SignerLegendProps) {
                   border: `1px solid ${border}`
                 }}
               />
-              {signerName(signers, signer)}
+              {name}
+              {email && (
+                <span
+                  css={{
+                    maxWidth: 240,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    color: color.textMuted,
+                    fontSize: fontSize.sm
+                  }}
+                >
+                  {email}
+                </span>
+              )}
               <span css={{ color: color.textMuted, fontSize: fontSize.sm }}>
                 {counts[signer]}
                 <span css={VISUALLY_HIDDEN}>
