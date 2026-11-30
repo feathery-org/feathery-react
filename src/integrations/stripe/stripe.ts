@@ -11,12 +11,29 @@ import Cart from './Cart';
 import { fieldValues, initState } from '../../utils/init';
 import { ACTION_PURCHASE_PRODUCTS } from '../../utils/elementActions';
 import BigDecimal from 'js-big-decimal';
+import { applyCspNonce, getCspNonce } from '../../utils/csp';
+
+// The URL @stripe/stripe-js@7.3.0 injects (its RELEASE_TRAIN). Keep in sync
+// when upgrading that package.
+const STRIPE_JS_URL = 'https://js.stripe.com/basil/stripe.js';
+
+// loadStripe can't nonce its tag but reuses an existing Stripe.js script, so
+// add a nonced one first.
+function addNoncedStripeScript() {
+  const doc = featheryDoc();
+  if (!getCspNonce() || doc.querySelector(`script[src="${STRIPE_JS_URL}"]`))
+    return;
+  const script = applyCspNonce(doc.createElement('script'));
+  script.src = STRIPE_JS_URL;
+  doc.head.appendChild(script);
+}
 
 const stripePromise = new Promise((resolve) => {
   if (runningInClient())
     featheryDoc().addEventListener(
       'stripe_key_loaded',
       (event: { detail: { key: string } }) => {
+        addNoncedStripeScript();
         const promise = loadStripe(event.detail.key);
         promise.then((stripe) => {
           resolve(stripe);

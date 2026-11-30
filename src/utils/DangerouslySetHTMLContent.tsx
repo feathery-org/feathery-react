@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { featheryDoc } from './browser';
 import { removeCustomErrorHandler, setCustomErrorHandler } from './error';
+import { applyCspNonceToTree } from './csp';
 
 // Allows running scripts in dangerous HTML
 function DangerouslySetHtmlContent({ html = '', ...rest }: any) {
@@ -14,6 +15,7 @@ function DangerouslySetHtmlContent({ html = '', ...rest }: any) {
 
     setCustomErrorHandler();
     const slotHtml = featheryDoc().createRange().createContextualFragment(html); // Create a 'tiny' document and parse the html string
+    applyCspNonceToTree(slotHtml);
     divRef.current.innerHTML = ''; // Clear the container
     divRef.current.appendChild(slotHtml); // Append the new content
     setRemoveScriptHandler(true);

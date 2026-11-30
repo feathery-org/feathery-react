@@ -5,6 +5,7 @@ import { featheryDoc, runningInClient } from './browser';
 import { getCspNonce } from './csp';
 
 let cache: EmotionCache | undefined;
+let cacheNonce = '';
 
 // Emotion-generated rules and user CSS class selectors (e.g.
 // `.feathery-table-cell`) have equal specificity, so whichever stylesheet
@@ -14,8 +15,12 @@ let cache: EmotionCache | undefined;
 // CSS resets on host pages still lose to the class-level default styles.
 //
 // Only called in the browser — see FeatheryCacheProvider.
+//
+// Rebuilt if the nonce changes, so a Form rendered before init() picks it up
+// on its next render instead of staying blocked.
 function getFeatheryCache(): EmotionCache {
-  if (!cache) {
+  const nonce = getCspNonce();
+  if (!cache || cacheNonce !== nonce) {
     const doc = featheryDoc();
     let insertionPoint: HTMLElement | undefined =
       doc.querySelector('meta[name="feathery-emotion-insertion-point"]') ??
@@ -28,8 +33,9 @@ function getFeatheryCache(): EmotionCache {
     cache = createCache({
       key: 'feathery',
       insertionPoint,
-      nonce: getCspNonce() || undefined
+      nonce: nonce || undefined
     });
+    cacheNonce = nonce;
   }
   return cache;
 }

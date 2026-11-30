@@ -1,10 +1,15 @@
 import {
   applyCspNonce,
+  applyCspNonceToTree,
   cspNonceAttr,
   getCspNonce,
   setCspNonce
 } from '../csp';
 import { createTemplate } from '../../elements/fields/CustomField/template';
+import { dynamicImport } from '../../integrations/utils';
+import { ensureSpinnerStyles } from '../../elements/components/Spinner';
+import { initializeTagManager } from '../../integrations/googleTagManager';
+import { initState } from '../init';
 
 describe('CSP nonce', () => {
   afterEach(() => setCspNonce(undefined));
@@ -50,5 +55,65 @@ describe('CSP nonce', () => {
     expect(cspNonceAttr()).toBe('');
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it('nonces script, style and stylesheet tags in parsed HTML', () => {
+    setCspNonce('n1');
+    const doc = new DOMParser().parseFromString(
+      '<script>1</script><style>a{}</style><link rel="stylesheet" href="x.css"><link rel="icon" href="i.png"><div></div>',
+      'text/html'
+    );
+
+    applyCspNonceToTree(doc);
+
+    expect(doc.querySelectorAll('[nonce="n1"]')).toHaveLength(3);
+    expect(doc.querySelector('link[rel="icon"]')?.hasAttribute('nonce')).toBe(
+      false
+    );
+  });
+
+  it('resolves instead of rejecting when a nonced script fails to load', async () => {
+    setCspNonce('n2');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const promise = dynamicImport('https://example.com/blocked.js');
+    const script = document.head.querySelector<HTMLScriptElement>(
+      'script[src="https://example.com/blocked.js"]'
+    );
+    expect(script?.getAttribute('nonce')).toBe('n2');
+    script?.onerror?.(new Event('error'));
+
+    await expect(promise).resolves.toEqual([undefined]);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('recreates the spinner keyframes tag once a nonce is set', () => {
+    ensureSpinnerStyles();
+    expect(
+      document.getElementById('feathery-spinner-styles')?.hasAttribute('nonce')
+    ).toBe(false);
+
+    setCspNonce('n3');
+    ensureSpinnerStyles();
+
+    const tags = document.querySelectorAll('#feathery-spinner-styles');
+    expect(tags).toHaveLength(1);
+    expect(tags[0].getAttribute('nonce')).toBe('n3');
+  });
+
+  it('loads GTM through a nonced tag instead of inline snippets', () => {
+    setCspNonce('n4');
+    initState.sdkKey = 'test-key';
+
+    initializeTagManager({ api_key: 'GTM-TEST' });
+
+    const scripts = Array.from(document.head.querySelectorAll('script'));
+    const gtm = scripts.find((s) => s.src.includes('gtm.js?id=GTM-TEST'));
+    expect(gtm?.getAttribute('nonce')).toBe('n4');
+    expect(scripts.filter((s) => !s.src && s.textContent)).toHaveLength(0);
+    expect((window as any).dataLayer).toEqual(
+      expect.arrayContaining([expect.objectContaining({ event: 'gtm.js' })])
+    );
   });
 });

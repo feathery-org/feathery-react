@@ -24,7 +24,7 @@ import { DEFAULT_MOBILE_BREAKPOINT } from '../elements/styles';
 import internalState from './internalState';
 import { setSavedStepKey } from './stepHelperFunctions';
 import { createHttpHelpers } from '@feathery/client-utils';
-import { applyCspNonce } from './csp';
+import { applyCspNonce, applyCspNonceToTree } from './csp';
 
 export function isStoreFieldValueAction(el: any) {
   (el.properties?.actions ?? []).some(
@@ -495,6 +495,8 @@ export async function updateCustomHead(headCode: string) {
 
   const parser = new DOMParser();
   const doc = parser.parseFromString(headCode, 'text/html');
+  // Copied onto the recreated <script>s below with the other attributes
+  applyCspNonceToTree(doc);
 
   const scriptWait: any[] = [];
   doc.querySelectorAll('*').forEach((custom) => {

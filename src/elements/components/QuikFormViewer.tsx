@@ -5,7 +5,7 @@ import { generateFormElement } from './QuikFormViewer/transforms/form';
 import { generateSidebarElement } from './QuikFormViewer/transforms/sidebar';
 import FeatheryClient from '../../utils/featheryClient';
 import FeatherySpinner from './Spinner';
-import { applyCspNonce } from '../../utils/csp';
+import { applyCspNonce, applyCspNonceToTree } from '../../utils/csp';
 
 interface FrameProps {
   html?: string;
@@ -200,6 +200,9 @@ const processHtml = (
     fixNewlinesInScriptStrings(rawHtml),
     'text/html'
   );
+  // The srcdoc iframe inherits the host CSP, so the document's own inline
+  // scripts and styles need the nonce too
+  applyCspNonceToTree(doc);
 
   // Disable scrolling on iframe <html> to fix floating back button UI issue
   const styleTag = applyCspNonce(doc.createElement('style'));

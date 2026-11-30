@@ -1,6 +1,6 @@
 import React, { memo } from 'react';
 import { featheryDoc, runningInClient } from '../../utils/browser';
-import { applyCspNonce } from '../../utils/csp';
+import { applyCspNonce, getCspNonce } from '../../utils/csp';
 
 const keyframes = {
   '@keyframes feathery-spinner-rotate': {
@@ -33,7 +33,13 @@ const SPINNER_STYLE_ID = 'feathery-spinner-styles';
 export function ensureSpinnerStyles(): void {
   if (!runningInClient()) return;
   const doc = featheryDoc();
-  if (doc.getElementById(SPINNER_STYLE_ID)) return;
+  const existing = doc.getElementById(SPINNER_STYLE_ID);
+  // Recreate a tag made before init() set the nonce
+  // (Browsers hide the nonce attribute after insertion; the property keeps it.)
+  const existingNonce =
+    existing?.nonce ?? existing?.getAttribute('nonce') ?? '';
+  if (existing && existingNonce === getCspNonce()) return;
+  existing?.remove();
   const styleElement = applyCspNonce(doc.createElement('style'));
   styleElement.id = SPINNER_STYLE_ID;
   styleElement.textContent = keyframesCSS;

@@ -87,8 +87,10 @@ export function dynamicImport(
   }
 }
 
+// Resolves on error too, like scriptjs: callers check for the global they
+// need, and an ad-blocked integration mustn't fail session init.
 function loadNoncedScript(url: string): Promise<void> {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     const doc = featheryWindow().document;
     const script = applyCspNonce(doc.createElement('script'));
     script.src = url;
@@ -97,7 +99,8 @@ function loadNoncedScript(url: string): Promise<void> {
     script.onerror = () => {
       // Allow a later call to retry instead of treating the URL as loaded
       IMPORTED_URLS.delete(url);
-      reject(new Error(`Feathery: failed to load script ${url}`));
+      console.warn(`Feathery: failed to load script ${url}`);
+      resolve();
     };
     doc.head.appendChild(script);
   });
