@@ -589,9 +589,10 @@ describe('IntegrationClient', () => {
       for (const envelopeAction of ['open_in_editor', 'sign']) {
         signers[1].email =
           envelopeAction === 'sign' ? 'mary@example.com' : 'shared@example.com';
-        global.fetch.mockResolvedValue({
+        global.fetch.mockImplementation(async (_url, options) => ({
           ok: true,
           json: jest.fn().mockResolvedValue({
+            generation_id: JSON.parse(options.body).generation_id,
             documents: [
               { envelope_id: 'agreement-copy' },
               { envelope_id: 'internal-copy' }
@@ -604,7 +605,7 @@ describe('IntegrationClient', () => {
               }
             ]
           })
-        });
+        }));
         await client.generateEnvelopes({
           documents: [
             {
@@ -1676,6 +1677,59 @@ describe('IntegrationClient', () => {
           JSON.parse(calls[calls.length - 1][1].body).signer_exclusions
         ).toEqual(signerExclusions);
       }
+    });
+
+    it('isolates merged review polling and refuses another request or an old server response', async () => {
+      const client = new IntegrationClient('test_form_key');
+      const options = {
+        documentIds: ['agreement', 'internal'],
+        signers: [
+          { email: 'client@example.com', excluded_documents: ['internal'] }
+        ],
+        mergeGroups: [['agreement']],
+        signMethod: 'docusign',
+        envelopeAction: 'sign',
+        toolbarActions: ['draft'],
+        repeatable: false,
+        mergeDocs: false,
+        openInEditor: true
+      };
+      for (const echoedId of [undefined, 'another-request']) {
+        global.fetch.mockClear();
+        global.fetch.mockResolvedValue({
+          ok: true,
+          json: async () => ({
+            documents: [{ envelope_id: 'wrong' }],
+            generation_id: echoedId
+          })
+        });
+        await expect(
+          client.generateEnvelopesForEditor({ ...options, runAsync: false })
+        ).resolves.toMatchObject({
+          status: 'error',
+          message: expect.stringContaining('did not match')
+        });
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+      }
+      let generationId;
+      global.fetch.mockImplementation(async (_url, init) => {
+        generationId = JSON.parse(init.body).generation_id;
+        return { ok: true, json: async () => ({}) };
+      });
+      const poll = jest
+        .spyOn(client, 'pollUntilComplete')
+        .mockImplementation(async () => ({
+          generation_id: generationId,
+          documents: [{ envelope_id: 'right' }],
+          signer_exclusions: [
+            { email: 'client@example.com', excluded_envelope_ids: ['internal'] }
+          ]
+        }));
+      await expect(
+        client.generateEnvelopesForEditor({ ...options, runAsync: true })
+      ).resolves.toMatchObject({ documents: [{ envelope_id: 'right' }] });
+      expect(poll.mock.calls[0][0]).toContain(`&generation_id=${generationId}`);
+      poll.mockRestore();
     });
 
     it('omits exclusions on Download and refuses review or direct send against an old backend', async () => {

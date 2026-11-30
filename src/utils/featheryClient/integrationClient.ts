@@ -1,3 +1,4 @@
+import { v4 as uuidv4 } from 'uuid';
 import { fieldValues, initFormsPromise, initInfo, initState } from '../init';
 import { encodeGetParams } from '../primitives';
 import { API_URL, STATIC_URL } from '.';
@@ -1316,6 +1317,10 @@ export default class IntegrationClient {
       (entry) => entry.excluded_documents?.length
     );
     const reviewBeforeSend = hasExclusions && !openInEditor;
+    const generationId =
+      mergeGroups?.length && (openInEditor || reviewBeforeSend)
+        ? uuidv4()
+        : undefined;
     const payload: Record<string, any> = {
       form_key: this.formKey,
       fuser_key: userId,
@@ -1342,6 +1347,7 @@ export default class IntegrationClient {
       merge_docs: mergeDocs
     };
     if (mergeGroups?.length) payload.merge_groups = mergeGroups;
+    if (generationId) payload.generation_id = generationId;
     if (mergedFileName) payload.merged_file_name = mergedFileName;
     if (openInEditor || reviewBeforeSend) {
       // Generate reads the toolbar only to decide whether default field values
@@ -1379,6 +1385,16 @@ export default class IntegrationClient {
       return { status: 'error', message: envelopeErrorMessage(data) };
     const finish = async (result: any) => {
       if (
+        result?.status !== 'error' &&
+        generationId !== result?.generation_id
+      ) {
+        return {
+          status: 'error',
+          message:
+            'Document review did not match this generation request. Nothing was sent. Generate the documents again.'
+        };
+      }
+      if (
         hasExclusions &&
         result?.status !== 'error' &&
         (!Array.isArray(result?.signer_exclusions) ||
@@ -1410,7 +1426,9 @@ export default class IntegrationClient {
     // Interpolating the raw array would stringify an object entry to
     // "[object Object]" and never match the backend's cache keys.
     const dids = documentIds.map(documentRefCacheKey).join(',');
-    const pollUrl = `${getApiUrl()}document/form/generate/poll/?fid=${userId}&dids=${dids}`;
+    const pollUrl = `${getApiUrl()}document/form/generate/poll/?fid=${userId}&dids=${dids}${
+      generationId ? `&generation_id=${generationId}` : ''
+    }`;
     return finish(
       await this.pollUntilComplete(
         pollUrl,
