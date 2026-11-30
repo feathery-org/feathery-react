@@ -3,7 +3,8 @@ import {
   applyCspNonceToTree,
   cspNonceAttr,
   getCspNonce,
-  setCspNonce
+  setCspNonce,
+  subscribeCspNonce
 } from '../csp';
 import { createTemplate } from '../../elements/fields/CustomField/template';
 import { dynamicImport } from '../../integrations/utils';
@@ -115,5 +116,16 @@ describe('CSP nonce', () => {
     expect((window as any).dataLayer).toEqual(
       expect.arrayContaining([expect.objectContaining({ event: 'gtm.js' })])
     );
+  });
+
+  it('notifies subscribers when the nonce is set after render', () => {
+    const listener = jest.fn();
+    const unsubscribe = subscribeCspNonce(listener);
+
+    setCspNonce('n5');
+    unsubscribe();
+    setCspNonce(undefined);
+
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 });

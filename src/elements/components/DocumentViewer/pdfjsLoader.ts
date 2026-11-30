@@ -26,11 +26,18 @@ export const PDFJS_STANDARD_FONT_DATA_URL = `${PDFJS_PACKAGE_CDN}/standard_fonts
 let pdfjsPromise: Promise<any> | null = null;
 
 // `new Function` keeps bundlers (webpack/rollup) from trying to statically
-// resolve or rewrite the import specifier at build time.
-// eslint-disable-next-line no-new-func
-const dynamicImport = new Function('u', 'return import(u)') as (
-  url: string
-) => Promise<any>;
+// resolve or rewrite the import specifier at build time. Built on first use,
+// not at module load: under a CSP without 'unsafe-eval' it throws, and at
+// module load that would stop the whole SDK from loading instead of just the
+// PDF viewer.
+function dynamicImport(url: string): Promise<any> {
+  try {
+    // eslint-disable-next-line no-new-func
+    return new Function('u', 'return import(u)')(url);
+  } catch (e) {
+    return Promise.reject(e);
+  }
+}
 
 export function loadPdfjs(): Promise<any> {
   if (!pdfjsPromise) {

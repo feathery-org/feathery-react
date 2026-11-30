@@ -1,8 +1,8 @@
-import { PropsWithChildren } from 'react';
+import { PropsWithChildren, useSyncExternalStore } from 'react';
 import createCache, { EmotionCache } from '@emotion/cache';
 import { CacheProvider } from '@emotion/react';
 import { featheryDoc, runningInClient } from './browser';
-import { getCspNonce } from './csp';
+import { getCspNonce, subscribeCspNonce } from './csp';
 
 let cache: EmotionCache | undefined;
 let cacheNonce = '';
@@ -48,6 +48,8 @@ export function FeatheryCacheProvider({
   // a module-level singleton cache would mark styles as inserted after the
   // first request and stop emitting them. Stylesheet ordering only matters in
   // the browser anyway.
+  // Subscribed so a Form rendered before init() re-renders with a nonced cache
+  useSyncExternalStore(subscribeCspNonce, getCspNonce, getCspNonce);
   if (!runningInClient()) return <>{children}</>;
   return <CacheProvider value={getFeatheryCache()}>{children}</CacheProvider>;
 }

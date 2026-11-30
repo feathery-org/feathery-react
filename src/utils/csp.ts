@@ -18,6 +18,7 @@
 const NONCE_PATTERN = /^[A-Za-z0-9+/_-]+={0,2}$/;
 
 let cspNonce = '';
+const listeners = new Set<() => void>();
 
 // Webpack's runtime reads this when it creates <script> tags for lazy chunks
 // (the UMD build's field chunks, or a host that bundles the ESM build with
@@ -40,6 +41,11 @@ export function isValidCspNonce(nonce: string): boolean {
 }
 
 export function setCspNonce(nonce: string | undefined): void {
+  storeCspNonce(nonce);
+  listeners.forEach((listener) => listener());
+}
+
+function storeCspNonce(nonce: string | undefined): void {
   if (!nonce) {
     cspNonce = '';
     return;
@@ -53,6 +59,12 @@ export function setCspNonce(nonce: string | undefined): void {
   }
   cspNonce = nonce;
   setWebpackNonce(nonce);
+}
+
+/** For useSyncExternalStore: re-render when init() sets the nonce late. */
+export function subscribeCspNonce(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
 export function getCspNonce(): string {
