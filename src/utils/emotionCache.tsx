@@ -2,6 +2,7 @@ import { PropsWithChildren } from 'react';
 import createCache, { EmotionCache } from '@emotion/cache';
 import { CacheProvider } from '@emotion/react';
 import { featheryDoc, runningInClient } from './browser';
+import { getCspNonce } from './csp';
 
 let cache: EmotionCache | undefined;
 
@@ -24,7 +25,11 @@ function getFeatheryCache(): EmotionCache {
       insertionPoint.setAttribute('name', 'feathery-emotion-insertion-point');
       doc.head.insertBefore(insertionPoint, doc.head.firstChild);
     }
-    cache = createCache({ key: 'feathery', insertionPoint });
+    cache = createCache({
+      key: 'feathery',
+      insertionPoint,
+      nonce: getCspNonce() || undefined
+    });
   }
   return cache;
 }

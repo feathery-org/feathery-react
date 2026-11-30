@@ -27,6 +27,7 @@ import { installPersona } from './persona';
 import { authState } from '../auth/LoginForm';
 import { installTrustedForm } from './trustedform';
 import { installAlloy } from './alloy';
+import { applyCspNonce, getCspNonce } from '../utils/csp';
 
 const IMPORTED_URLS = new Set();
 
@@ -58,6 +59,17 @@ export function dynamicImport(
   });
   if (newDependencies.length === 0) return Promise.resolve();
 
+  // scriptjs can't set a nonce on the tags it creates, so a strict CSP without
+  // 'strict-dynamic' would block them. Load them ourselves in that case.
+  if (getCspNonce()) {
+    return parallel
+      ? Promise.all(newDependencies.map(loadNoncedScript))
+      : newDependencies.reduce<Promise<unknown>>(
+          (prev, url) => prev.then(() => loadNoncedScript(url)),
+          Promise.resolve()
+        );
+  }
+
   if (parallel) {
     return new Promise((resolve) => {
       global.scriptjsLoadPromise.then(($script: any) => {
@@ -73,6 +85,22 @@ export function dynamicImport(
       });
     });
   }
+}
+
+function loadNoncedScript(url: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const doc = featheryWindow().document;
+    const script = applyCspNonce(doc.createElement('script'));
+    script.src = url;
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      // Allow a later call to retry instead of treating the URL as loaded
+      IMPORTED_URLS.delete(url);
+      reject(new Error(`Feathery: failed to load script ${url}`));
+    };
+    doc.head.appendChild(script);
+  });
 }
 
 export async function initializeIntegrations(

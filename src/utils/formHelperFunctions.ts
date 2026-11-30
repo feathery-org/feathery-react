@@ -24,6 +24,7 @@ import { DEFAULT_MOBILE_BREAKPOINT } from '../elements/styles';
 import internalState from './internalState';
 import { setSavedStepKey } from './stepHelperFunctions';
 import { createHttpHelpers } from '@feathery/client-utils';
+import { applyCspNonce } from './csp';
 
 export function isStoreFieldValueAction(el: any) {
   (el.properties?.actions ?? []).some(
@@ -526,7 +527,7 @@ export async function updateCustomHead(headCode: string) {
 export function updateCustomCSS(cssCode: string) {
   if (!cssCode) return;
 
-  const style = featheryDoc().createElement('style');
+  const style = applyCspNonce(featheryDoc().createElement('style'));
   style.textContent = cssCode;
   featheryDoc().head.appendChild(style);
 }

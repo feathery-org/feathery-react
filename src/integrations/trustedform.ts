@@ -1,5 +1,6 @@
 import { featheryDoc } from '../utils/browser';
 import { fieldValues } from '../utils/init';
+import { applyCspNonce } from '../utils/csp';
 
 const configMap: Record<string, any> = {};
 
@@ -11,7 +12,7 @@ export async function installTrustedForm(
 
   configMap[formKey] = trustedformConfig;
 
-  const tf = featheryDoc().createElement('script');
+  const tf = applyCspNonce(featheryDoc().createElement('script'));
   tf.type = 'text/javascript';
   tf.async = true;
 

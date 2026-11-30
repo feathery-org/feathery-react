@@ -5,13 +5,14 @@ import {
   usePptxEditorState,
   usePptxEditorStore
 } from '../state/PptxEditorContext';
+import { applyCspNonce } from '../../../../utils/csp';
 
 // flash keyframe for changed lines (injected once, on first mount - never at
 // module import time, which would be an SSR-unsafe side effect)
 function ensureFlashStyle() {
   const doc = featheryDoc();
   if (!doc.getElementById || doc.getElementById('pptx-jsonflash-style')) return;
-  const st = doc.createElement('style');
+  const st = applyCspNonce(doc.createElement('style'));
   st.id = 'pptx-jsonflash-style';
   st.textContent =
     '@keyframes jsonflash{0%{background:rgba(240,200,80,0.55)}100%{background:transparent}}';
