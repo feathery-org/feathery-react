@@ -616,6 +616,10 @@ describe('IntegrationClient', () => {
             'aaf'
           ],
           repeatable: true,
+          merge_groups: [['aaf']],
+          cc_recipients: [
+            { email: 'cc@example.com', excluded_packets: ['advisory'] }
+          ],
           draft: envelopeAction === 'sign',
           sign_method: 'docusign',
           envelope_action: envelopeAction,
@@ -647,6 +651,13 @@ describe('IntegrationClient', () => {
               excluded_envelope_ids: ['internal-copy']
             }
           ]);
+        expect(body.merge_groups).toEqual([['aaf']]);
+        expect(body.cc_recipients[0].excluded_packets).toEqual(['advisory']);
+        if (envelopeAction === 'sign') {
+          expect(
+            JSON.parse(calls[calls.length - 1][1].body).cc_recipients
+          ).toEqual([{ email: 'cc@example.com' }]);
+        }
         expect(body.repeatable).toBe(true);
         if (envelopeAction === 'sign') {
           expect(body).not.toHaveProperty('draft');
@@ -1642,7 +1653,14 @@ describe('IntegrationClient', () => {
         { draft: false }
       ]) {
         await client.finalizeEnvelopeReview(
-          { run_async: false, sign_method: 'docusign' },
+          {
+            run_async: false,
+            sign_method: 'docusign',
+            merge_groups: [['agreement']],
+            cc_recipients: [
+              { email: 'cc@example.com', excluded_packets: ['advisory'] }
+            ]
+          },
           {
             envelopes: [
               { envelopeId: 'agreement-copy' },

@@ -1483,7 +1483,26 @@ export default class IntegrationClient {
     if (action.source_element_id)
       payload.source_element_id = action.source_element_id;
     if (action.cc_recipients !== undefined)
-      payload.cc_recipients = action.cc_recipients;
+      // Named packet exclusions were persisted with the reviewed source PDFs.
+      // Finalize restores their positions from that saved grouping.
+      payload.cc_recipients = action.merge_groups?.length
+        ? action.cc_recipients.map(
+            (
+              cc:
+                | string
+                | {
+                    email: string;
+                    name?: string;
+                    excluded_packets?: string[];
+                  }
+            ) => {
+              if (typeof cc === 'string') return cc;
+              const recipient = { ...cc };
+              delete recipient.excluded_packets;
+              return recipient;
+            }
+          )
+        : action.cc_recipients;
     if (action.custom_fields !== undefined)
       payload.custom_fields = action.custom_fields;
 
