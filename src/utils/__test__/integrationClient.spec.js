@@ -1799,6 +1799,25 @@ describe('IntegrationClient', () => {
       expect(sentIds[4]).toBeDefined();
       expect(sentIds[5]).toBeDefined();
       expect(sentIds[4]).not.toBe(sentIds[5]);
+      await client.generateEnvelopesForEditor({
+        ...options,
+        signers: [
+          { excluded_documents: ['internal'], email: 'client@example.com' }
+        ]
+      });
+      await client.generateEnvelopesForEditor({
+        ...options,
+        mergeGroups: [['internal']]
+      });
+      await client.generateEnvelopesForEditor({
+        ...options,
+        ccRecipients: [
+          { email: 'cc@example.com', excluded_packets: ['advisory'] }
+        ]
+      });
+      expect(sentIds[6]).toBe(sentIds[0]);
+      expect(sentIds[7]).not.toBe(sentIds[0]);
+      expect(sentIds[8]).not.toBe(sentIds[0]);
     });
 
     it('polls the shared result when a duplicate grouped call loses the lock', async () => {

@@ -1372,7 +1372,18 @@ export default class IntegrationClient {
     // lock, while a different grouping, visibility or draft gets its own cache.
     const generationId =
       mergeGroups?.length && (openInEditor || reviewBeforeSend)
-        ? uuidv5(JSON.stringify({ ...payload, draft }), GENERATION_ID_NAMESPACE)
+        ? uuidv5(
+            JSON.stringify({ ...payload, draft }, (_key, value) =>
+              value && typeof value === 'object' && !Array.isArray(value)
+                ? Object.fromEntries(
+                    Object.keys(value)
+                      .sort()
+                      .map((key) => [key, value[key]])
+                  )
+                : value
+            ),
+            GENERATION_ID_NAMESPACE
+          )
         : undefined;
     if (generationId) payload.generation_id = generationId;
 
