@@ -11,6 +11,7 @@ import { dynamicImport } from '../../integrations/utils';
 import { ensureSpinnerStyles } from '../../elements/components/Spinner';
 import { initializeTagManager } from '../../integrations/googleTagManager';
 import { initState } from '../init';
+import { installStripe } from '../../integrations/stripe';
 
 describe('CSP nonce', () => {
   afterEach(() => setCspNonce(undefined));
@@ -127,5 +128,19 @@ describe('CSP nonce', () => {
     setCspNonce(undefined);
 
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't add a second Stripe.js when the host already loads one", () => {
+    setCspNonce('n6');
+    const hostScript = document.createElement('script');
+    hostScript.src = 'https://js.stripe.com/v3/';
+    document.head.appendChild(hostScript);
+
+    installStripe({ metadata: { client_key: 'pk_test' } });
+
+    expect(
+      document.querySelectorAll('script[src^="https://js.stripe.com"]')
+    ).toHaveLength(1);
+    hostScript.remove();
   });
 });

@@ -82,13 +82,18 @@ const NONCEABLE_SELECTOR = 'script, style, link[rel~="stylesheet"]';
 /**
  * Sets the nonce on every script/style/stylesheet link under `root` — for
  * parsed HTML (custom head code, custom HTML elements, Quik documents) before
- * it's inserted. This trusts that HTML the way the host trusts the SDK.
+ * it's inserted. This trusts form-config HTML the way the host trusts the SDK;
+ * it must not run on HTML that end-user values were substituted into (see
+ * renderCustomHtml).
  */
-export function applyCspNonceToTree(root: ParentNode): void {
+export function applyCspNonceToTree(
+  root: ParentNode,
+  shouldNonce: (el: Element) => boolean = () => true
+): void {
   if (!cspNonce) return;
-  root
-    .querySelectorAll(NONCEABLE_SELECTOR)
-    .forEach((el) => el.setAttribute('nonce', cspNonce));
+  root.querySelectorAll(NONCEABLE_SELECTOR).forEach((el) => {
+    if (shouldNonce(el)) el.setAttribute('nonce', cspNonce);
+  });
 }
 
 /** ` nonce="…"` for HTML strings, or '' when no nonce is configured. */

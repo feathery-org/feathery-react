@@ -17,12 +17,22 @@ import { applyCspNonce, getCspNonce } from '../../utils/csp';
 // when upgrading that package.
 const STRIPE_JS_URL = 'https://js.stripe.com/basil/stripe.js';
 
+// Same match as stripe-js's findScript: any Stripe.js URL, with or without a
+// query string.
+const STRIPE_JS_URL_REGEX =
+  /^https:\/\/js\.stripe\.com\/(v3\/?|(v3|[a-z]+)\/stripe\.js)(\?.*)?$/;
+
 // loadStripe can't nonce its tag but reuses an existing Stripe.js script, so
-// add a nonced one first.
+// add a nonced one first, unless the host page already loads Stripe.js.
 function addNoncedStripeScript() {
+  if (!getCspNonce() || featheryWindow().Stripe) return;
   const doc = featheryDoc();
-  if (!getCspNonce() || doc.querySelector(`script[src="${STRIPE_JS_URL}"]`))
-    return;
+  const existing = Array.from(
+    doc.querySelectorAll(
+      'script[src^="https://js.stripe.com"]'
+    ) as NodeListOf<HTMLScriptElement>
+  ).some((script: HTMLScriptElement) => STRIPE_JS_URL_REGEX.test(script.src));
+  if (existing) return;
   const script = applyCspNonce(doc.createElement('script'));
   script.src = STRIPE_JS_URL;
   doc.head.appendChild(script);

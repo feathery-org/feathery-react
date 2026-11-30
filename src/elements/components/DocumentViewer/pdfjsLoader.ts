@@ -25,18 +25,12 @@ export const PDFJS_STANDARD_FONT_DATA_URL = `${PDFJS_PACKAGE_CDN}/standard_fonts
 
 let pdfjsPromise: Promise<any> | null = null;
 
-// `new Function` keeps bundlers (webpack/rollup) from trying to statically
-// resolve or rewrite the import specifier at build time. Built on first use,
-// not at module load: under a CSP without 'unsafe-eval' it throws, and at
-// module load that would stop the whole SDK from loading instead of just the
-// PDF viewer.
+// A native import() of a runtime URL. The magic comments stop webpack/vite
+// (ours and the host's) from trying to resolve or rewrite it, and rollup leaves
+// an import() of a variable alone. Unlike `new Function`, this works under a
+// CSP without 'unsafe-eval'.
 function dynamicImport(url: string): Promise<any> {
-  try {
-    // eslint-disable-next-line no-new-func
-    return new Function('u', 'return import(u)')(url);
-  } catch (e) {
-    return Promise.reject(e);
-  }
+  return import(/* webpackIgnore: true */ /* @vite-ignore */ url);
 }
 
 export function loadPdfjs(): Promise<any> {

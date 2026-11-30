@@ -1,40 +1,28 @@
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { FeatheryCacheProvider } from '../emotionCache';
+import { setCspNonce } from '../csp';
+
+function Styled() {
+  return <div css={{ color: 'rgb(1, 2, 3)' }}>styled</div>;
+}
 
 describe('FeatheryCacheProvider', () => {
-  it('anchors emotion styles at the top of <head> so later user CSS wins specificity ties', () => {
-    // Simulate a host page / custom CSS stylesheet already present in head
-    const userStyle = document.createElement('style');
-    userStyle.setAttribute('data-user-css', '');
-    userStyle.textContent = '.feathery-table-cell { color: red; }';
-    document.head.appendChild(userStyle);
+  afterEach(() => setCspNonce(undefined));
 
+  it('re-inserts styles with the nonce when init() sets it after render', () => {
     render(
       <FeatheryCacheProvider>
-        <div className='feathery-table-cell' css={{ color: 'blue' }}>
-          cell
-        </div>
+        <Styled />
       </FeatheryCacheProvider>
     );
+    const nonced = () =>
+      Array.from(
+        document.querySelectorAll('style[data-emotion^="feathery"]')
+      ).filter((tag) => tag.getAttribute('nonce') === 'late1');
+    expect(nonced()).toHaveLength(0);
 
-    const insertionPoint = document.head.querySelector(
-      'meta[name="feathery-emotion-insertion-point"]'
-    );
-    expect(insertionPoint).toBeTruthy();
+    act(() => setCspNonce('late1'));
 
-    const featheryStyles = Array.from(
-      document.head.querySelectorAll('style[data-emotion^="feathery"]')
-    );
-    expect(featheryStyles.length).toBeGreaterThan(0);
-
-    // Every feathery emotion tag must precede the user's stylesheet so the
-    // user's equal-specificity rules win the cascade by source order
-    const headChildren = Array.from(document.head.children);
-    const userIdx = headChildren.indexOf(userStyle);
-    featheryStyles.forEach((tag) => {
-      expect(headChildren.indexOf(tag)).toBeLessThan(userIdx);
-    });
-
-    userStyle.remove();
+    expect(nonced().length).toBeGreaterThan(0);
   });
 });

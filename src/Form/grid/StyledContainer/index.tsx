@@ -17,6 +17,7 @@ import classNames from 'classnames';
 import { fieldValues } from '../../../utils/init';
 import { getRenderData } from '../../../utils/image';
 import DangerouslySetHtmlContent from '../../../utils/DangerouslySetHTMLContent';
+import { renderCustomHtml } from './customHtml';
 import {
   replaceTextVariables,
   TEXT_VARIABLE_PATTERN
@@ -175,7 +176,9 @@ export const StyledContainer = forwardRef<HTMLDivElement, StyledContainerProps>(
     }
 
     if (node.properties.custom_html) {
-      const html = replaceTextVariables(node.properties.custom_html);
+      const html = editMode
+        ? replaceTextVariables(node.properties.custom_html)
+        : renderCustomHtml(node.properties.custom_html);
       const baseStyles =
         children.length === 0 ? { height: '100%', width: '100%' } : {};
 
