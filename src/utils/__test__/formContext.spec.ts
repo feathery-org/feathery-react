@@ -108,6 +108,30 @@ describe('feathery.generateDocuments logic-rule method routing', () => {
     expect(groups[0].documents).toEqual(['tpl-1', 'tpl-2']);
   });
 
+  it('allows DocuSign review with merge groups and signer exclusions', async () => {
+    await getFormContext(uuid).generateDocuments({
+      documentIds: ['agreement', 'schedule', 'internal'],
+      mergeGroups: [['agreement', 'schedule']],
+      signMethod: 'docusign',
+      envelopeAction: 'open_in_editor',
+      toolbarActions: ['draft', 'sign', 'download'],
+      signers: [
+        {
+          documentId: 'agreement',
+          email: 'client@example.com',
+          excludedDocuments: ['internal']
+        }
+      ]
+    });
+    expect(flow.mock.calls[0][0]).toMatchObject({
+      merge_groups: [['agreement', 'schedule']],
+      envelope_action: 'open_in_editor',
+      envelope_signers: [
+        { document_id: 'agreement', excluded_documents: ['internal'] }
+      ]
+    });
+  });
+
   it('maps named packet fileName to file_name, omitted when absent', async () => {
     await getFormContext(uuid).generateDocuments({
       documentIds: ['tpl-1', 'tpl-2'],
@@ -777,6 +801,14 @@ describe('feathery.generateDocuments logic-rule method routing', () => {
         documentIds: ['tpl-1'],
         mergeGroups: [['tpl-1']],
         signers: [{ documentId: 'tpl-1', email: 'a@x.com' }]
+      })
+    ).rejects.toThrow(/mergeGroups signing requires signMethod/);
+    // A grouped review needs DocuSign too.
+    await expect(
+      getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        mergeGroups: [['tpl-1']],
+        envelopeAction: 'open_in_editor'
       })
     ).rejects.toThrow(/mergeGroups signing requires signMethod/);
   });
