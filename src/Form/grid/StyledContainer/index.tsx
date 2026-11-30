@@ -17,7 +17,8 @@ import classNames from 'classnames';
 import { fieldValues } from '../../../utils/init';
 import { getRenderData } from '../../../utils/image';
 import DangerouslySetHtmlContent from '../../../utils/DangerouslySetHTMLContent';
-import { renderCustomHtml } from './customHtml';
+import { createCustomHtmlFragment } from './customHtml';
+import { getCspNonce } from '../../../utils/csp';
 import {
   replaceTextVariables,
   TEXT_VARIABLE_PATTERN
@@ -176,9 +177,7 @@ export const StyledContainer = forwardRef<HTMLDivElement, StyledContainerProps>(
     }
 
     if (node.properties.custom_html) {
-      const html = editMode
-        ? replaceTextVariables(node.properties.custom_html)
-        : renderCustomHtml(node.properties.custom_html);
+      const html = replaceTextVariables(node.properties.custom_html);
       const baseStyles =
         children.length === 0 ? { height: '100%', width: '100%' } : {};
 
@@ -188,6 +187,13 @@ export const StyledContainer = forwardRef<HTMLDivElement, StyledContainerProps>(
           <DangerouslySetHtmlContent
             key={`html:${html}`}
             html={html}
+            createFragment={
+              // Under a nonce, values are filled into the parsed template so
+              // none of them can carry a script that gets the nonce
+              getCspNonce()
+                ? () => createCustomHtmlFragment(node.properties.custom_html)
+                : undefined
+            }
             css={baseStyles}
           />
         );
