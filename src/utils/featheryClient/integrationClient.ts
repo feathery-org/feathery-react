@@ -6,13 +6,10 @@ import {
   AlloyEntities,
   CreateEgnyteFolderParams,
   DocusignNotification,
-  GetDocusignEnvelopeParams,
   GetEgnyteFileParams,
-  ListEgnyteFolderParams,
   LoanProCustomerObject,
   SendDocusignParams,
-  UpdateDocusignEnvelopeParams,
-  UploadFileToEgnyteParams
+  UpdateDocusignEnvelopeParams
 } from '../internalState';
 import { featheryWindow } from '../browser';
 import { isFetchNetworkError } from '../error';
@@ -28,6 +25,8 @@ import {
   generateFormDocuments as apiGenerateFormDocuments,
   generateQuikEnvelopes as apiGenerateQuikEnvelopes,
   getApiUrl,
+  getDocusignEnvelope as apiGetDocusignEnvelope,
+  GetDocusignEnvelopeOptions,
   getQuikAccountForms as apiGetQuikAccountForms,
   getQuikFormRoles as apiGetQuikFormRoles,
   getQuikForms as apiGetQuikForms,
@@ -35,8 +34,12 @@ import {
   hubAssociationPayload,
   IntegrationActionIds,
   IntegrationActionOptions,
+  listEgnyteFolder as apiListEgnyteFolder,
+  ListEgnyteFolderOptions,
   parseAPIError,
-  sendEmail as apiSendEmail
+  sendEmail as apiSendEmail,
+  uploadFileToEgnyte as apiUploadFileToEgnyte,
+  UploadFileToEgnyteOptions
 } from '@feathery/client-utils';
 import { handleFormAuthenticationError, handleFormConflict } from './utils';
 import {
@@ -1708,24 +1711,10 @@ export default class IntegrationClient {
     });
   }
 
-  getDocusignEnvelope({
-    envelopeId,
-    includeDocuments = true
-  }: GetDocusignEnvelopeParams) {
-    const { userId } = initInfo();
-    const params = encodeGetParams({
-      fuser_key: userId,
-      form_key: this.formKey,
-      docusign_envelope_id: envelopeId,
-      include_documents: includeDocuments
-    });
-    const url = `${API_URL}docusign/envelope/?${params}`;
-    return this._fetch(url, {}, false).then(async (response) => {
-      if (response) {
-        if (response.ok) return await response.json();
-        else throw Error(parseAPIError(await response.json()));
-      }
-    });
+  async getDocusignEnvelope(options: GetDocusignEnvelopeOptions) {
+    if (initState.authenticationError) return;
+    const { sdkKey, userId } = initInfo();
+    return apiGetDocusignEnvelope(sdkKey, options, this.formKey, userId);
   }
 
   getDocusignBrands() {
@@ -1769,33 +1758,10 @@ export default class IntegrationClient {
     });
   }
 
-  uploadFileToEgnyte({
-    file,
-    path,
-    name,
-    createFolder = true
-  }: UploadFileToEgnyteParams) {
-    const { userId } = initInfo();
-    const url = `${API_URL}egnyte/file/`;
-    const options = {
-      headers: { 'Content-Type': 'application/json' },
-      method: 'POST',
-      body: JSON.stringify({
-        fuser_key: userId,
-        form_key: this.formKey,
-        // Accepts a getDocusignEnvelope document unchanged
-        file: { name: file.name, data: file.data, type: file.type },
-        path,
-        name,
-        create_folder: createFolder
-      })
-    };
-    return this._fetch(url, options, false).then(async (response) => {
-      if (response) {
-        if (response.ok) return await response.json();
-        else throw Error(parseAPIError(await response.json()));
-      }
-    });
+  async uploadFileToEgnyte(options: UploadFileToEgnyteOptions) {
+    if (initState.authenticationError) return;
+    const { sdkKey, userId } = initInfo();
+    return apiUploadFileToEgnyte(sdkKey, options, this.formKey, userId);
   }
 
   createEgnyteFolder({ path }: CreateEgnyteFolderParams) {
@@ -1818,22 +1784,10 @@ export default class IntegrationClient {
     });
   }
 
-  listEgnyteFolder({ path, count, offset }: ListEgnyteFolderParams = {}) {
-    const { userId } = initInfo();
-    const params = encodeGetParams({
-      fuser_key: userId,
-      form_key: this.formKey,
-      ...(path ? { path } : {}),
-      ...(count != null ? { count } : {}),
-      ...(offset != null ? { offset } : {})
-    });
-    const url = `${API_URL}egnyte/folder/?${params}`;
-    return this._fetch(url, {}, false).then(async (response) => {
-      if (response) {
-        if (response.ok) return await response.json();
-        else throw Error(parseAPIError(await response.json()));
-      }
-    });
+  async listEgnyteFolder(options: ListEgnyteFolderOptions = {}) {
+    if (initState.authenticationError) return;
+    const { sdkKey, userId } = initInfo();
+    return apiListEgnyteFolder(sdkKey, options, this.formKey, userId);
   }
 
   async getEgnyteFile(fileParams: GetEgnyteFileParams) {

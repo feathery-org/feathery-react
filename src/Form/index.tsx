@@ -168,10 +168,7 @@ import { v4 as uuidv4 } from 'uuid';
 import internalState, {
   CreateEgnyteFolderParams,
   FormToolsCallbacks,
-  GetDocusignEnvelopeParams,
   GetEgnyteFileParams,
-  ListEgnyteFolderParams,
-  UploadFileToEgnyteParams,
   RunComputerAgentOptions,
   SendDocusignParams,
   UpdateDocusignEnvelopeParams,
@@ -181,7 +178,10 @@ import {
   ExtractionActionOptions,
   FillQuikParams,
   ForwardInboxEmailOptions,
-  PageSelectionInput
+  GetDocusignEnvelopeOptions,
+  ListEgnyteFolderOptions,
+  PageSelectionInput,
+  UploadFileToEgnyteOptions
 } from '@feathery/client-utils';
 import useFormAuth from '../auth/internal/useFormAuth';
 import {
@@ -1822,11 +1822,11 @@ function Form({
           ]);
           return client.sendDocusignEnvelope(params);
         },
-        getDocusignEnvelope: (params: GetDocusignEnvelopeParams) =>
+        getDocusignEnvelope: (params: GetDocusignEnvelopeOptions) =>
           client.getDocusignEnvelope(params),
         updateDocusignEnvelope: (params: UpdateDocusignEnvelopeParams) =>
           client.updateDocusignEnvelope(params),
-        uploadFileToEgnyte: async (params: UploadFileToEgnyteParams) => {
+        uploadFileToEgnyte: async (params: UploadFileToEgnyteOptions) => {
           await Promise.all([
             client.flushCustomFields(),
             defaultClient.flushCustomFields()
@@ -1840,7 +1840,7 @@ function Form({
           ]);
           return client.createEgnyteFolder(params);
         },
-        listEgnyteFolder: async (params: ListEgnyteFolderParams = {}) => {
+        listEgnyteFolder: async (params: ListEgnyteFolderOptions = {}) => {
           await Promise.all([
             client.flushCustomFields(),
             defaultClient.flushCustomFields()
