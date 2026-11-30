@@ -803,6 +803,14 @@ describe('feathery.generateDocuments logic-rule method routing', () => {
         signers: [{ documentId: 'tpl-1', email: 'a@x.com' }]
       })
     ).rejects.toThrow(/mergeGroups signing requires signMethod/);
+    // A grouped review needs DocuSign too.
+    await expect(
+      getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        mergeGroups: [['tpl-1']],
+        envelopeAction: 'open_in_editor'
+      })
+    ).rejects.toThrow(/mergeGroups signing requires signMethod/);
   });
 
   it('rejects options the headless path cannot honor instead of dropping them', async () => {

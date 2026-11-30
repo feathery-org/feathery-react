@@ -1,4 +1,4 @@
-import { v4 as uuidv4 } from 'uuid';
+import { v5 as uuidv5 } from 'uuid';
 import { fieldValues, initFormsPromise, initInfo, initState } from '../init';
 import { encodeGetParams } from '../primitives';
 import { API_URL, STATIC_URL } from '.';
@@ -141,6 +141,8 @@ const envelopeErrorMessage = (payload: any) => {
 };
 
 const QUIK_DYNAMIC_ATTACHMENTS_OPTION = '__quik_dynamic_attachments__';
+// Fixed namespace for request-derived grouped review generation IDs.
+const GENERATION_ID_NAMESPACE = '86d04536-b824-4b8f-8cd1-a6d3d78fdb2e';
 // Backend 400s meaning another tab closed, superseded or finalized the session.
 const SESSION_CONFLICT =
   /session is (no longer current|already closed)|artifacts are already finalized/i;
@@ -1317,10 +1319,6 @@ export default class IntegrationClient {
       (entry) => entry.excluded_documents?.length
     );
     const reviewBeforeSend = hasExclusions && !openInEditor;
-    const generationId =
-      mergeGroups?.length && (openInEditor || reviewBeforeSend)
-        ? uuidv4()
-        : undefined;
     const payload: Record<string, any> = {
       form_key: this.formKey,
       fuser_key: userId,
@@ -1347,7 +1345,6 @@ export default class IntegrationClient {
       merge_docs: mergeDocs
     };
     if (mergeGroups?.length) payload.merge_groups = mergeGroups;
-    if (generationId) payload.generation_id = generationId;
     if (mergedFileName) payload.merged_file_name = mergedFileName;
     if (openInEditor || reviewBeforeSend) {
       // Generate reads the toolbar only to decide whether default field values
@@ -1371,6 +1368,13 @@ export default class IntegrationClient {
     if (repeatable) payload.repeatable = repeatable;
     if (hubAssociation)
       payload.hub_association = hubAssociationPayload(hubAssociation);
+    // Derived from the request: a duplicate still hits the backend's running
+    // lock, while a different grouping, visibility or draft gets its own cache.
+    const generationId =
+      mergeGroups?.length && (openInEditor || reviewBeforeSend)
+        ? uuidv5(JSON.stringify({ ...payload, draft }), GENERATION_ID_NAMESPACE)
+        : undefined;
+    if (generationId) payload.generation_id = generationId;
 
     const url = `${getApiUrl()}document/form/generate/`;
     const options = {
@@ -1421,7 +1425,10 @@ export default class IntegrationClient {
         }
       );
     };
-    if (!runAsync || data.documents) return finish(data);
+    // A duplicate of a running grouped request gets {}; poll the shared result.
+    const duplicate =
+      !!generationId && !data.documents && !Object.keys(data).length;
+    if ((!runAsync && !duplicate) || data.documents) return finish(data);
 
     // Interpolating the raw array would stringify an object entry to
     // "[object Object]" and never match the backend's cache keys.
