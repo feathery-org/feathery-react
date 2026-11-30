@@ -30,16 +30,17 @@ export const loadReviewPrinter = (): Promise<Printer | null> =>
 // The same stored file signed twice differs only in its query string.
 const withoutQuery = (url: string) => url.split(/[?#]/)[0];
 
-/** Print a finalized review's files, leaving out `unprintableFiles` (the
- * attachments shown as file cards). Resolves to an error result for the
- * review screen to show instead of throwing, or null once printing starts. */
+/** Print a finalized review's files except `unprintableFiles` (file cards);
+ * resolves to an error result to show, or null once printing starts. */
 export async function printFinalizedFiles(
   printer: Printer,
-  files: string[] = [],
+  files: (string | null)[] | null = [],
   unprintableFiles: string[] = []
 ) {
   const skipped = new Set(unprintableFiles.map(withoutQuery));
-  const printable = files.filter((file) => !skipped.has(withoutQuery(file)));
+  const printable = (files ?? []).filter(
+    (file): file is string => !!file && !skipped.has(withoutQuery(file))
+  );
   if (!printable.length) return PRINT_NO_FILES_ERROR;
   try {
     await printer(printable);

@@ -26,13 +26,19 @@ const NON_TEXT_INPUT_TYPES = new Set([
   'button',
   'checkbox',
   'color',
+  'date',
+  'datetime-local',
   'file',
   'hidden',
   'image',
+  'month',
+  'number',
   'radio',
   'range',
   'reset',
-  'submit'
+  'submit',
+  'time',
+  'week'
 ]);
 
 /** Whether dropped text would land in this element (a text input, textarea or
@@ -40,6 +46,7 @@ const NON_TEXT_INPUT_TYPES = new Set([
 export function isTextEntryTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   if (!el) return false;
+  if ((el as HTMLInputElement).disabled) return false;
   if (el.tagName === 'TEXTAREA' || el.isContentEditable) return true;
   return (
     el.tagName === 'INPUT' &&

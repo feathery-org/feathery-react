@@ -127,7 +127,11 @@ export default function DocumentsPanel({
           gap: 2
         }}
         onDragOver={(e) => editable && e.preventDefault()}
-        onDrop={(e) => onDrop(e)}
+        onDrop={(e) => {
+          // Handled here, so the viewer doesn't attach the files a second time.
+          e.stopPropagation();
+          onDrop(e);
+        }}
       >
         {documents.map((doc, index) => (
           <li

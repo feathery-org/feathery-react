@@ -47,7 +47,8 @@ export default function PageThumbnails({
         Array.from(
           { length: documentPageCount(doc, pageCounts) },
           (_, pageIndex) => {
-            runningPageNumber += 1;
+            // File cards aren't pages, so they take no page number.
+            if (doc.pdf_url) runningPageNumber += 1;
             const pageNumber = runningPageNumber;
             const url = documentUrl(doc);
             const key = pageKey(url, pageIndex);
@@ -90,24 +91,26 @@ export default function PageThumbnails({
                 ) : (
                   <FileThumbnail name={documentName(doc)} />
                 )}
-                <span
-                  css={{
-                    position: 'absolute',
-                    bottom: 6,
-                    right: 6,
-                    padding: '1px 7px',
-                    borderRadius: 10,
-                    fontSize: fontSize.xs,
-                    fontWeight: 600,
-                    lineHeight: 1.5,
-                    color: 'white',
-                    backgroundColor: isActive
-                      ? color.accent
-                      : 'rgba(0, 0, 0, 0.6)'
-                  }}
-                >
-                  {pageNumber}
-                </span>
+                {doc.pdf_url && (
+                  <span
+                    css={{
+                      position: 'absolute',
+                      bottom: 6,
+                      right: 6,
+                      padding: '1px 7px',
+                      borderRadius: 10,
+                      fontSize: fontSize.xs,
+                      fontWeight: 600,
+                      lineHeight: 1.5,
+                      color: 'white',
+                      backgroundColor: isActive
+                        ? color.accent
+                        : 'rgba(0, 0, 0, 0.6)'
+                    }}
+                  >
+                    {pageNumber}
+                  </span>
+                )}
               </button>
             );
           }

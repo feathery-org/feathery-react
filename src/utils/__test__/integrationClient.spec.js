@@ -2589,7 +2589,9 @@ describe('IntegrationClient', () => {
           status: 404,
           json: jest
             .fn()
-            .mockResolvedValue([{ message: 'Not found.', code: 'not_found' }])
+            .mockResolvedValue([
+              { message: 'Not found.', code: 'default-error' }
+            ])
         })
       ).rejects.toThrow(/^Not found\.$/);
     });

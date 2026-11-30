@@ -174,6 +174,10 @@ const removeErrorMessage = (e: unknown) => {
 
 type FinalizeOutcome = 'stay' | 'complete' | 'defer';
 
+interface UploadBatch {
+  cancel: () => void;
+}
+
 /** What a successful press of `action` does: leave the filler here, complete
  * the flow now, or record a completion that the next close carries out. */
 export const finalizeOutcome = (
@@ -273,11 +277,7 @@ interface DocumentViewerProps {
   }) => Promise<FinalizeResult | void>;
   // Upload a file the filler attaches (`editor_allow_attachments`), resolving
   // to its viewer entry. Absent = attaching is off whatever the action says.
-  // Aborting `cancel` ends the upload early.
-  onUploadAttachment?: (
-    file: File,
-    cancel: AbortSignal
-  ) => Promise<ViewerDocument>;
+  onUploadAttachment?: (file: File) => Promise<ViewerDocument>;
   // Remove an attachment's envelope, so a later review doesn't bring it back.
   onRemoveAttachment?: (envelopeId: string) => Promise<void>;
   // Persist a PDF the filler edited in the viewer back to its envelope.
@@ -355,6 +355,8 @@ export default function DocumentViewer({
   const busyKeyRef = useRef(busyKey);
   busyKeyRef.current = busyKey;
   const [error, setError] = useState('');
+  // Read out to screen readers: upload results land outside the focused control.
+  const [announcement, setAnnouncement] = useState('');
   const [pageCounts, setPageCounts] = useState<Record<string, number>>({});
   const [pageWidth, setPageWidth] = useState(MAX_PAGE_WIDTH);
 
@@ -473,7 +475,8 @@ export default function DocumentViewer({
   const reviewedEnvelopes = useMemo(
     () =>
       documents
-        .filter((doc) => doc.envelope_id)
+        // A locked attachment went out with another envelope; it isn't resent.
+        .filter((doc) => doc.envelope_id && !doc.locked)
         // The signer id comes back only for a document the filler signs
         // themselves. Finalize needs it to open that one inline instead of
         // emailing them an invite to it.
@@ -577,13 +580,11 @@ export default function DocumentViewer({
     el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth' });
   }, []);
 
-  // Set while a batch uploads, so the filler isn't held by a stalled one.
-  const [uploadCancel, setUploadCancel] = useState<AbortController | null>(
-    null
-  );
-  const uploadCancelRef = useRef(uploadCancel);
-  uploadCancelRef.current = uploadCancel;
-  useEffect(() => () => uploadCancelRef.current?.abort(), []);
+  // Set while a batch uploads; Cancel releases the viewer without waiting.
+  const [uploadBatch, setUploadBatch] = useState<UploadBatch | null>(null);
+  const uploadBatchRef = useRef(uploadBatch);
+  uploadBatchRef.current = uploadBatch;
+  useEffect(() => () => uploadBatchRef.current?.cancel(), []);
 
   // Uploads hold the toolbar (via busyKey) so finalize can't run without them.
   const addAttachments = async (files: File[]) => {
@@ -591,40 +592,74 @@ export default function DocumentViewer({
     if (busyKeyRef.current !== null || isPacketLocked) {
       setError(
         isPacketLocked
-          ? "These documents were already sent, so attachments can't be added."
+          ? session.sent
+            ? "These documents were already sent, so attachments can't be added."
+            : "These documents are held in a DocuSign draft, so attachments can't be added."
           : 'Wait for the current action to finish, then add the files again.'
       );
       return;
     }
+    // Each file stands alone: one failing doesn't drop the rest.
+    const fitting = files.filter((f) => f.size <= MAX_ATTACHMENT_BYTES);
+    const failures = files
+      .filter((f) => f.size > MAX_ATTACHMENT_BYTES)
+      .map((f) => `${f.name}: Attachments can be at most 20MB.`);
     const attached = documents.filter((d) => d.type === 'attachment').length;
     const room = Math.max(0, MAX_ATTACHMENTS - attached);
-    const cancel = new AbortController();
-    setUploadCancel(cancel);
-    setBusyKey('attachment');
-    setError('');
-    // Each file stands alone: one failing doesn't drop the rest.
-    const failures: string[] = files
+    fitting
       .slice(room)
-      .map(
-        (f) =>
+      .forEach((f) =>
+        failures.push(
           `${f.name}: A packet can have at most ${MAX_ATTACHMENTS} attachments.`
+        )
       );
-    const queue = files.slice(0, room);
+    const queue = fitting.slice(0, room);
     const results: (ViewerDocument | null)[] = queue.map(() => null);
     let next = 0;
+    const state = { cancelled: false };
+    const finish = (message: string) => {
+      // Appended in the order picked, whichever finished first.
+      const added = results.filter((doc): doc is ViewerDocument => !!doc);
+      if (added.length) setDocuments((prev) => [...prev, ...added]);
+      setError(message);
+      setAnnouncement(
+        added.length
+          ? `${added.length} attachment${added.length === 1 ? '' : 's'} added.`
+          : ''
+      );
+      setUploadBatch(null);
+      setBusyKey(null);
+    };
+    const batch: UploadBatch = {
+      cancel: () => {
+        if (state.cancelled) return;
+        state.cancelled = true;
+        const skipped = queue.filter((_, i) => !results[i]).map((f) => f.name);
+        finish(
+          skipped.length
+            ? `Upload cancelled. Not attached: ${skipped.join(', ')}`
+            : ''
+        );
+      }
+    };
+    setUploadBatch(batch);
+    setBusyKey('attachment');
+    setError('');
+    if (queue.length)
+      setAnnouncement(
+        `Uploading ${queue.length} file${queue.length === 1 ? '' : 's'}.`
+      );
     const worker = async () => {
-      while (next < queue.length && !cancel.signal.aborted) {
+      while (next < queue.length && !state.cancelled) {
         const index = next++;
         const file = queue[index];
-        if (file.size > MAX_ATTACHMENT_BYTES) {
-          failures.push(`${file.name}: Attachments can be at most 20MB.`);
-          continue;
-        }
         try {
-          results[index] = await onUploadAttachment(file, cancel.signal);
+          const doc = await onUploadAttachment(file);
+          // Landed after Cancel: take it back off the server too.
+          if (state.cancelled) discardAttachment(doc);
+          else results[index] = doc;
         } catch (e) {
-          // A cancelled upload is the filler's choice, not a failure.
-          if (!cancel.signal.aborted)
+          if (!state.cancelled)
             failures.push(`${file.name}: ${errorMessage(e)}`);
         }
       }
@@ -632,16 +667,23 @@ export default function DocumentViewer({
     await Promise.all(
       Array.from({ length: Math.min(PARALLEL_UPLOADS, queue.length) }, worker)
     );
-    // Appended in the order picked, whichever finished first.
-    const added = results.filter((doc): doc is ViewerDocument => !!doc);
-    if (added.length) setDocuments((prev) => [...prev, ...added]);
-    if (failures.length) setError(`Couldn't attach ${failures.join('; ')}`);
-    setUploadCancel(null);
-    setBusyKey(null);
+    if (!state.cancelled)
+      finish(failures.length ? `Couldn't attach ${failures.join('; ')}` : '');
   };
 
-  const moveDocument = (from: number, to: number) =>
+  // Best effort: one left behind only comes back on a reopen within a day.
+  const discardAttachment = (doc: ViewerDocument) => {
+    if (!doc.envelope_id || !onRemoveAttachment) return;
+    onRemoveAttachment(doc.envelope_id).catch((e) =>
+      console.warn('Could not remove a cancelled attachment', e)
+    );
+  };
+
+  // A move changes the packet, so a DocuSign draft built before it is stale.
+  const moveDocument = (from: number, to: number) => {
     setDocuments((prev) => moveItem(prev, from, to));
+    onUserEdit();
+  };
 
   // Held on the toolbar (via busyKey) like an upload, so finalize can't run
   // with an attachment the backend is dropping.
@@ -770,7 +812,12 @@ export default function DocumentViewer({
       aria-label={VIEWER_TITLE}
       tabIndex={-1}
       onDragOver={keepFileDropInViewer}
-      onDrop={keepFileDropInViewer}
+      onDrop={(e) => {
+        keepFileDropInViewer(e);
+        // Files dropped on the pages attach too, as they would on the list.
+        if (canEditPacket && e.dataTransfer?.files?.length)
+          addAttachments(Array.from(e.dataTransfer.files));
+      }}
       css={{
         position: 'fixed',
         inset: 0,
@@ -791,6 +838,9 @@ export default function DocumentViewer({
         <AlertBanner message='This session has expired. Please close and reopen the viewer.' />
       )}
       {error && <AlertBanner message={error} onDismiss={() => setError('')} />}
+      <div aria-live='polite' css={visuallyHiddenCss}>
+        {announcement}
+      </div>
       <div css={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
         <ViewerSidebar
           documents={documents}
@@ -804,8 +854,8 @@ export default function DocumentViewer({
               ? {
                   disabled: busyKey !== null || isPacketLocked,
                   onAddFiles: addAttachments,
-                  onCancelUpload: uploadCancel
-                    ? () => uploadCancel.abort()
+                  onCancelUpload: uploadBatch
+                    ? () => uploadBatch.cancel()
                     : undefined,
                   onMove: moveDocument,
                   onRemove: removeAttachment
@@ -847,3 +897,12 @@ export default function DocumentViewer({
     portalElRef.current
   );
 }
+
+const visuallyHiddenCss = {
+  position: 'absolute' as const,
+  width: 1,
+  height: 1,
+  overflow: 'hidden',
+  clip: 'rect(0 0 0 0)',
+  whiteSpace: 'nowrap' as const
+};

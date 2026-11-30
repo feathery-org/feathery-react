@@ -852,10 +852,7 @@ describe('DocumentViewer — packet editing (editor_allow_attachments)', () => {
     const { onFinalize, onUploadAttachment } = renderViewer();
 
     await attach();
-    expect(onUploadAttachment).toHaveBeenCalledWith(
-      expect.any(File),
-      expect.any(AbortSignal)
-    );
+    expect(onUploadAttachment).toHaveBeenCalledWith(expect.any(File));
     expect(screen.getByText('ZIP file · 2 KB — no preview available'));
     expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute(
       'href',
@@ -942,28 +939,38 @@ describe('DocumentViewer — packet editing (editor_allow_attachments)', () => {
     );
   });
 
-  it('cancels a stalled upload, keeping the files that finished', async () => {
-    const signals: AbortSignal[] = [];
-    const onUploadAttachment = jest.fn((file: File, cancel: AbortSignal) => {
-      signals.push(cancel);
-      if (file.name === 'a.zip')
-        return Promise.resolve({ ...attachment, envelope_id: 'att-a' });
-      return new Promise<any>((resolve, reject) =>
-        cancel.addEventListener('abort', () => reject(new Error('Cancelled')))
-      );
+  it('cancels a batch, keeping finished files and removing ones that land after', async () => {
+    const pending: Record<string, (doc: any) => void> = {};
+    const onUploadAttachment = jest.fn((file: File) => {
+      const name = file.name.replace('.zip', '');
+      if (name === 'a')
+        return Promise.resolve({ ...attachment, envelope_id: 'att-a', name });
+      return new Promise<any>((resolve) => {
+        pending[name] = resolve;
+      });
     });
     const props = renderViewer({ onUploadAttachment });
 
     fireEvent.change(screen.getByTestId('attachment-input'), {
-      target: { files: ['a', 'b'].map((n) => new File(['x'], `${n}.zip`)) }
+      target: {
+        files: ['a', 'b', 'c', 'd', 'e'].map((n) => new File(['x'], `${n}.zip`))
+      }
     });
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Cancel upload' })
-    );
+    expect(await screen.findByText('Uploading 5 files.')).toBeInTheDocument();
+    // a finishes, so d starts; e is still queued. Cancel shows on Pages too.
+    await waitFor(() => expect(onUploadAttachment).toHaveBeenCalledTimes(4));
+    fireEvent.click(screen.getByRole('tab', { name: 'Pages' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel upload' }));
 
-    await screen.findByRole('button', { name: 'Add attachment' });
-    expect(signals[1].aborted).toBe(true);
-    expect(screen.queryByText(/Couldn't attach/)).not.toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Upload cancelled. Not attached: b.zip, c.zip, d.zip, e.zip'
+    );
+    expect(screen.getByText('1 attachment added.')).toBeInTheDocument();
+    pending.b({ ...attachment, envelope_id: 'att-b', name: 'b' });
+    await waitFor(() =>
+      expect(props.onRemoveAttachment).toHaveBeenCalledWith('att-b')
+    );
+    expect(onUploadAttachment).toHaveBeenCalledTimes(4);
     fireEvent.click(screen.getByRole('button', { name: 'Download' }));
     await waitFor(() => expect(props.onFinalize).toHaveBeenCalled());
     expect(finalizedIds(props.onFinalize)).toEqual(['env-1', 'env-2', 'att-a']);
@@ -1020,9 +1027,10 @@ describe('DocumentViewer — packet editing (editor_allow_attachments)', () => {
     });
     fireEvent.click(screen.getByRole('tab', { name: 'Pages' }));
 
+    // A file card isn't a page, so it carries no page number.
     expect(
       screen.getByRole('button', { name: 'Go to bundle' })
-    ).toBeInTheDocument();
+    ).not.toHaveTextContent(/\d/);
   });
 
   it('offers no packet editing for a container editor', () => {
@@ -1144,6 +1152,16 @@ describe('DocumentViewer — packet editing (editor_allow_attachments)', () => {
 
     expect(fireEvent.drop(checkbox, link)).toBe(false);
     expect(fireEvent.drop(select, link)).toBe(false);
+    // Nor on fields that take no dropped text: dates, numbers, disabled ones.
+    const date = featheryDoc().createElement('input');
+    date.type = 'date';
+    const number = featheryDoc().createElement('input');
+    number.type = 'number';
+    const disabled = featheryDoc().createElement('input');
+    disabled.disabled = true;
+    screen.getByRole('dialog').append(date, number, disabled);
+    for (const field of [date, number, disabled])
+      expect(fireEvent.drop(field, link)).toBe(false);
   });
 
   it('locks an attachment the backend says already went out', async () => {
@@ -1154,7 +1172,7 @@ describe('DocumentViewer — packet editing (editor_allow_attachments)', () => {
       undefined,
       'attachment_sent'
     );
-    renderViewer({
+    const props = renderViewer({
       payload: {
         ...twoDocs,
         documents: [
@@ -1179,6 +1197,10 @@ describe('DocumentViewer — packet editing (editor_allow_attachments)', () => {
     expect(
       screen.getByRole('button', { name: 'Add attachment' })
     ).toBeEnabled();
+    // Still shown, but it doesn't go out again with this packet.
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(props.onFinalize).toHaveBeenCalled());
+    expect(finalizedIds(props.onFinalize)).toEqual(['env-1', 'env-2', 'att-2']);
   });
 
   it('gives focus back to the attachment when a remove fails', async () => {
@@ -1252,6 +1274,43 @@ describe('DocumentViewer — packet editing (editor_allow_attachments)', () => {
       "Couldn't attach two.zip: A packet can have at most 20 attachments."
     );
     expect(onUploadAttachment).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects oversized files before counting them toward the cap', async () => {
+    const existing = Array.from({ length: 19 }, (_, i) => ({
+      ...attachment,
+      envelope_id: `old-${i}`,
+      name: `old ${i}`
+    }));
+    const { onUploadAttachment } = renderViewer({
+      payload: { ...twoDocs, documents: [...twoDocs.documents, ...existing] }
+    });
+    const big = new File(['x'], 'huge.zip');
+    Object.defineProperty(big, 'size', { value: MAX_ATTACHMENT_BYTES + 1 });
+
+    fireEvent.change(screen.getByTestId('attachment-input'), {
+      target: { files: [big, new File(['x'], 'one.zip')] }
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Couldn't attach huge.zip: Attachments can be at most 20MB."
+    );
+    expect(onUploadAttachment).toHaveBeenCalledTimes(1);
+    expect(onUploadAttachment.mock.calls[0][0].name).toBe('one.zip');
+  });
+
+  it('attaches files dropped on the pages, once when dropped on the list', async () => {
+    const { onUploadAttachment } = renderViewer();
+
+    fireEvent.drop(screen.getByRole('dialog'), {
+      dataTransfer: { types: ['Files'], files: [new File(['x'], 'a.zip')] }
+    });
+    await waitFor(() => expect(onUploadAttachment).toHaveBeenCalledTimes(1));
+    await screen.findByRole('button', { name: 'Add attachment' });
+    fireEvent.drop(screen.getByRole('list', { name: 'Documents' }), {
+      dataTransfer: { types: ['Files'], files: [new File(['x'], 'b.zip')] }
+    });
+    await waitFor(() => expect(onUploadAttachment).toHaveBeenCalledTimes(2));
   });
 
   it('says why files dropped while another action runs are not attached', async () => {

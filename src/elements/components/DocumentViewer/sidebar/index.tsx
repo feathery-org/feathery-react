@@ -3,7 +3,7 @@ import { ViewerDocument } from '../documents';
 import PageThumbnails from './PageThumbnails';
 import DocumentsPanel, { PacketEditor } from './DocumentsPanel';
 import { color, fontSize, shadow } from '../tokens';
-import { iconButtonCss } from '../buttonStyles';
+import { iconButtonCss, secondaryButtonCss } from '../buttonStyles';
 import { MenuIcon, CloseIcon } from '../icons';
 
 const SIDEBAR_WIDTH = 240;
@@ -111,13 +111,26 @@ export default function ViewerSidebar({
           </div>
           <div css={{ flex: 1, overflowY: 'auto' }}>
             {tab === 'pages' ? (
-              <PageThumbnails
-                documents={documents}
-                pageCounts={pageCounts}
-                pdfProxies={pdfProxies}
-                activeKey={activeKey}
-                onNavigate={onNavigate}
-              />
+              <>
+                <PageThumbnails
+                  documents={documents}
+                  pageCounts={pageCounts}
+                  pdfProxies={pdfProxies}
+                  activeKey={activeKey}
+                  onNavigate={onNavigate}
+                />
+                {packetEditor?.onCancelUpload && (
+                  <div css={{ padding: '0 16px 16px' }}>
+                    <button
+                      type='button'
+                      onClick={packetEditor.onCancelUpload}
+                      css={{ ...secondaryButtonCss, width: '100%' }}
+                    >
+                      Cancel upload
+                    </button>
+                  </div>
+                )}
+              </>
             ) : (
               <DocumentsPanel
                 documents={documents}

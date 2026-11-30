@@ -472,7 +472,9 @@ describe('the review screen with attachments allowed', () => {
       file_name: 'notes.zip',
       file_url: 'http://x/notes.zip'
     });
-    state.client.removeReviewAttachment = jest.fn().mockResolvedValue(undefined);
+    state.client.removeReviewAttachment = jest
+      .fn()
+      .mockResolvedValue(undefined);
     await act(async () => {
       state.generateEnvelopeFlow!(action);
     });
@@ -493,8 +495,7 @@ describe('the review screen with attachments allowed', () => {
       expect(state.client.removeReviewAttachment).toHaveBeenCalledWith('att-1')
     );
     expect(state.client.uploadReviewAttachment).toHaveBeenCalledWith(
-      expect.any(File),
-      expect.any(AbortSignal)
+      expect.any(File)
     );
   });
 

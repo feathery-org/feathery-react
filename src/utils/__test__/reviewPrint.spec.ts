@@ -51,7 +51,7 @@ describe('printFinalizedFiles', () => {
     expect(printer).toHaveBeenCalledTimes(1);
   });
 
-  it.each([undefined, []])(
+  it.each([undefined, null, [], [null]])(
     'reports that there is nothing to print for files %p',
     async (files) => {
       const printer = jest.fn();
