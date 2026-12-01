@@ -20,6 +20,7 @@ import throttle from 'lodash.throttle';
 import { ACTION_EXECUTION_ORDER, ACTION_STORE_FIELD } from './elementActions';
 import { featheryDoc, featheryWindow } from './browser';
 import { getFilenameFromUrl } from './fileNames';
+import { markFieldsSetByLogic } from './fieldValueSources';
 import { DEFAULT_MOBILE_BREAKPOINT } from '../elements/styles';
 import internalState from './internalState';
 import { setSavedStepKey } from './stepHelperFunctions';
@@ -574,6 +575,7 @@ export function httpHelpers(client: any, connectorFields: string[] = []) {
       // skip server submit when setting field values here
       // because these values were just created on the server
       setFieldValues(fieldValues, true, true);
+      markFieldsSetByLogic(Object.keys(fieldValues));
     },
     client.offlineRequestHandler.runOrSaveRequest.bind(
       client.offlineRequestHandler
