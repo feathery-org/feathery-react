@@ -947,6 +947,10 @@ export default class IntegrationClient {
         mergedFileName: action.merged_file_name,
         openInEditor,
         editorMode: openInEditor ? action.editor_mode : undefined,
+        allowFieldEditing:
+          openInEditor &&
+          !action.editor_read_only &&
+          !!action.editor_allow_field_editing,
         envelopeAction,
         signMethod: action.sign_method,
         draft: action.draft,
@@ -1231,6 +1235,30 @@ export default class IntegrationClient {
     });
   }
 
+  // The fields and signers of a reviewed packet, for the PDF editor.
+  getReviewEdits(envelopeIds: string[]) {
+    const { userId } = initInfo();
+    const params = [
+      encodeGetParams({ fuser_key: userId, form_key: this.formKey }),
+      ...envelopeIds.map((id) => `envelope_id=${encodeURIComponent(id)}`)
+    ].join('&');
+    return this.documentRequest(`${API_URL}document/form/edits/?${params}`);
+  }
+
+  // Replace the packet's editable fields and signers with the editor's.
+  saveReviewEdits(edits: Record<string, any>) {
+    const { userId } = initInfo();
+    return this.documentRequest(`${API_URL}document/form/edits/`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...edits,
+        fuser_key: userId,
+        form_key: this.formKey
+      })
+    });
+  }
+
   // The newest envelope for this submission + document, loaded by the in-form
   // document editor container. Returns {id, file, editor_file, type, signed}
   // or {} — the editor opens editor_file (controls intact) when present.
@@ -1262,6 +1290,7 @@ export default class IntegrationClient {
     mergedFileName,
     openInEditor,
     editorMode,
+    allowFieldEditing,
     envelopeAction,
     signMethod,
     draft,
@@ -1288,6 +1317,7 @@ export default class IntegrationClient {
     // client-utils can't forward sign_method.
     openInEditor: boolean;
     editorMode?: string;
+    allowFieldEditing?: boolean;
     envelopeAction: 'sign' | 'fill';
     signMethod?: string;
     draft?: boolean;
@@ -1353,6 +1383,8 @@ export default class IntegrationClient {
         ? ['sign']
         : toolbarActions;
       if (editorMode) payload.editor_mode = editorMode;
+      // Drawn template text is then held as an editable value, not stamped.
+      if (allowFieldEditing) payload.editor_allow_field_editing = true;
     }
     if (draft !== undefined && !reviewBeforeSend) payload.draft = draft;
     if (signMethod) payload.sign_method = signMethod;

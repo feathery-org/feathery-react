@@ -47,6 +47,14 @@ interface DocumentCanvasProps {
   // Read-only pages paint widget values into the canvas and skip the live
   // form layer entirely, so nothing on the page is editable.
   readOnly?: boolean;
+  // Drawn over each page, above the form layer: the review editor's fields.
+  // A document with an overlay drops its signing tags, which it replaces,
+  // unless `keepsSigningTags` says its tags show spots the overlay can't.
+  renderPageOverlay?: (
+    doc: ViewerDocument,
+    pageIndex: number
+  ) => React.ReactNode;
+  keepsSigningTags?: (doc: ViewerDocument) => boolean;
 }
 
 interface DocState {
@@ -67,7 +75,9 @@ export default function DocumentCanvas({
   onUserEdit,
   registerPageRef,
   inputLocked = false,
-  readOnly = false
+  readOnly = false,
+  renderPageOverlay,
+  keepsSigningTags
 }: DocumentCanvasProps) {
   const [docStates, setDocStates] = useState<Record<string, DocState>>({});
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -269,12 +279,20 @@ export default function DocumentCanvas({
             key={doc.pdf_url}
             pdfProxy={state.pdfProxy}
             pdfUrl={doc.pdf_url}
-            signingTags={doc.signing_tags}
+            signingTags={
+              renderPageOverlay && !keepsSigningTags?.(doc)
+                ? undefined
+                : doc.signing_tags
+            }
             signers={signers}
             pageWidth={pageWidth}
             registerPageRef={registerPageRef}
             inputLocked={inputLocked}
             readOnly={readOnly}
+            renderOverlay={
+              renderPageOverlay &&
+              ((pageIndex: number) => renderPageOverlay(doc, pageIndex))
+            }
           />
         );
       })}
@@ -295,6 +313,7 @@ interface DocumentPagesProps {
   ) => void;
   inputLocked: boolean;
   readOnly: boolean;
+  renderOverlay?: (pageIndex: number) => React.ReactNode;
 }
 
 function DocumentPages({
@@ -305,7 +324,8 @@ function DocumentPages({
   pageWidth,
   registerPageRef,
   inputLocked,
-  readOnly
+  readOnly,
+  renderOverlay
 }: DocumentPagesProps) {
   const numPages: number = pdfProxy.numPages ?? 0;
   const tagsByPage = useMemo(() => {
@@ -330,6 +350,7 @@ function DocumentPages({
             pageWidth={pageWidth}
             inputLocked={inputLocked}
             readOnly={readOnly}
+            overlay={renderOverlay?.(pageIndex)}
           />
         </div>
       ))}
@@ -345,6 +366,7 @@ interface PdfPageProps {
   pageWidth: number;
   inputLocked: boolean;
   readOnly: boolean;
+  overlay?: React.ReactNode;
 }
 
 function PdfPage({
@@ -354,7 +376,8 @@ function PdfPage({
   signers,
   pageWidth,
   inputLocked,
-  readOnly
+  readOnly,
+  overlay
 }: PdfPageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
@@ -541,6 +564,7 @@ function PdfPage({
       />
       <div ref={textLayerRef} className='textLayer' />
       <div ref={annotationDivRef} className='annotationLayer' />
+      {overlay}
       {!!signingTags?.length && pointScale > 0 && (
         <SigningTagLayer
           tags={signingTags}

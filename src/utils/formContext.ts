@@ -427,6 +427,8 @@ export const getFormContext = (formUuid: string) => {
       draft,
       toolbarActions,
       readOnly,
+      allowFieldEditing,
+      allowSignerEditing,
       closeOnAction,
       emailSubject,
       emailBlurb,
@@ -499,6 +501,11 @@ export const getFormContext = (formUuid: string) => {
       // only" setting. Has no effect on docx or pptx documents. Defaults to
       // false.
       readOnly?: boolean;
+      // Only for envelopeAction 'open_in_editor': let the reviewer add, move
+      // and delete fields on the PDFs, and correct or add signers, before
+      // sending. Both default to false, and readOnly overrides them.
+      allowFieldEditing?: boolean;
+      allowSignerEditing?: boolean;
       // Only for envelopeAction 'open_in_editor': false keeps the editor open
       // after a toolbar action, and the flow continues once the filler closes
       // it. Defaults to true.
@@ -876,6 +883,8 @@ export const getFormContext = (formUuid: string) => {
             ...(readOnly !== undefined
               ? { editor_read_only: readOnly === true }
               : {}),
+            editor_allow_field_editing: allowFieldEditing === true,
+            editor_allow_signer_editing: allowSignerEditing === true,
             ...(closeOnAction !== undefined
               ? { editor_close_on_action: closeOnAction }
               : {}),

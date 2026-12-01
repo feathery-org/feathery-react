@@ -4473,6 +4473,12 @@ function Form({
                   'document.pdf'
                 )
               }
+              onLoadEdits={(envelopeIds: string[]) =>
+                clientRef.current.getReviewEdits(envelopeIds)
+              }
+              onSaveEdits={(edits: Record<string, any>) =>
+                clientRef.current.saveReviewEdits(edits)
+              }
             />
           </React.Suspense>
         )}
