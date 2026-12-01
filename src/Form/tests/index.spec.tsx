@@ -28,6 +28,12 @@ import {
   UNSAVED_DOCX_MESSAGE
 } from '../../elements/components/DocxEditor/docxDirtyRegistry';
 import { hasUnsavedWork, setUnsavedWork } from '../../utils/unsavedWork';
+import { markFieldEnteredByFiller } from '../../utils/fieldValueSources';
+
+jest.mock('../../utils/fieldValueSources', () => ({
+  ...jest.requireActual('../../utils/fieldValueSources'),
+  markFieldEnteredByFiller: jest.fn()
+}));
 
 let originalFetchForm: any;
 
@@ -161,6 +167,21 @@ describe('validation feedback navigation', () => {
       if (announcement) expect(announcement).toBeEmptyDOMElement();
     }
   );
+});
+
+describe('field value sources', () => {
+  it('records a value the filler enters as entered by the filler', async () => {
+    render(<JSForm formId='f1' _internalId='iid-filler-entry' />);
+    await screen.findByTestId('btn');
+
+    act(() => {
+      GridMod._spies.form.changeValue('Yes', {
+        servar: { key: 'TextField', type: 'text_field', metadata: {} }
+      });
+    });
+
+    expect(markFieldEnteredByFiller).toHaveBeenCalledWith('TextField');
+  });
 });
 
 describe('submit field snapshot', () => {

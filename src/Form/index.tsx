@@ -297,6 +297,7 @@ import { useAIExtractionToast } from './components/ActionToast/useAIExtractionTo
 import { useEnvelopeGenerationToast } from './components/ActionToast/useEnvelopeGenerationToast';
 import { useTrackUserInteraction } from './hooks/useTrackUserInteraction';
 import { confirmLeavingUnsavedWork } from '../utils/unsavedWork';
+import { markFieldEnteredByFiller } from '../utils/fieldValueSources';
 import {
   STEP_EVENT_BACK,
   STEP_EVENT_LOAD,
@@ -2312,6 +2313,7 @@ function Form({
     let repeatRowOperation;
 
     const servar = field.servar;
+    markFieldEnteredByFiller(servar.key);
     let repeatContainer: Subgrid | undefined;
     if (servar.repeat_trigger === 'set_value') {
       const defaultValue = getDefaultFieldValue(field, formSettings.asciiOnly);

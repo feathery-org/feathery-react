@@ -14,6 +14,7 @@ import {
 } from '../utils/formHelperFunctions';
 import { isValidFieldIdentifier } from '../utils/fieldHelperFunctions';
 import { setFieldValues } from '../utils/init';
+import { markFieldsSetByLogic } from '../utils/fieldValueSources';
 import {
   ClientSideLogicRule,
   LogicRule,
@@ -535,6 +536,7 @@ export const runServerSideLogic = async (
   const response = await client.runServerSideLogicRule(logicRule.id);
   if (response?.field_data) {
     setFieldValues(response.field_data, true, true);
+    markFieldsSetByLogic(Object.keys(response.field_data));
   }
   if (response?.file_values) {
     processFileValues(response.file_values);
