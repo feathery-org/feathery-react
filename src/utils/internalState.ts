@@ -263,6 +263,7 @@ export interface FormInternalState {
   cart: Cart;
   collaborator: Collaborator;
   trackHashes?: boolean;
+  changeTestStep?: (stepKey: string) => void;
   formRef: React.MutableRefObject<any>;
   formSettings: any;
   getErrorCallback: (

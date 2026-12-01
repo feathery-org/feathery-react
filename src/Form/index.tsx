@@ -1494,6 +1494,11 @@ function Form({
         ...props2
       }));
 
+  const changeTestStep = (stepKey: string) => {
+    if (trackHashes.current) navigate(getNewStepUrl(stepKey));
+    else setStepKey(stepKey);
+  };
+
   const changeFormStep = (newKey: string, oldKey: string, load: boolean) => {
     const changed = changeStep(
       newKey,
@@ -1731,6 +1736,7 @@ function Form({
           )
         ),
         trackHashes: trackHashes.current,
+        changeTestStep,
         formId,
         formName,
         formRef,
@@ -4499,10 +4505,7 @@ function Form({
           <DevNavBar
             allSteps={steps}
             curStep={activeStep}
-            changeStep={(stepKey: string) => {
-              if (trackHashes.current) navigate(getNewStepUrl(stepKey));
-              else setStepKey(stepKey);
-            }}
+            changeStep={changeTestStep}
             formName={formName}
             draft={_draft}
             visible={!hideTestUI}

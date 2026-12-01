@@ -167,8 +167,7 @@ export const getFormContext = (formUuid: string) => {
       if (changed) formState.latestStepName = stepKey;
     },
     isTestForm: () => initState.isTestEnv,
-    // Where the current step can jump to, for a host's own step navigator
-    // (pair with goToStep). Null before the first step loads.
+    goToTestStep: (stepKey: string) => formState.changeTestStep?.(stepKey),
     getStepNavigation: () => {
       const { steps, currentStep } = formState;
       if (!steps || !currentStep) return null;
