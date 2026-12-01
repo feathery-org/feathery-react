@@ -86,6 +86,7 @@ import {
   setInteractionDetected
 } from '../interactionState';
 import { EventQueue } from '../eventQueue';
+import { getFieldsSetOnlyByLogic } from '../fieldValueSources';
 import { STEP_EVENT_LOAD, STEP_EVENT_SUBMIT } from '../stepEvents';
 
 declare const __PACKAGE_VERSION__: string;
@@ -284,7 +285,12 @@ export default class FeatheryClient extends IntegrationClient {
     );
   }
 
-  async _submitJSONData(servars: any, stepKey: string, noComplete: boolean) {
+  async _submitJSONData(
+    servars: any,
+    stepKey: string,
+    noComplete: boolean,
+    logicSetFieldKeys: string[] = []
+  ) {
     if (servars.length === 0) return Promise.resolve();
 
     const { userId, collaboratorId } = initInfo();
@@ -312,6 +318,7 @@ export default class FeatheryClient extends IntegrationClient {
     };
     if (collaboratorId) data.collaborator_user = collaboratorId;
     if (this.formFill) data.robin_fill = true;
+    if (logicSetFieldKeys.length) data.logic_set_fields = logicSetFieldKeys;
 
     const options: RequestOptions = {
       headers: { 'Content-Type': 'application/json' },
@@ -1224,6 +1231,10 @@ export default class FeatheryClient extends IntegrationClient {
       FILE_FIELD_TYPES.some((type) => type in servar);
     const jsonServars = servars.filter((servar: any) => !isFileServar(servar));
     const fileServars = servars.filter(isFileServar);
+    // Read now, alongside the values the Form captured for this submit
+    const logicSetFieldKeys = getFieldsSetOnlyByLogic(
+      jsonServars.map((servar: any) => servar.key)
+    );
 
     this.releaseHeldEvents();
     const earlierSubmissions = this.submitQueue;
@@ -1245,7 +1256,7 @@ export default class FeatheryClient extends IntegrationClient {
           console.warn('Error resetting saved answer retries', error)
         );
       const answerRequests = [
-        this._submitJSONData(jsonServars, step.key, hasNext),
+        this._submitJSONData(jsonServars, step.key, hasNext, logicSetFieldKeys),
         ...fileServars.map((servar: any) =>
           this._submitFileData(servar, step.key)
         )
