@@ -67,8 +67,11 @@ export function documentSourceUploadFields(
 
 /** The Document Editor container this action targets, or '' when it doesn't
  * target one. `editor_mode` is the single source of truth for how the editor is
- * presented: '' (none), 'overlay', or a container id. */
+ * presented: '' (none), 'overlay', or a container id. Only Open in Editor opens
+ * the editor, so a Download, Sign or Save action that kept a container Mode
+ * still runs its own outcome. */
 export function editorContainerId(action: Record<string, any>): string {
+  if (action?.envelope_action !== 'open_in_editor') return '';
   const mode = action?.editor_mode;
   return mode && mode !== 'overlay' ? mode : '';
 }

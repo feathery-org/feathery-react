@@ -44,9 +44,22 @@ describe('editorContainerId', () => {
   // `editor_mode` is the single source of truth for how the editor is
   // presented: '' (none), 'overlay', or a Document Editor container id.
   it('returns the container id when the editor targets one', () => {
-    expect(editorContainerId({ editor_mode: 'container-abc' })).toBe(
-      'container-abc'
-    );
+    expect(
+      editorContainerId({
+        envelope_action: 'open_in_editor',
+        editor_mode: 'container-abc'
+      })
+    ).toBe('container-abc');
+  });
+
+  it('returns empty for an action that does not open the editor, even with a container Mode', () => {
+    for (const envelopeAction of [undefined, '', 'sign', 'download', 'save'])
+      expect(
+        editorContainerId({
+          envelope_action: envelopeAction,
+          editor_mode: 'container-abc'
+        })
+      ).toBe('');
   });
 
   it('returns empty for the overlay editor', () => {

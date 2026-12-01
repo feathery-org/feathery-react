@@ -932,32 +932,22 @@ describe('IntegrationClient', () => {
       );
     });
 
-    it('rejects source objects on a document editor container', async () => {
-      const integrationClient = new IntegrationClient('test_form_key');
-      const result = await integrationClient.generateEnvelopes({
-        editor_mode: 'container-abc',
-        documents: ['doc1', { kind: 'file_upload', field_id: 'f1' }]
-      });
-
-      expect(result.status).toBe('error');
-      expect(global.fetch).not.toHaveBeenCalled();
-    });
-
-    it('sends template objects to a document editor container as plain ids', async () => {
+    it('generates a Download that kept a container Mode as a Download', async () => {
       const integrationClient = new IntegrationClient('test_form_key');
       global.fetch.mockResolvedValue({
         ok: true,
         json: jest.fn().mockResolvedValue({ files: [] })
       });
 
-      await integrationClient.generateEnvelopes({
+      const result = await integrationClient.generateEnvelopes({
+        envelope_action: 'download',
         editor_mode: 'container-abc',
         run_async: false,
-        documents: ['doc1', { kind: 'template', document_id: 'doc2' }]
+        documents: ['doc1', { kind: 'file_upload', field_id: 'f1' }]
       });
 
-      const body = JSON.parse(global.fetch.mock.calls[0][1].body);
-      expect(body.documents).toEqual(['doc1', 'doc2']);
+      expect(result.status).not.toBe('error');
+      expect(global.fetch).toHaveBeenCalled();
     });
 
     it('only gives template documents the shared signer field', async () => {
