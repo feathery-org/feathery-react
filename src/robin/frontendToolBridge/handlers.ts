@@ -218,6 +218,17 @@ const RENDER_ACTIONS: ReadonlySet<string> = new Set<FormToolActionName>([
   'document_resolve'
 ]);
 
+// What every host sends Robin with a message about the form it shows
+export function formRequestContext(context: FormContext) {
+  const descriptor = context.liveDocument.descriptor();
+  return {
+    form: context.snapshot() ?? undefined,
+    ...(descriptor
+      ? { liveDocument: descriptor as unknown as Record<string, unknown> }
+      : {})
+  };
+}
+
 export function createFormToolActions(
   deps: FormToolHandlerDeps
 ): Record<string, FormToolAction> {

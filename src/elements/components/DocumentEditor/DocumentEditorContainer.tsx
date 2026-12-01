@@ -332,7 +332,16 @@ export default function DocumentEditorContainer({
   // the same key the overlay editor uses. See containerToolbarOutcomes.
   const { terminalAction, offersDraft, offersDownload, savesToField } =
     containerToolbarOutcomes(targetAction ?? {});
-  const reviewChanges = !!assistantEnabled && !readOnly;
+  const [robinHost, setRobinHostMounted] = useState(() =>
+    formId ? robinHostMounted(formId) : false
+  );
+  useEffect(() => {
+    if (!formId) return undefined;
+    setRobinHostMounted(robinHostMounted(formId));
+    return onRobinHostChange(formId, setRobinHostMounted);
+  }, [formId]);
+  // A host can mount Robin on a form whose own assistant is off, as the dashboard does
+  const reviewChanges = (!!assistantEnabled || robinHost) && !readOnly;
 
   // Opt-in, and off unless a host asks for it: window.featherySyncfusion.bindings
   // rides the same config object that already carries serviceUrl and licenseKey,
@@ -770,17 +779,8 @@ export default function DocumentEditorContainer({
   // mounted under this form instance so the form context's `liveDocument` accessor reaches it, its
   // session created at open. A regenerate or a new envelope is a new mount (a new editor id), and
   // unmount ends any turn. Without the Robin root (embeds, previews, custom domains) nothing is.
-  const [robinHost, setRobinHostMounted] = useState(() =>
-    formId ? robinHostMounted(formId) : false
-  );
-  useEffect(() => {
-    if (!formId) return undefined;
-    setRobinHostMounted(robinHostMounted(formId));
-    return onRobinHostChange(formId, setRobinHostMounted);
-  }, [formId]);
   useEffect(() => {
     if (
-      !assistantEnabled ||
       !robinHost ||
       !liveEditor ||
       !openedDocuments ||
@@ -797,7 +797,6 @@ export default function DocumentEditorContainer({
       facts: robinEditorFacts
     });
   }, [
-    assistantEnabled,
     robinHost,
     liveEditor,
     openedDocuments,
@@ -900,7 +899,7 @@ export default function DocumentEditorContainer({
         onBusy={setPacketBusy}
         onError={setOperationError}
         onReviewAction={fireReviewAction}
-        robinEnabled={!!assistantEnabled && robinHost}
+        robinEnabled={robinHost}
       />
     );
   }

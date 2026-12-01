@@ -1791,10 +1791,11 @@ describe("DocumentEditorContainer: Robin's document session", () => {
     view.unmount();
   });
 
-  it('creates no session where Robin is off, or when the editor cannot be read', async () => {
+  it('mounts the document for a Robin host on a form whose own assistant is off, and creates no session when the editor cannot be read', async () => {
     const off = mount({ assistantEnabled: false });
-    await waitFor(() => expect(mockLiveEditor).toBeDefined());
-    expect(liveDocumentAccessor('form-robin').descriptor()).toBeNull();
+    await waitFor(() =>
+      expect(liveDocumentAccessor('form-robin').descriptor()).not.toBeNull()
+    );
     off.unmount();
     delete OPEN_STATE.native;
     const debug = jest.spyOn(console, 'debug').mockImplementation(() => {});
