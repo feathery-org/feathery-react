@@ -623,7 +623,7 @@ export default function DocumentViewer({
     (doc) => doc.envelope_id === selected?.envelopeId
   );
   const selectedField = selectedDoc?.annotated_fields.find(
-    (field) => field.id === selected?.fieldId
+    (field) => field.id === selected?.fieldId && !field.stamped
   );
   const editing = canEditFields || canEditSigners;
   const problems = useMemo(
