@@ -173,7 +173,7 @@ export default function DocumentEditorContainer({
   containerId?: string;
   formId?: string;
   editMode?: boolean;
-  previewType?: 'docx' | 'pptx' | 'generic';
+  previewType?: 'docx' | 'pptx' | 'pdf' | 'generic';
   assistantEnabled?: boolean;
 }) {
   const {
