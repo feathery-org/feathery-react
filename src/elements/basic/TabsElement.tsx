@@ -3,16 +3,39 @@ import React, { useMemo } from 'react';
 import useMobileViewport from '../../hooks/useMobileViewport';
 import { hoverStylesGuard } from '../../utils/browser';
 import { isNum } from '../../utils/primitives';
-import { INNER_PADDING_KEYS } from '../styles';
+import {
+  hasImageMargins,
+  imgMaxSizeStyles,
+  INNER_PADDING_KEYS,
+  mergeMobileStyles
+} from '../styles';
+import {
+  hasIconGlyph,
+  IconGlyph,
+  IconGlyphData
+} from '../components/icons/iconGlyph';
 
 type TabEntry = {
   id: string;
   label: string;
   step_key: string;
+  image?: string;
+  image_id?: string;
+  icon_source?: string;
+  icon_glyph?: IconGlyphData | null;
 };
 
+export const TAB_IMAGE_SELECTOR = 'img, [data-feathery-tab-icon]';
+
 function applyTabsStyles(element: any, responsiveStyles: any) {
-  responsiveStyles.addTargets('tabsContainer', 'tab', 'tabActive', 'tabHover');
+  responsiveStyles.addTargets(
+    'tabsContainer',
+    'tab',
+    'tabActive',
+    'tabHover',
+    'img',
+    'iconGap'
+  );
 
   responsiveStyles.apply('tabsContainer', 'gap', (gap: number) => ({
     gap: gap ? `${gap}px` : undefined
@@ -36,6 +59,9 @@ function applyTabsStyles(element: any, responsiveStyles: any) {
   );
   responsiveStyles.applyBorders({ target: 'tab' });
   responsiveStyles.applyFontStyles('tab', false, true);
+  responsiveStyles.applyFlexDirection('tab');
+  responsiveStyles.applyContentAlign('tab');
+  responsiveStyles.applyImageStyles();
 
   responsiveStyles.applyColor(
     'tabHover',
@@ -44,6 +70,11 @@ function applyTabsStyles(element: any, responsiveStyles: any) {
   );
   responsiveStyles.applyColor('tabHover', 'hover_font_color', 'color');
   responsiveStyles.applyBorders({ target: 'tabHover', prefix: 'hover_' });
+  responsiveStyles.applyImageStateColor(
+    'tabHover',
+    'hover_',
+    TAB_IMAGE_SELECTOR
+  );
 
   responsiveStyles.applyColor(
     'tabActive',
@@ -52,6 +83,11 @@ function applyTabsStyles(element: any, responsiveStyles: any) {
   );
   responsiveStyles.applyColor('tabActive', 'selected_font_color', 'color');
   responsiveStyles.applyBorders({ target: 'tabActive', prefix: 'selected_' });
+  responsiveStyles.applyImageStateColor(
+    'tabActive',
+    'selected_',
+    TAB_IMAGE_SELECTOR
+  );
 
   return responsiveStyles;
 }
@@ -85,6 +121,44 @@ function TabsElement({
   const baseTabStyles = styles.getTarget('tab');
   const activeStyles = styles.getTarget('tabActive');
   const hoverStyles = hoverStylesGuard(styles.getTarget('tabHover'));
+  const imgStyles = styles.getTargets('img');
+  const iconGapStyles = hasImageMargins(element)
+    ? {}
+    : styles.getTarget('iconGap');
+  // The gap's own @media block would replace the image's, so merge the two.
+  const iconStyles = {
+    ...imgMaxSizeStyles,
+    ...imgStyles,
+    ...iconGapStyles,
+    ...mergeMobileStyles(imgStyles, iconGapStyles, styles.getMobileBreakpoint())
+  };
+
+  const renderMedia = (entry: TabEntry) => {
+    if (hasIconGlyph(entry.icon_glyph)) {
+      return (
+        <span
+          data-feathery-tab-icon={entry.icon_source}
+          aria-hidden
+          css={{ display: 'inline-flex', alignItems: 'center', ...iconStyles }}
+        >
+          <IconGlyph
+            glyph={entry.icon_glyph as IconGlyphData}
+            size={element.styles?.image_width ? '100%' : '1em'}
+          />
+        </span>
+      );
+    }
+    if (entry.image) {
+      return (
+        <img
+          src={entry.image}
+          alt=''
+          css={{ ...imgMaxSizeStyles, ...imgStyles }}
+        />
+      );
+    }
+    return null;
+  };
 
   if (presentation === 'menu') {
     const hasActiveEntry = entries.some((entry) => entry.step_key === stepKey);
@@ -171,6 +245,7 @@ function TabsElement({
       )}
       {entries.map((entry, index) => {
         const isActive = entry.step_key === stepKey;
+        const media = renderMedia(entry);
         return (
           <button
             key={entry.id}
@@ -181,6 +256,11 @@ function TabsElement({
               border: 'none',
               cursor: editMode ? 'default' : 'pointer',
               transition: '0.2s ease all',
+              ...(media && {
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }),
               ...baseTabStyles,
               '&:hover': hoverStyles,
               '&.active': activeStyles
@@ -190,6 +270,7 @@ function TabsElement({
               onTabClick?.(entry, index);
             }}
           >
+            {media}
             {entry.label}
           </button>
         );

@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import TabsElement from '../TabsElement';
+import TabsElement, { TAB_IMAGE_SELECTOR } from '../TabsElement';
 import ResponsiveStyles from '../../styles';
 
 // jsdom does not expose the device hover capability used by this guard.
@@ -266,6 +266,106 @@ describe('native dashboard Tabs', () => {
     expect(screen.getByRole('button', { name: 'Claims' })).toHaveStyle({
       paddingInlineStart: '4px',
       paddingInlineEnd: '16px'
+    });
+  });
+  describe('tab images and icons', () => {
+    const glyph = { nodes: [['path', { d: 'M12 5l0 14' }]] };
+    const mediaEntries = [
+      { ...entries[0], image: 'https://cdn.example.com/claims.png' },
+      entries[1],
+      {
+        id: 'notes-tab',
+        label: 'Notes',
+        step_key: 'notes',
+        icon_source: 'notes',
+        icon_glyph: glyph
+      }
+    ];
+
+    it.each(['vertical', 'horizontal'])(
+      'renders a %s tab image or icon before its label and leaves plain tabs unchanged',
+      (direction) => {
+        const element = {
+          id: 'media-tabs',
+          properties: { entries: mediaEntries, direction },
+          styles: {
+            flex_direction: 'column',
+            image_width: 20,
+            image_width_unit: 'px'
+          }
+        };
+        render(
+          <TabsElement
+            element={element}
+            responsiveStyles={new ResponsiveStyles(element, [], true)}
+          />
+        );
+
+        const claims = screen.getByRole('button', { name: 'Claims' });
+        const img = claims.querySelector('img[alt=""]');
+        expect(img).toHaveAttribute(
+          'src',
+          'https://cdn.example.com/claims.png'
+        );
+        expect(claims.firstChild).toBe(img);
+        expect(img).toHaveStyle({ width: '20px' });
+        expect(claims).toHaveStyle({
+          display: 'flex',
+          'flex-direction': 'column'
+        });
+
+        const summary = screen.getByRole('button', { name: 'Summary' });
+        expect(summary.querySelector('img')).toBeNull();
+        expect(summary).not.toHaveStyle({ display: 'flex' });
+
+        const notes = screen.getByRole('button', { name: 'Notes' });
+        const icon = notes.querySelector('[data-feathery-tab-icon]');
+        expect(icon).toHaveAttribute('data-feathery-tab-icon', 'notes');
+        expect(icon?.querySelector('svg')).not.toBeNull();
+        expect(notes.firstChild).toBe(icon);
+      }
+    );
+
+    it('colors tab images on hover and selected and keeps mobile sizing', () => {
+      const element = {
+        id: 'colored-tabs',
+        properties: { entries: mediaEntries },
+        styles: {
+          icon_color: '336699',
+          hover_image_color: 'black',
+          selected_image_color: 'black'
+        },
+        mobile_styles: { image_width: 12, image_width_unit: 'px' }
+      };
+      const styles = new ResponsiveStyles(element, [], true);
+      render(<TabsElement element={element} responsiveStyles={styles} />);
+
+      const brightness = { filter: 'brightness(0%)' };
+      expect(styles.getTarget('tabHover')).toMatchObject({
+        [TAB_IMAGE_SELECTOR]: brightness
+      });
+      expect(styles.getTarget('tabActive')).toMatchObject({
+        [TAB_IMAGE_SELECTOR]: brightness
+      });
+      expect(styles.getTarget('img', true)).toMatchObject({ color: '#336699' });
+      expect(
+        (styles.getTargets('img') as any)['@media (max-width: 478px)']
+      ).toMatchObject({ width: '12px' });
+    });
+
+    it('ignores tab images in the menu presentation', () => {
+      const element = {
+        id: 'menu-tabs',
+        properties: { entries: mediaEntries, presentation: 'menu' },
+        styles: {}
+      };
+      const { container } = render(
+        <TabsElement
+          element={element}
+          responsiveStyles={new ResponsiveStyles(element, [], true)}
+        />
+      );
+      expect(container.querySelector('img, svg')).toBeNull();
     });
   });
 });
