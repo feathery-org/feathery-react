@@ -279,6 +279,15 @@ export default class IntegrationClient {
     );
   }
 
+  // A release derives a user's identity only on a versioned form, so a
+  // request naming no form names it whenever it names a release
+  withReleaseForm(url: string) {
+    const { release } = initInfo();
+    if (!release) return url;
+    const params = encodeGetParams({ release, form_key: this.formKey });
+    return `${url}${url.includes('?') ? '&' : '?'}${params}`;
+  }
+
   // Alerts a failure the offline queue reports. The queue reports each
   // message once per replay, so a failing replay cannot stack dialogs.
   errorCallback(message: string) {
@@ -2029,7 +2038,9 @@ export default class IntegrationClient {
       let attempts = 0;
       const MAX_ATTEMPTS = this.PERSONA_MAX_TIME / this.PERSONA_CHECK_INTERVAL;
       const { userId } = initInfo();
-      const pollUrl = `${STATIC_URL}persona/poll/?fuser_key=${userId}`;
+      const pollUrl = this.withReleaseForm(
+        `${STATIC_URL}persona/poll/?fuser_key=${userId}`
+      );
 
       const checkCompletion = async (): Promise<void> => {
         try {

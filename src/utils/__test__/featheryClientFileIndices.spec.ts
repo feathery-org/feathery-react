@@ -76,10 +76,19 @@ describe('release on form runtime requests', () => {
     const [loadUrl, submitUrl] = client._fetch.mock.calls.map((c: any) => c[0]);
     expect(loadUrl).toMatch(/panel\/v20\/\?.*release=Staging/);
     expect(submitUrl).toMatch(/panel\/step\/submit\/v3\/\?release=Staging$/);
+    // A request naming no form names it alongside the release, and only then
+    await client.pollUserData();
+    expect(client._fetch.mock.calls[2][0]).toMatch(
+      /fuser\/poll\/\?fuser_key=user&release=Staging&form_key=form$/
+    );
 
     delete initState.release;
     await client._submitJSONData([{ key: 'k', checkbox: true }], 'step');
-    expect(client._fetch.mock.calls[2][0]).toMatch(/submit\/v3\/$/);
+    await client.pollUserData();
+    expect(client._fetch.mock.calls[3][0]).toMatch(/submit\/v3\/$/);
+    expect(client._fetch.mock.calls[4][0]).toMatch(
+      /fuser\/poll\/\?fuser_key=user$/
+    );
   });
 });
 

@@ -592,7 +592,7 @@ export default class FeatheryClient extends IntegrationClient {
       merge,
       ...(oldUserId ? { fuser_key: oldUserId } : {})
     };
-    const url = this.withRelease(`${API_URL}fuser/update_key/`);
+    const url = this.withReleaseForm(`${API_URL}fuser/update_key/`);
     const options = {
       headers: { 'Content-Type': 'application/json' },
       method: 'PATCH',
@@ -603,7 +603,9 @@ export default class FeatheryClient extends IntegrationClient {
 
   pollUserData() {
     const { userId } = initInfo();
-    const url = `${API_URL}fuser/poll/?fuser_key=${userId}`;
+    const url = this.withReleaseForm(
+      `${API_URL}fuser/poll/?fuser_key=${userId}`
+    );
     return this._fetch(url);
   }
 
