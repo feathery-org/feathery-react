@@ -25,6 +25,10 @@ import { authState } from '../auth/LoginForm';
 import { showsFormatInText } from '../elements/fields/TextField/mask';
 import { registerOptionLabels } from './optionLabels';
 import { normalizeAsciiFieldValues } from './ascii';
+import {
+  markFieldsSetByLogic,
+  resetFieldValueSources
+} from './fieldValueSources';
 
 export type FeatheryFieldTypes =
   | null
@@ -290,6 +294,7 @@ function resetSubmissionState(): void {
   fieldValues = {};
   filePathMap = {};
   restoredFileKeys.clear();
+  resetFieldValueSources();
   initState.formSessions = {};
   initState.fieldValuesInitialized = false;
 }
@@ -387,6 +392,19 @@ function setFieldValues(
   if (rerender) rerenderAllForms();
 }
 
+/**
+ * The public SDK setter, also behind the deprecated context setFieldValues. The
+ * host page's code sets these values, so they count as set by logic.
+ */
+function setFieldValuesByLogic(
+  userVals: FieldValues,
+  rerender = true,
+  skipServerSubmit = false
+): void {
+  setFieldValues(userVals, rerender, skipServerSubmit);
+  markFieldsSetByLogic(Object.keys(userVals));
+}
+
 function getFieldValues() {
   // Make a copy so users can't set fieldValues directly
   return { ...fieldValues };
@@ -479,6 +497,7 @@ export {
   updateUserId,
   updateTheme,
   setFieldValues,
+  setFieldValuesByLogic,
   getFieldValues,
   registerKnownFieldKeys,
   registerTextVariableFields,

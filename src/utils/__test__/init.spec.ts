@@ -4,8 +4,10 @@ import {
   initState,
   registerTextVariableFields,
   restoredFileKeys,
+  setFieldValuesByLogic,
   updateUserId
 } from '../init';
+import { getFieldsSetOnlyByLogic } from '../fieldValueSources';
 import { processFileValues } from '../formHelperFunctions';
 import { clearOptionLabels, getOptionLabel } from '../optionLabels';
 
@@ -272,5 +274,16 @@ describe('restoredFileKeys', () => {
 
     await updateUserId('new-submission');
     expect(restoredFileKeys.has('f')).toBe(false);
+  });
+});
+
+describe('setFieldValuesByLogic', () => {
+  it('counts host-set values as set by logic until the submission changes', async () => {
+    init('sdkKey', { userId: 'old-submission' });
+    setFieldValuesByLogic({ agree: true }, false, true);
+    expect(getFieldsSetOnlyByLogic(['agree', 'other'])).toEqual(['agree']);
+
+    await updateUserId('new-submission');
+    expect(getFieldsSetOnlyByLogic(['agree'])).toEqual([]);
   });
 });
