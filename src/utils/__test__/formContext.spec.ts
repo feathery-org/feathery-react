@@ -1107,15 +1107,23 @@ describe('feathery.dataHubAction form file references', () => {
       docs: [{ form_field: 'uploads' }]
     });
 
+    const fuzzySearch = {
+      parameters: [{ fieldId: 'name', term: 'Jon', weight: 1 }],
+      threshold: 0.3
+    };
     await context.dataHubAction({
       hubId: 'hub-1',
       operation: 'get',
-      data: { docs: upload }
+      data: { docs: upload },
+      fuzzySearch
     });
     expect(client.submitFiles).toHaveBeenCalledTimes(1);
     expect(client.dataHubAction.mock.calls[1][0].data).toEqual({
       docs: upload
     });
+    expect(client.dataHubAction.mock.calls[1][0].fuzzySearch).toEqual(
+      fuzzySearch
+    );
   });
 
   it('refuses to send references the server has no files for', async () => {
