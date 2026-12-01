@@ -359,6 +359,7 @@ export interface Props {
   initialValues?: FieldValues;
   initialStepId?: string;
   hideTestUI?: boolean;
+  disableTestUI?: boolean;
   language?: string;
   initialLoader?: InitialLoader;
   popupOptions?: PopupOptions;
@@ -472,6 +473,7 @@ function Form({
   onViewElements = [],
   saveUrlParams = false,
   hideTestUI = false,
+  disableTestUI = false,
   initialValues = {},
   initialStepId = '',
   language,
@@ -4493,7 +4495,7 @@ function Form({
             onClick={() => popupOptions.onHide && popupOptions.onHide()}
           />
         )}
-        {initState.isTestEnv && (
+        {initState.isTestEnv && !disableTestUI && (
           <DevNavBar
             allSteps={steps}
             curStep={activeStep}
