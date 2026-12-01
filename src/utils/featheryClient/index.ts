@@ -1501,14 +1501,7 @@ export default class FeatheryClient extends IntegrationClient {
     };
     if (collaboratorId) data.collaborator_id = collaboratorId;
 
-    // A draft session runs the draft's rule rather than the release's
-    const params = encodeGetParams({
-      ...this.releaseParams(),
-      ...(this.draft ? { draft: 'true' } : {})
-    });
-    const url = `${API_URL}panel/logic-rule/execute/${
-      params ? `?${params}` : ''
-    }`;
+    const url = this.withRelease(`${API_URL}panel/logic-rule/execute/`);
     const options = {
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
