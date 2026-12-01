@@ -169,6 +169,30 @@ export default function FieldLayer({
                 width: field.width,
                 height: field.height
               };
+        if (field.stamped)
+          return (
+            <div
+              key={field.id}
+              css={{
+                position: 'absolute',
+                display: 'flex',
+                alignItems: 'center',
+                overflow: 'hidden',
+                color: color.text,
+                whiteSpace: 'nowrap',
+                pointerEvents: 'none'
+              }}
+              style={{
+                left: box.x * scale,
+                top: box.y * scale,
+                width: box.width * scale,
+                height: box.height * scale,
+                fontSize: Math.max(9, Math.min(14, box.height * scale * 0.6))
+              }}
+            >
+              {field.type === 'checkbox' ? '✓' : field.value}
+            </div>
+          );
         const tint = colorOf(field) ?? NEUTRAL;
         const selected = selectedId === field.id;
         const movable = canEdit && !field.fixed;

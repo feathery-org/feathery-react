@@ -193,11 +193,17 @@ export default function DocumentCanvas({
     if (!root || !onUserEdit) return undefined;
     // User-only because pdf.js 5.4.296 dispatches no input/change while
     // rendering (only `resetform`). Recheck on a pdf.js upgrade.
-    root.addEventListener('input', onUserEdit);
-    root.addEventListener('change', onUserEdit);
+    // Only the pdf's own widgets: an overlay's inputs are React-controlled,
+    // and a state update from this native listener re-renders them to their
+    // old value before React's own listener sees the event.
+    const onWidgetEdit = (e: Event) => {
+      if (!(e.target as Element).closest?.('[data-field-layer]')) onUserEdit();
+    };
+    root.addEventListener('input', onWidgetEdit);
+    root.addEventListener('change', onWidgetEdit);
     return () => {
-      root.removeEventListener('input', onUserEdit);
-      root.removeEventListener('change', onUserEdit);
+      root.removeEventListener('input', onWidgetEdit);
+      root.removeEventListener('change', onWidgetEdit);
     };
   }, [onUserEdit]);
 

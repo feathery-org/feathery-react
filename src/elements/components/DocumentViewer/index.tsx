@@ -27,6 +27,7 @@ import {
   fieldSignerIndex,
   fromServer,
   PacketSigner,
+  prefilledValues,
   removeField,
   removeSigner,
   ReviewState,
@@ -35,7 +36,8 @@ import {
   signerLabel,
   toServer,
   updateField,
-  updateSigner
+  updateSigner,
+  withStamped
 } from './editor/state';
 import Toolbar, { ToolbarAction } from './Toolbar';
 import { useActivePage, pageKey } from './useActivePage';
@@ -555,17 +557,28 @@ export default function DocumentViewer({
   const editsDirty = useRef(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Loaded once per packet: the opener re-renders with fresh callbacks, and a
+  // reload then would replace edits the reviewer hasn't saved yet.
+  const onLoadEditsRef = useRef(onLoadEdits);
+  onLoadEditsRef.current = onLoadEdits;
+  const envelopeIdsKey = payload.documents
+    .map((doc) => doc.envelope_id)
+    .filter(Boolean)
+    .join(',');
   const loadReview = useCallback(async () => {
-    const envelopeIds = payload.documents
-      .map((doc) => doc.envelope_id)
-      .filter((id): id is string => !!id);
-    if (!onLoadEdits || !envelopeIds.length) return;
+    const load = onLoadEditsRef.current;
+    if (!load || !envelopeIdsKey) return;
     try {
-      setReview(fromServer(await onLoadEdits(envelopeIds)));
+      const stamped = reviewRef.current
+        ? prefilledValues(reviewRef.current)
+        : [];
+      setReview(
+        withStamped(fromServer(await load(envelopeIdsKey.split(','))), stamped)
+      );
     } catch (e) {
       // An older backend has no such endpoint: the signing tags stay.
     }
-  }, [payload.documents, onLoadEdits]);
+  }, [envelopeIdsKey]);
   useEffect(() => {
     loadReview();
   }, [loadReview]);
@@ -635,18 +648,28 @@ export default function DocumentViewer({
         : added.state;
     });
 
-  // The palette's click-to-add lands mid-way down the page in view.
+  // The palette's click-to-add lands in the middle of what's on screen.
   const addToActivePage = (type: AddableFieldType) => {
     const entry =
       pageEntries.find((page) => page.key === activeKey) ?? pageEntries[0];
     const doc = payload.documents.find((d) => d.pdf_url === entry?.pdfUrl);
     if (!entry || !doc?.envelope_id) return;
+    const pageEl = pageRefs.current[entry.key];
+    const view = scrollContainerRef.current?.getBoundingClientRect();
+    const page = pageEl?.getBoundingClientRect();
+    const scale = pageWidth / FIELD_PAGE_WIDTH;
+    const visibleMiddle =
+      view && page
+        ? (Math.max(view.top, page.top) + Math.min(view.bottom, page.bottom)) /
+            2 -
+          page.top
+        : 240 * scale;
     placeField(
       doc.envelope_id,
       type,
       entry.pageIndex,
       FIELD_PAGE_WIDTH / 2,
-      240
+      visibleMiddle / scale
     );
   };
 

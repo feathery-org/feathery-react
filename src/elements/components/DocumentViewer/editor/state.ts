@@ -30,6 +30,9 @@ export interface EditorField {
   prefilled: boolean;
   value: string;
   sign_type?: string | null;
+  // Client-only: already written into the pdf by a finalize, and shown as
+  // plain text until the viewer's own copy of the file catches up.
+  stamped?: boolean;
 }
 
 export interface EditorRole {
@@ -93,19 +96,21 @@ export function toServer(state: ReviewState) {
   return {
     documents: state.documents.map((doc) => ({
       envelope_id: doc.envelope_id,
-      annotated_fields: doc.annotated_fields.map((field) => ({
-        id: field.id,
-        type: field.type,
-        page: field.page,
-        x: Math.round(field.x),
-        y: Math.round(field.y),
-        width: Math.round(field.width),
-        height: Math.round(field.height),
-        required: field.required,
-        signer_role: field.signer_role,
-        prefilled: field.prefilled,
-        value: field.value
-      }))
+      annotated_fields: doc.annotated_fields
+        .filter((field) => !field.stamped)
+        .map((field) => ({
+          id: field.id,
+          type: field.type,
+          page: field.page,
+          x: Math.round(field.x),
+          y: Math.round(field.y),
+          width: Math.round(field.width),
+          height: Math.round(field.height),
+          required: field.required,
+          signer_role: field.signer_role,
+          prefilled: field.prefilled,
+          value: field.value
+        }))
     })),
     signers: state.signers
       // A signer with nothing to sign yet has no row to save.
@@ -120,6 +125,38 @@ export function toServer(state: ReviewState) {
       }))
   };
 }
+
+/** The reviewer's own values, which the next finalize stamps and spends. */
+export const prefilledValues = (state: ReviewState) =>
+  state.documents.map((doc) => ({
+    envelopeId: doc.envelope_id,
+    fields: doc.annotated_fields.filter(
+      (field) => field.stamped || (field.prefilled && field.value)
+    )
+  }));
+
+/** Keep showing values a finalize stamped: the server no longer lists them,
+ * and the page on screen was rendered before they were written. */
+export const withStamped = (
+  state: ReviewState,
+  stamped: ReturnType<typeof prefilledValues>
+): ReviewState => ({
+  ...state,
+  documents: state.documents.map((doc) => {
+    const current = new Set(doc.annotated_fields.map((field) => field.id));
+    const kept = (
+      stamped.find((entry) => entry.envelopeId === doc.envelope_id)?.fields ??
+      []
+    ).filter((field) => !current.has(field.id));
+    return {
+      ...doc,
+      annotated_fields: [
+        ...doc.annotated_fields,
+        ...kept.map((field) => ({ ...field, stamped: true }))
+      ]
+    };
+  })
+});
 
 const mapDocument = (
   state: ReviewState,

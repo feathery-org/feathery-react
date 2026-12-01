@@ -4,13 +4,16 @@ import {
   assignField,
   fieldSignerIndex,
   fromServer,
+  prefilledValues,
   removalBlocker,
   removeField,
   removeSigner,
   ReviewState,
   sendProblems,
   toServer,
-  updateSigner
+  updateField,
+  updateSigner,
+  withStamped
 } from './state';
 
 const ENVELOPE = 'env-1';
@@ -126,5 +129,18 @@ describe('PDF editor state', () => {
       }
     ]);
     expect(saved.documents[0].annotated_fields[0]).not.toHaveProperty('fixed');
+  });
+  it('keeps showing a stamped value without saving it again', () => {
+    const { state, field } = addField(loaded(), ENVELOPE, 'text', 0, 100, 100);
+    const filled = updateField(state, ENVELOPE, field.id, {
+      value: 'Approved'
+    });
+
+    // After a finalize the server no longer lists the spent field.
+    const reloaded = withStamped(loaded(), prefilledValues(filled));
+
+    const kept = reloaded.documents[0].annotated_fields[1];
+    expect([kept.value, kept.stamped]).toEqual(['Approved', true]);
+    expect(toServer(reloaded).documents[0].annotated_fields).toHaveLength(1);
   });
 });

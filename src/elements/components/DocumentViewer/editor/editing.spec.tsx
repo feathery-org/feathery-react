@@ -99,6 +99,31 @@ describe('DocumentViewer PDF editing', () => {
     expect(onFinalize).toHaveBeenCalledTimes(1);
   });
 
+  it('loads the packet once, however often the opener re-renders', async () => {
+    const onLoadEdits = jest.fn().mockResolvedValue(serverState);
+    const props = {
+      payload,
+      action: { editor_allow_signer_editing: true },
+      setShow: jest.fn(),
+      onComplete: jest.fn()
+    };
+    const { rerender } = render(
+      <DocumentViewer {...props} onLoadEdits={(ids) => onLoadEdits(ids)} />
+    );
+    const email = await screen.findByLabelText('Email of Client');
+    fireEvent.change(email, { target: { value: 'unsaved@example.com' } });
+
+    rerender(
+      <DocumentViewer {...props} onLoadEdits={(ids) => onLoadEdits(ids)} />
+    );
+    await act(async () => {});
+
+    expect(onLoadEdits).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('Email of Client')).toHaveValue(
+      'unsaved@example.com'
+    );
+  });
+
   it('shows signers as a legend only when the builder allows no editing', async () => {
     renderViewer({});
 
