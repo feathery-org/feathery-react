@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { getStepDepthMap } from '../../utils/stepHelperFunctions';
+import { getStepNavigation } from '../../utils/stepNavigation';
 import {
   DiagonalArrowIcon,
   LeftChevronIcon,
@@ -9,10 +9,6 @@ import { noTextSelectStyles } from '../../elements/styles';
 import { DEV_NAV_BAR_Z_INDEX } from '../../utils/styles';
 
 const lightGrey = 'rgb(235, 239, 242)';
-
-function handleBoth(prevData: any, nextData: any, func: any) {
-  return [func(prevData, nextData), func(nextData, prevData)];
-}
 
 export default function DevNavBar({
   allSteps,
@@ -25,58 +21,10 @@ export default function DevNavBar({
   const [activeNav, setActiveNav] = useState('');
   const [isVisible, setIsVisible] = useState(visible);
 
-  const [prevStepKeys, nextStepKeys] = useMemo(() => {
-    const [prevStepKeys, nextStepKeys] = handleBoth(
-      null,
-      null,
-      () => new Set()
-    );
-    let [prevCondKeys, nextCondKeys] = handleBoth(
-      [curStep.previous_conditions, 'previous_step_key'],
-      [curStep.next_conditions, 'next_step_key'],
-      // @ts-expect-error TS(7031): Binding element 'conditions' implicitly has an 'an... Remove this comment to see the full error message
-      ([conditions, attr]) => new Set(conditions.map((cond: any) => cond[attr]))
-    );
-
-    // Sort by branches
-    [prevCondKeys, nextCondKeys] = handleBoth(
-      [prevCondKeys, prevStepKeys],
-      [nextCondKeys, nextStepKeys],
-      // @ts-expect-error TS(7031): Binding element 'prevCondKeys' implicitly has an '... Remove this comment to see the full error message
-      ([prevCondKeys, prevStepKeys], [nextCondKeys]) =>
-        Array.from(prevCondKeys).filter((key) => {
-          const bidirectional = nextCondKeys.has(key);
-          if (!bidirectional) prevStepKeys.add(key);
-          return bidirectional;
-        })
-    );
-
-    const depthMap = getStepDepthMap(allSteps);
-    if (curStep.key in depthMap) {
-      // Then sort by step depth
-      const curDepth = depthMap[curStep.key];
-      [...prevCondKeys, ...nextCondKeys].forEach((key) => {
-        const depth = depthMap[key];
-        if (depth < curDepth) prevStepKeys.add(key);
-        else nextStepKeys.add(key);
-      });
-    } else {
-      // If step is floating, allow forward navigation to go to origin step
-      const originStep = Object.values(allSteps).find(
-        (step) => (step as any).origin
-      );
-      nextStepKeys.add((originStep as any).key);
-    }
-
-    // If step is the first, add floating steps to the previous navigation
-    if (curStep.origin) {
-      Object.keys(allSteps).forEach((stepKey) => {
-        if (!(stepKey in depthMap)) prevStepKeys.add(stepKey);
-      });
-    }
-
-    return [Array.from(prevStepKeys), Array.from(nextStepKeys)];
-  }, [curStep.id]);
+  const { previous: prevStepKeys, next: nextStepKeys } = useMemo(
+    () => getStepNavigation(allSteps, curStep),
+    [curStep.id]
+  );
 
   const navigate = (stepKey: any) => {
     setActiveNav('');
@@ -104,7 +52,6 @@ export default function DevNavBar({
       >
         {stepKeys.map((key) => (
           <div
-            // @ts-expect-error TS(2322): Type 'unknown' is not assignable to type 'Key | nu... Remove this comment to see the full error message
             key={key}
             css={{
               minHeight: '38px',
@@ -117,7 +64,6 @@ export default function DevNavBar({
             }}
             onClick={() => navigate(key)}
           >
-            {/* @ts-expect-error TS(2322): Type 'unknown' is not assignable to type 'ReactNod... Remove this comment to see the full error message */}
             {key}
           </div>
         ))}

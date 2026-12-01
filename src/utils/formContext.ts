@@ -63,6 +63,7 @@ import {
   IntegrationActionOptions,
   PageSelectionInput
 } from '@feathery/client-utils';
+import { getStepNavigation } from './stepNavigation';
 
 const uploadFieldIdByKey = (steps: any, fieldKey: string): string | null => {
   for (const step of Object.values(steps ?? {}) as any[]) {
@@ -166,6 +167,16 @@ export const getFormContext = (formUuid: string) => {
       if (changed) formState.latestStepName = stepKey;
     },
     isTestForm: () => initState.isTestEnv,
+    // Where the current step can jump to, for a host's own step navigator
+    // (pair with goToStep). Null before the first step loads.
+    getStepNavigation: () => {
+      const { steps, currentStep } = formState;
+      if (!steps || !currentStep) return null;
+      return {
+        current: currentStep.key as string,
+        ...getStepNavigation(steps, currentStep)
+      };
+    },
     // What the person sees right now: current step, every field's value, hidden fields
     snapshot: () => getPanelRuntimeSnapshot(formUuid, { masked: true }),
     // What a host sends with its own backend requests to act as this submission, read when the request is made
