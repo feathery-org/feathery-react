@@ -705,6 +705,65 @@ describe('DocumentViewer — generic Generate Documents review mode', () => {
       expect(onBeforeReplaceReady).toHaveBeenLastCalledWith(null);
       expect(onDirtyChange).toHaveBeenLastCalledWith(false);
     });
+
+    it('ignores editor_close_on_action, so Sign and Create Draft stay pressable', async () => {
+      const onFinalize = jest.fn().mockResolvedValue({ status: 'sent' });
+      render(
+        <DocumentViewer
+          embedded
+          payload={{ documents: basePayload.documents }}
+          action={{
+            editor_toolbar_actions: ['sign', 'draft'],
+            sign_method: 'docusign',
+            editor_close_on_action: false
+          }}
+          onFinalize={onFinalize}
+        />
+      );
+      const button = (name: string) => screen.getByRole('button', { name });
+
+      fireEvent.click(button('Sign'));
+      await waitFor(() => expect(onFinalize).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(button('Sign')).toBeEnabled());
+
+      // The container decides what a finalize locks, not a kept-open session.
+      expect(button('Create Draft')).toBeEnabled();
+    });
+
+    it('disables the toolbar while the host replaces the documents', () => {
+      render(
+        <DocumentViewer
+          embedded
+          locked
+          payload={{ documents: basePayload.documents }}
+          action={{ editor_toolbar_actions: ['download', 'sign'] }}
+        />
+      );
+
+      expect(screen.getByRole('button', { name: 'Sign' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Download' })).toBeDisabled();
+    });
+
+    it('shows no expired banner for an error naming an expired file', async () => {
+      const onFinalize = jest
+        .fn()
+        .mockRejectedValue(new Error('Could not save expired-lease.pdf'));
+      render(
+        <DocumentViewer
+          embedded
+          payload={{ documents: basePayload.documents }}
+          action={{ editor_toolbar_actions: ['sign'] }}
+          onFinalize={onFinalize}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Sign' }));
+
+      expect(
+        await screen.findByText('Could not save expired-lease.pdf')
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/session has expired/)).toBeNull();
+    });
   });
 
   it('leaves Create Draft enabled when the editor closes on action', async () => {

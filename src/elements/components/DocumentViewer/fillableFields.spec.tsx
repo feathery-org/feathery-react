@@ -106,7 +106,7 @@ const renderViewer = (proxies: Record<string, any>, overrides: any = {}) => {
   setupPdfjs(proxies);
   const onFinalize = jest.fn().mockResolvedValue({ files: ['out.pdf'] });
   const onSaveEnvelopeFile = jest.fn().mockResolvedValue({ id: 'env-1' });
-  render(
+  const { unmount } = render(
     <DocumentViewer
       payload={payload}
       action={action}
@@ -117,7 +117,7 @@ const renderViewer = (proxies: Record<string, any>, overrides: any = {}) => {
       {...overrides}
     />
   );
-  return { onFinalize, onSaveEnvelopeFile };
+  return { onFinalize, onSaveEnvelopeFile, unmount };
 };
 
 // The storage hooks are assigned in onDocLoad, so waiting for them is how we
@@ -344,6 +344,76 @@ it('queues a second save behind the first and keeps an edit made mid-save', asyn
   await Promise.all([first, second]);
 
   expect(onSaveEnvelopeFile).toHaveBeenCalledTimes(2);
+  expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+});
+
+it('keeps saving before a replace until no edit landed mid-save', async () => {
+  const proxyA = makePdfProxy();
+  const proxyB = makePdfProxy();
+  let beforeReplace: () => Promise<unknown> = async () => undefined;
+  const onDirtyChange = jest.fn();
+  const { onSaveEnvelopeFile } = renderViewer(
+    { 'http://x/a.pdf': proxyA, 'http://x/b.pdf': proxyB },
+    {
+      onDirtyChange,
+      onBeforeReplaceReady: (save: any) => {
+        if (save) beforeReplace = save;
+      }
+    }
+  );
+  await waitForLoad(proxyA, proxyB);
+  await editDocument('http://x/a.pdf');
+  let finishUpload: () => void = () => undefined;
+  onSaveEnvelopeFile.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishUpload = () => resolve({ id: 'env-1' });
+      })
+  );
+
+  // One call, as the host makes before swapping the documents out.
+  const replace = beforeReplace();
+  await waitFor(() => expect(onSaveEnvelopeFile).toHaveBeenCalledTimes(1));
+  fireEvent.change(widgetOf('http://x/a.pdf') as Element);
+  finishUpload();
+  await replace;
+
+  expect(onSaveEnvelopeFile).toHaveBeenCalledTimes(2);
+  expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+});
+
+it('leaves the host clean when a save settles after unmount', async () => {
+  const proxyA = makePdfProxy();
+  const proxyB = makePdfProxy();
+  let beforeReplace: () => Promise<unknown> = async () => undefined;
+  const onDirtyChange = jest.fn();
+  const { onSaveEnvelopeFile, unmount } = renderViewer(
+    { 'http://x/a.pdf': proxyA, 'http://x/b.pdf': proxyB },
+    {
+      onDirtyChange,
+      onBeforeReplaceReady: (save: any) => {
+        if (save) beforeReplace = save;
+      }
+    }
+  );
+  await waitForLoad(proxyA, proxyB);
+  await editDocument('http://x/a.pdf');
+  let failUpload: () => void = () => undefined;
+  onSaveEnvelopeFile.mockImplementationOnce(
+    () =>
+      new Promise((resolve, reject) => {
+        failUpload = () => reject(new Error('Document save failed'));
+      })
+  );
+
+  const save = beforeReplace();
+  await waitFor(() => expect(onSaveEnvelopeFile).toHaveBeenCalledTimes(1));
+  unmount();
+  expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+  failUpload();
+  await expect(save).rejects.toThrow('Document save failed');
+
+  // The failed save would otherwise re-mark the gone container dirty.
   expect(onDirtyChange).toHaveBeenLastCalledWith(false);
 });
 

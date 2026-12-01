@@ -716,6 +716,10 @@ export default function DocumentEditorContainer({
     },
     [saveEnvelope]
   );
+  // A press that slipped in as a regenerate or tab switch began would act on
+  // the envelope about to be replaced.
+  const switchingRef = useRef(switching);
+  switchingRef.current = switching;
   // The PDF viewer's toolbar, run against this container's one envelope: the
   // same outcomes the docx toolbar offers. Its edits are already saved.
   const finalizePdfReview = useCallback(
@@ -726,6 +730,8 @@ export default function DocumentEditorContainer({
       envelopeAction: ReviewEnvelopeAction;
       draft: boolean;
     }) => {
+      if (switchingRef.current)
+        throw Error('The documents are being replaced. Try again.');
       const file = pdfFileRef.current;
       if (envelopeAction === 'sign') {
         await runSigningAction(draft);
@@ -742,8 +748,8 @@ export default function DocumentEditorContainer({
     [runSigningAction, fireReviewAction, targetAction, writeBackFields]
   );
   // Create Draft needs DocuSign, as in containerToolbarOutcomes, and Print is
-  // overlay-only. Once finalized the document is read-only, with Sign kept to
-  // retry a send.
+  // overlay-only. Once finalized the document is read-only, with only Sign
+  // kept, to retry a send; another Create Draft would make a second draft.
   const pdfAction = useMemo(() => {
     const base = targetAction ?? {};
     const toolbar: string[] = base.editor_toolbar_actions ?? [];
@@ -751,7 +757,8 @@ export default function DocumentEditorContainer({
       ...base,
       editor_toolbar_actions: toolbar.filter(
         (a) =>
-          a !== 'print' && (a !== 'draft' || base.sign_method === 'docusign')
+          a !== 'print' &&
+          (a !== 'draft' || (base.sign_method === 'docusign' && !readOnly))
       ),
       editor_read_only: readOnly
     };
@@ -971,14 +978,16 @@ export default function DocumentEditorContainer({
     return box(
       <DocumentViewer
         embedded
-        // A regenerate reloads it; a save leaves it be.
-        key={`${envelope.id}:${reloadKey}`}
+        // A regenerate reloads it, and so does finalizing, which drops the
+        // live fields; a save leaves it be.
+        key={`${envelope.id}:${reloadKey}:${readOnly}`}
         payload={pdfPayload}
         action={pdfAction}
         onFinalize={finalizePdfReview}
         onSaveEnvelopeFile={readOnly ? undefined : savePdfEnvelopeFile}
         onDirtyChange={readOnly ? undefined : onPdfDirtyChange}
         onBeforeReplaceReady={registerBeforeReplace}
+        locked={switching}
       />
     );
   }

@@ -210,7 +210,8 @@ jest.mock('../DocumentViewer', () => {
     onFinalize,
     onSaveEnvelopeFile,
     onDirtyChange,
-    onBeforeReplaceReady
+    onBeforeReplaceReady,
+    locked
   }: any) {
     const doc = payload.documents[0];
     React.useEffect(() => {
@@ -223,13 +224,16 @@ jest.mock('../DocumentViewer', () => {
         'data-testid': `pdf-viewer:${doc.pdf_url}`,
         'data-embedded': String(!!embedded),
         'data-read-only': String(!!action.editor_read_only),
-        'data-toolbar': (action.editor_toolbar_actions ?? []).join(',')
+        'data-toolbar': (action.editor_toolbar_actions ?? []).join(','),
+        'data-locked': String(!!locked)
       },
       ['sign', 'download', 'save'].map((envelopeAction) =>
         React.createElement('button', {
           key: envelopeAction,
           'data-testid': `pdf-${envelopeAction}`,
-          onClick: () => onFinalize({ envelopeAction, draft: false })
+          // The real viewer shows a failed press as its error.
+          onClick: () =>
+            onFinalize({ envelopeAction, draft: false }).catch(() => undefined)
         })
       ),
       onSaveEnvelopeFile &&
@@ -1350,6 +1354,67 @@ describe('DocumentEditorContainer signing outcomes', () => {
       act(() => getByTestId('pdf-dirty').click());
 
       expect(hasDirtyDocxEditors('form-1')).toBe(true);
+    });
+
+    it('locks the viewer and refuses Sign while a regenerate saves its edits', async () => {
+      seedPdf();
+      const { getByTestId } = mount();
+      await waitFor(() =>
+        expect(getByTestId(`pdf-viewer:${PDF}`)).toBeTruthy()
+      );
+      let finishSave: () => void = () => undefined;
+      mockPdfBeforeReplace.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (finishSave = resolve))
+      );
+
+      await regenerate();
+      expect(getByTestId(`pdf-viewer:${PDF}`)).toHaveAttribute(
+        'data-locked',
+        'true'
+      );
+      // A press already under way when the switch began must not finalize
+      // the envelope about to be replaced.
+      await act(async () => {
+        getByTestId('pdf-sign').click();
+      });
+      expect(mockFinalizeEnvelope).not.toHaveBeenCalled();
+
+      await act(async () => finishSave());
+      await waitFor(() =>
+        expect(
+          getByTestId('pdf-viewer:https://x/replacement.pdf')
+        ).toHaveAttribute('data-locked', 'false')
+      );
+    });
+
+    it('reopens read-only with only Sign once a send fails after finalizing', async () => {
+      mockFinalizeEnvelope.mockResolvedValue({
+        id: `envelope-${CONTAINER}`,
+        file: PDF,
+        type: 'pdf',
+        signed: false
+      });
+      mockFinalizeEnvelopeReview.mockResolvedValue(null);
+      seedPdf({
+        sign_method: 'docusign',
+        editor_toolbar_actions: ['sign', 'draft']
+      });
+      const { getByTestId } = mount();
+      await waitFor(() =>
+        expect(getByTestId(`pdf-viewer:${PDF}`)).toHaveAttribute(
+          'data-toolbar',
+          'sign,draft'
+        )
+      );
+
+      await act(async () => {
+        getByTestId('pdf-sign').click();
+      });
+
+      const viewer = getByTestId(`pdf-viewer:${PDF}`);
+      expect(viewer).toHaveAttribute('data-read-only', 'true');
+      // Another Create Draft would make a second DocuSign draft.
+      expect(viewer).toHaveAttribute('data-toolbar', 'sign');
     });
 
     it('saves its edits before a regenerate replaces it', async () => {

@@ -253,6 +253,8 @@ interface DocumentViewerBaseProps {
   // Hands the host a save for unsaved edits, run before it replaces the
   // documents (regenerate, tab switch); null once unmounted.
   onBeforeReplaceReady?: (save: (() => Promise<unknown>) | null) => void;
+  // The host is replacing the documents: freeze the toolbar and the fields.
+  locked?: boolean;
 }
 
 type DocumentViewerProps = DocumentViewerBaseProps &
@@ -282,7 +284,8 @@ export default function DocumentViewer({
   onFinalize,
   onSaveEnvelopeFile,
   onDirtyChange,
-  onBeforeReplaceReady
+  onBeforeReplaceReady,
+  locked = false
 }: DocumentViewerProps) {
   const loadedDocs = useRef<Record<string, any>>({});
   const pageRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -299,7 +302,9 @@ export default function DocumentViewer({
   // null when idle. Keys: 'primary', each toolbar action, and 'closing'.
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [session, setSession] = useState(INITIAL_REVIEW_SESSION);
-  const keepOpen = action.editor_close_on_action === false;
+  // Embedded, the container owns what follows an action (read-only once
+  // finalized, Sign kept to retry), so the close-on-action flag doesn't apply.
+  const keepOpen = !embedded && action.editor_close_on_action === false;
   // A close after a deferred completion finishes the flow; otherwise it
   // cancels the review, as it always has.
   const close = () => {
@@ -323,7 +328,7 @@ export default function DocumentViewer({
   // clean. The edit would stay on screen but never be persisted.
   // Also frozen once the envelopes are sent: edits could no longer reach them.
   // Not via readOnly, which would repaint the canvas under the live widgets.
-  const isInputLocked = busyKey !== null || session.sent;
+  const isInputLocked = busyKey !== null || session.sent || locked;
   // A read-only editor shows the documents without the live form layer:
   // nothing is editable, so nothing dirties and nothing is saved back.
   const readOnly = !!action.editor_read_only;
@@ -481,9 +486,14 @@ export default function DocumentViewer({
   const editCounts = useRef<Record<string, number>>({});
   // The running save, which a later caller waits on rather than overlapping.
   const pendingSave = useRef<Promise<void> | null>(null);
-  // Read by the once-bound storage callbacks below.
+  // Read by the once-bound storage callbacks below; null once unmounted, so a
+  // save settling later can't re-dirty the host.
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
+  const mountedRef = useRef(true);
+  const reportDirty = useCallback((dirty: boolean) => {
+    if (mountedRef.current) onDirtyChangeRef.current?.(dirty);
+  }, []);
 
   const signingTags = useMemo(
     () => payload.documents.flatMap((doc) => doc.signing_tags ?? []),
@@ -562,27 +572,46 @@ export default function DocumentViewer({
       await save;
     } finally {
       if (pendingSave.current === save) pendingSave.current = null;
-      onDirtyChangeRef.current?.(editedDocs.current.size > 0);
+      reportDirty(editedDocs.current.size > 0);
     }
   };
 
   // The host saves through this before replacing the documents (regenerate or
-  // tab switch), and aborts the replace if the save fails.
+  // tab switch), and aborts the replace if the save fails. Repeats until no
+  // edit landed mid-save, as the docx editor does, so the swap drops nothing.
   const saveEditedDocumentsRef = useRef(saveEditedDocuments);
   saveEditedDocumentsRef.current = saveEditedDocuments;
   useEffect(() => {
-    onBeforeReplaceReady?.(() => saveEditedDocumentsRef.current());
+    const saveUntilClean = async () => {
+      const editTotal = () =>
+        Object.values(editCounts.current).reduce((sum, n) => sum + n, 0);
+      let before;
+      do {
+        before = editTotal();
+        await saveEditedDocumentsRef.current();
+      } while (editTotal() !== before);
+    };
+    onBeforeReplaceReady?.(saveUntilClean);
     return () => onBeforeReplaceReady?.(null);
   }, [onBeforeReplaceReady]);
   // Unsaved edits die with this viewer, so release the host's leave prompt.
-  useEffect(() => () => onDirtyChangeRef.current?.(false), []);
-
-  const onUserEdit = useCallback((pdfUrl: string) => {
-    editedDocs.current.add(pdfUrl);
-    editCounts.current[pdfUrl] = (editCounts.current[pdfUrl] ?? 0) + 1;
-    setSession((s) => ({ ...s, editRevision: s.editRevision + 1 }));
-    onDirtyChangeRef.current?.(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      onDirtyChangeRef.current?.(false);
+      mountedRef.current = false;
+    };
   }, []);
+
+  const onUserEdit = useCallback(
+    (pdfUrl: string) => {
+      editedDocs.current.add(pdfUrl);
+      editCounts.current[pdfUrl] = (editCounts.current[pdfUrl] ?? 0) + 1;
+      setSession((s) => ({ ...s, editRevision: s.editRevision + 1 }));
+      reportDirty(true);
+    },
+    [reportDirty]
+  );
 
   const registerPageRef = useCallback(
     (pdfUrl: string, pageIndex: number, el: HTMLDivElement | null) => {
@@ -647,7 +676,8 @@ export default function DocumentViewer({
         completes: outcome !== 'stay'
       });
       if (result?.status === 'error') {
-        if (/expired/i.test(result.message ?? '')) setExpiredBanner(true);
+        if (!embedded && /expired/i.test(result.message ?? ''))
+          setExpiredBanner(true);
         else setError(result.message ?? 'Something went wrong');
       } else if (outcome === 'complete') onComplete();
       else if (outcome === 'defer')
@@ -658,7 +688,8 @@ export default function DocumentViewer({
       // filler stays here to reach the conclusive action.
     } catch (e) {
       const message = errorMessage(e);
-      if (/expired/i.test(message)) setExpiredBanner(true);
+      // Embedded has no review session to expire, only messages that say so.
+      if (!embedded && /expired/i.test(message)) setExpiredBanner(true);
       else setError(message);
     } finally {
       setBusyKey(null);
@@ -672,7 +703,7 @@ export default function DocumentViewer({
         label: TOOLBAR_ACTION_LABELS[toolbarAction],
         variant:
           i === orderedToolbarActions.length - 1 ? 'primary' : 'secondary',
-        disabled: isToolbarActionDisabled(session, toolbarAction),
+        disabled: locked || isToolbarActionDisabled(session, toolbarAction),
         onClick: () => finalizeWith(toolbarAction, toolbarAction)
       }))
     : embedded && readOnly
@@ -683,6 +714,7 @@ export default function DocumentViewer({
           key: 'primary',
           label: embedded ? 'Save' : 'Continue',
           variant: 'primary',
+          disabled: locked,
           onClick: () => finalizeWith('fill', 'primary')
         }
       ];
