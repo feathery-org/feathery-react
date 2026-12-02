@@ -251,8 +251,8 @@ export function SignerLegend({ signers, tags, onJump }: SignerLegendProps) {
         const { fill, border } = signerColor(signer);
         const { primary, secondary, label } = signerIdentity(signers, signer);
         return (
-          // Shrinkable, so on a phone a long email ellipsises instead of
-          // pushing the count out of view.
+          // Shrinkable, so on a phone a long email wraps instead of pushing
+          // the count out of view.
           <li key={signer} css={{ minWidth: 0, maxWidth: '100%' }}>
             <button
               type='button'
@@ -286,23 +286,33 @@ export function SignerLegend({ signers, tags, onJump }: SignerLegendProps) {
                   border: `1px solid ${border}`
                 }}
               />
-              {primary}
-              {secondary && (
-                <span
-                  css={{
-                    minWidth: 0,
-                    maxWidth: 240,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    color: color.textMuted,
-                    fontSize: fontSize.sm
-                  }}
-                >
-                  {secondary}
-                </span>
-              )}
-              <span css={{ color: color.textMuted, fontSize: fontSize.sm }}>
+              <span
+                css={{
+                  minWidth: 0,
+                  overflowWrap: 'anywhere',
+                  textAlign: 'left'
+                }}
+              >
+                {primary}
+                {secondary && (
+                  <span
+                    css={{
+                      marginLeft: 6,
+                      color: color.textMuted,
+                      fontSize: fontSize.sm
+                    }}
+                  >
+                    {secondary}
+                  </span>
+                )}
+              </span>
+              <span
+                css={{
+                  flex: 'none',
+                  color: color.textMuted,
+                  fontSize: fontSize.sm
+                }}
+              >
                 {counts[signer]}
                 <span css={VISUALLY_HIDDEN}>
                   {counts[signer] === 1 ? ' field' : ' fields'}
