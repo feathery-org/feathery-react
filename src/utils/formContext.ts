@@ -1,5 +1,6 @@
 import type { GenerateDocumentRef } from './featheryClient/integrationClient';
 import {
+  cloneCopyValues,
   collapseTemplateCopies,
   type TemplateCopyInput
 } from './templateCopies';
@@ -750,9 +751,7 @@ export const getFormContext = (formUuid: string) => {
           ? {
               ...doc,
               ...(doc.references ? { references: [...doc.references] } : {}),
-              ...(doc.values
-                ? { values: doc.values.map((copy) => ({ ...copy })) }
-                : {})
+              ...(doc.values ? { values: doc.values.map(cloneCopyValues) } : {})
             }
           : doc
       );

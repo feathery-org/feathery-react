@@ -16,17 +16,44 @@ export type TemplateCopyInput = {
   reference?: string;
 };
 
-const isTemplateCopyInput = (doc: unknown): doc is TemplateCopyInput =>
+export const cloneCopyValues = (
+  values: TemplateCopyValues
+): TemplateCopyValues =>
+  Object.fromEntries(
+    Object.entries(values).map(([key, value]) => [
+      key,
+      Array.isArray(value) ? [...value] : value
+    ])
+  );
+
+const isTemplateCopyCandidate = (doc: unknown): doc is Record<string, any> =>
   !!doc &&
   typeof doc === 'object' &&
-  typeof (doc as any).documentId === 'string' &&
-  !!(doc as any).values &&
-  typeof (doc as any).values === 'object' &&
-  !Array.isArray((doc as any).values);
+  'documentId' in doc &&
+  !('document_id' in doc);
 
-// Folds { documentId, values } copies into one template entry per template, at
-// the position of its first copy, since the backend takes all of a template's
-// copies in one entry. Values are copied so later caller edits can't leak in.
+function assertValidTemplateCopy(
+  doc: Record<string, any>
+): asserts doc is TemplateCopyInput {
+  if (typeof doc.documentId !== 'string' || !doc.documentId.trim()) {
+    throw new Error(
+      'generateDocuments: template copy entry requires a nonempty documentId'
+    );
+  }
+  if (
+    !doc.values ||
+    typeof doc.values !== 'object' ||
+    Array.isArray(doc.values)
+  ) {
+    throw new Error(
+      'generateDocuments: template copy values must be a { fieldKey: value } object'
+    );
+  }
+}
+
+// Folds a run of { documentId, values } copies into one template entry, since
+// the backend takes all of a template's copies in one entry. Values are copied
+// so later caller edits can't leak in.
 export const collapseTemplateCopies = <T>(
   docs: (T | TemplateCopyInput)[]
 ): (T | Extract<GenerateDocumentRef, { kind: 'template' }>)[] => {
@@ -37,12 +64,20 @@ export const collapseTemplateCopies = <T>(
   const collapsed: (T | Extract<GenerateDocumentRef, { kind: 'template' }>)[] =
     [];
   docs.forEach((doc) => {
-    if (!isTemplateCopyInput(doc)) {
+    if (!isTemplateCopyCandidate(doc)) {
       collapsed.push(doc as T);
       return;
     }
+    assertValidTemplateCopy(doc);
     const id = doc.documentId.toLowerCase();
     let entry = byTemplate.get(id);
+    // Folding a later copy up to the first would shift every document between
+    // them, and with it the positions signers' excludedDocuments refer to.
+    if (entry && collapsed[collapsed.length - 1] !== entry) {
+      throw new Error(
+        "generateDocuments: list a template's copies next to each other"
+      );
+    }
     if (!entry) {
       entry = { kind: 'template', document_id: doc.documentId, values: [] };
       byTemplate.set(id, entry);
@@ -57,14 +92,7 @@ export const collapseTemplateCopies = <T>(
       }
       entry.references = [];
     }
-    copies.push(
-      Object.fromEntries(
-        Object.entries(doc.values).map(([key, value]) => [
-          key,
-          Array.isArray(value) ? [...value] : value
-        ])
-      )
-    );
+    copies.push(cloneCopyValues(doc.values));
     if (doc.reference !== undefined) entry.references?.push(doc.reference);
   });
   return collapsed;
