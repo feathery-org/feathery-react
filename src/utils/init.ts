@@ -27,6 +27,8 @@ import { clearOptionLabels, registerOptionLabels } from './optionLabels';
 import { resetInteractionDetected } from './interactionState';
 import { clearUploadProgress } from './fileUploadProgress';
 import { normalizeAsciiFieldValues } from './ascii';
+import { untrackUnload } from './offlineRequestHandler';
+import { sessionGeneration, startSessionGeneration } from './sessionGeneration';
 
 export type FeatheryFieldTypes =
   | null
@@ -227,10 +229,12 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
       }
     } else if (initState.userTracking === 'fingerprint') {
       if (!initState.userId) {
+        const startedIn = sessionGeneration();
         initFormsPromise = FingerprintJS.load()
           .then((fingerprintAgent) => fingerprintAgent.get())
           .then((result) => {
-            initState.userId = result.visitorId;
+            if (startedIn === sessionGeneration())
+              initState.userId = result.visitorId;
           });
       }
     }
@@ -247,6 +251,8 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
 // Back to the state before the first init, so the next init opens a session
 // of its own. Callbacks stay: they belong to the forms still mounted.
 function resetInitState(): void {
+  startSessionGeneration();
+  untrackUnload(true);
   resetSubmissionState();
   Object.assign(initState, {
     initialized: false,

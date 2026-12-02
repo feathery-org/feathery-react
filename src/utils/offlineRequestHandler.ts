@@ -1,3 +1,4 @@
+import { neverSettles, sessionGeneration } from './sessionGeneration';
 import { useEffect } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { featheryWindow, runningInClient } from './browser';
@@ -283,7 +284,7 @@ const trackUnload = () => {
 };
 
 export const untrackUnload = (force = false) => {
-  unloadCounter = force ? 0 : unloadCounter - 1;
+  unloadCounter = force ? 0 : Math.max(0, unloadCounter - 1);
   if (unloadCounter === 0)
     featheryWindow().removeEventListener(
       'beforeunload',
@@ -379,7 +380,12 @@ export class OfflineRequestHandler {
   // most once per row per page, while rows arriving from other tabs are adopted too.
   private legacyUserIds = new Map<IDBValidKey, string | undefined>();
 
-  constructor(formKey: string, errorCallback?: (error: string) => void) {
+  constructor(
+    formKey: string,
+    errorCallback?: (error: string) => void,
+    isRetired: () => boolean = () => false
+  ) {
+    this.isRetired = isRetired;
     this.isReplayingRequests = new Map();
     this.formKey = formKey;
     this.dbName = DB_NAME;
@@ -391,6 +397,8 @@ export class OfflineRequestHandler {
     this.indexedDBSupported = typeof indexedDB !== 'undefined';
     this.errorCallback = errorCallback;
   }
+
+  private isRetired: () => boolean;
 
   // Check if any requests are stored in indexedDB
   public async dbHasRequest(type?: string): Promise<boolean> {
@@ -528,7 +536,11 @@ export class OfflineRequestHandler {
     metadata?: RequestMetadata,
     onQueued?: () => void
   ): Promise<any> {
+    if (this.isRetired()) return neverSettles();
+    const startedIn = sessionGeneration();
+    const isStale = () => startedIn !== sessionGeneration();
     if (await verifyConnectivity()) {
+      if (isStale()) return neverSettles();
       // Prevent page unload while processing requests to avoid data loss
       trackUnload();
       try {
@@ -563,7 +575,9 @@ export class OfflineRequestHandler {
               }
             } else if (
               stepKey &&
+              !isStale() &&
               (await this.hasQueuedAnswerWrite(stepKey)) &&
+              !isStale() &&
               (await this.saveRequest(url, options, type, stepKey, metadata))
             ) {
               // The step's answers are still queued, so its event follows them on
@@ -577,6 +591,7 @@ export class OfflineRequestHandler {
           // Completion still requires a successful read of every pending answer.
           console.warn('Error preparing saved requests', error);
         }
+        if (isStale()) return neverSettles();
         if (queuedEvent) {
           onQueued?.();
           return;
@@ -622,6 +637,7 @@ export class OfflineRequestHandler {
             (this.liveWriteSlots.get(writeSlot) ?? 0) + 1
           );
         try {
+          if (isStale()) return neverSettles();
           response = await run();
         } catch (e) {
           const errorToThrow = e;
@@ -702,6 +718,7 @@ export class OfflineRequestHandler {
         untrackUnload();
       }
     } else {
+      if (isStale()) return neverSettles();
       if (metadata?.requireAcknowledgement) throw new AnswersPendingError();
       await this.saveRequest(url, options, type, stepKey, metadata);
       onQueued?.();
@@ -718,6 +735,7 @@ export class OfflineRequestHandler {
     metadata?: RequestMetadata,
     writeOrder?: number
   ): Promise<boolean> {
+    if (this.isRetired()) return false;
     const { sdkKey, userId } = initInfo();
     options.headers = { ...options.headers, Authorization: `Token ${sdkKey}` };
     const request = new Request(url, options);

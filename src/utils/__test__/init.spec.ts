@@ -12,9 +12,12 @@ import {
 import { processFileValues } from '../formHelperFunctions';
 import { clearOptionLabels, getOptionLabel } from '../optionLabels';
 import {
+  FEATHERY_INTERACTION_EVENT,
   isInteractionDetected,
   setInteractionDetected
 } from '../interactionState';
+import FeatheryClient from '../featheryClient';
+import { featheryWindow } from '../browser';
 import {
   getUploadsSnapshot,
   setUploadIndicatorEnabled,
@@ -102,6 +105,67 @@ describe('init', () => {
       } finally {
         jest.useRealTimers();
       }
+    });
+  });
+
+  describe('restart retires the previous session', () => {
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const originalFetch = global.fetch;
+    afterEach(() => {
+      global.fetch = originalFetch;
+    });
+
+    it('sends nothing from a form client left over from before the restart', async () => {
+      await init('first-key', { userId: 'first-user', _restart: true });
+      const leftover = new FeatheryClient('form-a');
+      const fetchMock = jest.fn().mockResolvedValue({ status: 200, ok: true });
+      global.fetch = fetchMock as any;
+      leftover.submitCustom({ secret: 'first-user-answer' });
+      leftover.registerEvent({ step_key: 'step', event: 'load' });
+
+      await init('second-key', { userId: 'second-user', _restart: true });
+      expect(leftover.isRetired()).toBe(true);
+      setInteractionDetected();
+      featheryWindow().dispatchEvent(
+        new CustomEvent(FEATHERY_INTERACTION_EVENT)
+      );
+      await flush();
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(leftover.pendingCustomFieldUpdates).toEqual({});
+    });
+
+    it('never delivers a response that was in flight when the host restarted', async () => {
+      await init('first-key', { userId: 'first-user', _restart: true });
+      const client = new FeatheryClient('form-a');
+      let respond: (response: any) => void = () => {};
+      global.fetch = jest.fn(
+        () => new Promise((resolve) => (respond = resolve))
+      ) as any;
+      const delivered = jest.fn();
+      client
+        ._fetch('https://api.feathery.io/api/panel/session/v3/')
+        .then(delivered, delivered);
+      await flush();
+
+      await init('second-key', { userId: 'second-user', _restart: true });
+      respond({ status: 200, ok: true });
+      await flush();
+
+      expect(delivered).not.toHaveBeenCalled();
+      expect(initInfo().userId).toBe('second-user');
+    });
+
+    it('keeps the default client working after a restart', async () => {
+      await init('first-key', { userId: 'first-user', _restart: true });
+      await init('second-key', { userId: 'second-user', _restart: true });
+      const response = { status: 200, ok: true };
+      global.fetch = jest.fn().mockResolvedValue(response) as any;
+
+      expect(defaultClient.isRetired()).toBe(false);
+      await expect(
+        defaultClient._fetch('https://api.feathery.io/api/x/', {}, false)
+      ).resolves.toBe(response);
     });
   });
 

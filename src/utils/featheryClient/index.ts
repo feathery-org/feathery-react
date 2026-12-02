@@ -47,6 +47,7 @@ import { authState } from '../../auth/LoginForm';
 import { loadQRScanner } from '../../elements/fields/QRScanner/qrLoader';
 import { gatherTrustedFormFields } from '../../integrations/trustedform';
 import { RequestOptions, SUPERSEDED_WRITE } from '../offlineRequestHandler';
+import { neverSettles, sessionGeneration } from '../sessionGeneration';
 import {
   completeUpload,
   failUpload,
@@ -249,6 +250,7 @@ export default class FeatheryClient extends IntegrationClient {
       FEATHERY_INTERACTION_EVENT,
       this.handleInteraction
     );
+    if (this.isRetired()) return this.discardBufferedWork();
 
     // replay queued events, then flush fields
     await this.replayQueuedEvents();
@@ -287,12 +289,20 @@ export default class FeatheryClient extends IntegrationClient {
   // Drop buffered writes and held events when the host restarts the SDK on
   // another key or submission, so nothing from the previous session flushes
   // into the new one.
-  public reset() {
+  private discardBufferedWork() {
     this.debouncedSubmitCustom.cancel();
     this.pendingCustomFieldUpdates = {};
     this.pendingRepeatedFileKeys = new Set();
     this._removeCustomFieldListener();
     this.userEventQueue.clear();
+  }
+
+  public reset() {
+    this.discardBufferedWork();
+    this.generation = sessionGeneration();
+    this.submitQueue = Promise.resolve();
+    this.eventQueue = Promise.resolve();
+    this.customSubmitInFlight = {};
     if (typeof CustomEvent !== 'undefined') {
       featheryWindow().removeEventListener?.(
         FEATHERY_INTERACTION_EVENT,
@@ -797,6 +807,7 @@ export default class FeatheryClient extends IntegrationClient {
   async fetchSession(formPromise = null, block = false) {
     // Block if there's a chance user id isn't available yet
     await (block ? initFormsPromise : Promise.resolve());
+    if (this.isRetired()) return neverSettles<any>();
 
     // The token leaves the address bar as soon as the server accepts it, so a
     // reload or a new tab arrives with a plain url and nothing to read. The
@@ -855,7 +866,7 @@ export default class FeatheryClient extends IntegrationClient {
       return [];
     }
 
-    const session = await response.json().catch((reason) => {
+    const session = await response.json().catch((reason: unknown) => {
       throw new Error(
         reason + ' ' + userId + ' ' + this.formKey + response.status
       );
@@ -1163,6 +1174,7 @@ export default class FeatheryClient extends IntegrationClient {
    * @returns
    */
   _flushCustomFieldsBeforeUnload = (event: BeforeUnloadEvent) => {
+    if (this.isRetired()) return this.discardBufferedWork();
     // allow navigation if user has not interacted with form
     if (!isInteractionDetected()) return;
 
