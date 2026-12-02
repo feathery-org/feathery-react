@@ -86,6 +86,8 @@ type GridInteractionOptions = {
    * through a menu the grid drives from the keyboard, so focus never leaves.
    */
   choicesFor?: (fieldKey: string) => string[] | null;
+  /** The column's field type, so type-ahead can match state and country names. */
+  typeFor?: (fieldKey: string) => string | undefined;
 };
 
 export function useGridInteractions(options: GridInteractionOptions) {
@@ -103,7 +105,8 @@ export function useGridInteractions(options: GridInteractionOptions) {
     seedAction,
     isReadOnly,
     parseValue,
-    choicesFor
+    choicesFor,
+    typeFor
   } = options;
   const [editing, setEditing] = React.useState<EditingCell | null>(null);
   const pendingRowFocus = React.useRef<{
@@ -737,23 +740,34 @@ export function useGridInteractions(options: GridInteractionOptions) {
           break;
         default: {
           if (event.metaKey || event.ctrlKey || event.altKey) return false;
-          if (event.key.length !== 1) return false;
+          const backspace = event.key === 'Backspace';
+          if (event.key.length !== 1 && !backspace) return false;
           // One key at a time landed "NY" on NE, a different valid code.
           const now = Date.now();
           const cell = `${editing.rowId}:${editing.columnId}`;
           const recent =
             typeahead.current.cell === cell &&
             now - typeahead.current.at < TYPEAHEAD_RESET_MS;
-          const text = (recent ? typeahead.current.text : '') + event.key;
+          const typed = recent ? typeahead.current.text : '';
+          const text = backspace ? typed.slice(0, -1) : typed + event.key;
           typeahead.current = { text, at: now, cell };
-          const match = matchChoice(choices, text);
+          // No match keeps the highlight, so a typo can't land on another code.
+          const match =
+            text && matchChoice(choices, text, typeFor?.(editing.columnId));
           if (match) setEditingDraft(match);
         }
       }
       event.preventDefault();
       return true;
     },
-    [cancelEditing, choicesFor, commitEditing, editing, setEditingDraft]
+    [
+      cancelEditing,
+      choicesFor,
+      commitEditing,
+      editing,
+      setEditingDraft,
+      typeFor
+    ]
   );
 
   const handleGridKeyDown = React.useCallback(

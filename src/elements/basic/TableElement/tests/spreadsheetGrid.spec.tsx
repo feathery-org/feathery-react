@@ -665,6 +665,34 @@ describe('row insertion and deletion', () => {
     expect(option('TX')).toHaveAttribute('aria-selected', 'true');
   });
 
+  test.each([
+    ['us_state', ['T', 'e', 'x', 'a', 's'], 'TX'],
+    ['us_state', [...'New York'], 'NY'],
+    ['us_state', [...'Minnesota'], 'MN'],
+    ['us_state', ['N', 'X', 'Backspace', 'Y'], 'NY'],
+    ['country_code', [...'Germany'], 'DE'],
+    ['country_code', [...'Japan'], 'JP']
+  ])(
+    'typing a name or fixing a typo in a %s dropdown picks that place',
+    (type, keys, saved) => {
+      // A name used to stop on its last matching code: "Texas" saved TN.
+      const onCellsEdit = jest.fn();
+      const cellRules = hubCellRules(
+        [{ field_key: 'city_key', name: 'Place', hub_field_key: 'place' }],
+        [{ key: 'place', type }]
+      );
+      render(
+        <SpreadsheetTable {...dropdownProps({ onCellsEdit, cellRules })} />
+      );
+      fireEvent.doubleClick(cell('Reno'));
+      keys.forEach((key) => fireEvent.keyDown(grid(), { key }));
+      fireEvent.keyDown(grid(), { key: 'Enter' });
+      expect(onCellsEdit).toHaveBeenCalledWith([
+        { rowIndex: 2, fieldKey: 'city_key', value: saved }
+      ]);
+    }
+  );
+
   test('only pinning in the row menu, and no add strip, when adding and deleting are off', () => {
     renderTable({ add_delete_rows: false });
     openRowMenu(2);
