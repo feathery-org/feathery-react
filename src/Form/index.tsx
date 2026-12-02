@@ -1725,7 +1725,9 @@ function Form({
             session?.collaborator?.template_label ?? '',
             session?.collaborator?.template_index ?? 0,
             session?.collaborator?.allowed ?? '',
-            session?.collaborator?.whitelist ?? []
+            session?.collaborator?.whitelist ?? [],
+            session?.collaborator?.assigned_to_email ?? null,
+            session?.collaborator?.invited_emails ?? []
           )
         ),
         trackHashes: trackHashes.current,
