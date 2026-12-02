@@ -184,6 +184,20 @@ describe('init', () => {
       expect(featheryClientModule.API_URL).toBe('https://api.feathery.io/api/');
     });
 
+    it('talks to the backend a session names and returns to its own on the next restart', async () => {
+      await init('org-key', {
+        userId: 'first-user',
+        _environment: 'staging2',
+        _restart: true
+      });
+      expect(featheryClientModule.API_URL).toBe(
+        'https://staging-api-2.feathery.io/api/'
+      );
+
+      await init('sales-key', { userId: 'second-user', _restart: true });
+      expect(featheryClientModule.API_URL).toBe('https://api.feathery.io/api/');
+    });
+
     it('saves custom fields in the new session while a step submit from before it never answers', async () => {
       await init('first-key', { userId: 'first-user', _restart: true });
       global.fetch = jest.fn(() => new Promise(() => {})) as any;

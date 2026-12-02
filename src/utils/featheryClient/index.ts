@@ -123,6 +123,9 @@ export const updateRegionApiUrls = (region: string) => {
 
 export const resetApiUrls = () => setApiUrls(baseEnvironment);
 
+export const setApiEnvironment = (environment: URL_ENUM) =>
+  setApiUrls(environment);
+
 function setApiUrls(environment: URL_ENUM) {
   setEnvironment(environment);
   API_URL = getApiUrl();

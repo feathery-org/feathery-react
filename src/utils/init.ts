@@ -4,8 +4,10 @@ import { v4 as uuidv4 } from 'uuid';
 import FeatheryClient, {
   resetApiUrls,
   resetStepAnswersInFlight,
-  updateRegionApiUrls
+  updateRegionApiUrls,
+  setApiEnvironment
 } from './featheryClient';
+import type { URL_ENUM } from '@feathery/client-utils';
 import * as errors from './error';
 import {
   featheryWindow,
@@ -63,6 +65,10 @@ type InitOptions = {
   // param when not passed.
   linkToken?: string;
   _enterpriseRegion?: string;
+  // The backend this session talks to, for a host that only learns its own
+  // at runtime. A region still applies on top, and a restart that names
+  // neither returns to the backend the SDK loaded with.
+  _environment?: URL_ENUM;
   // Starts over as if the page had just loaded: the key, user, collaborator,
   // access link and loaded forms of the current session are dropped first, and
   // forms still mounted reload under the new one. For a host like the
@@ -179,6 +185,7 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
   initState.authenticationError = undefined;
 
   initState.sdkKey = sdkKey;
+  if (options._environment) setApiEnvironment(options._environment);
   if (options._enterpriseRegion)
     initState.region = options._enterpriseRegion.toLowerCase();
   updateRegionApiUrls(initState.region);
