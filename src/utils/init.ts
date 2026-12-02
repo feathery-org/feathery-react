@@ -1,7 +1,11 @@
 import FingerprintJS from '@fingerprintjs/fingerprintjs';
 import { v4 as uuidv4 } from 'uuid';
 
-import FeatheryClient, { updateRegionApiUrls } from './featheryClient';
+import FeatheryClient, {
+  resetApiUrls,
+  resetStepAnswersInFlight,
+  updateRegionApiUrls
+} from './featheryClient';
 import * as errors from './error';
 import {
   featheryWindow,
@@ -63,7 +67,7 @@ type InitOptions = {
   // access link and loaded forms of the current session are dropped first, and
   // forms still mounted reload under the new one. For a host like the
   // dashboard that runs forms for more than one environment or submission in
-  // one page load. The region stays unless this init names one.
+  // one page load. A restart that names no region returns to the SDK's own.
   _restart?: boolean;
 };
 
@@ -240,9 +244,12 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
     }
   }
 
-  initFormsPromise = initFormsPromise.then(() =>
-    _fetchFormData(options.preloadForms ?? [])
-  );
+  // An init a restart overtook must not preload into the new session
+  const startedIn = sessionGeneration();
+  initFormsPromise = initFormsPromise.then(() => {
+    if (startedIn === sessionGeneration())
+      _fetchFormData(options.preloadForms ?? []);
+  });
   // Each mounted form reloads once the new session can be asked for
   if (isRestart) remountAllForms();
   return initFormsPromise.then(() => initState.userId ?? '');
@@ -271,12 +278,15 @@ function resetInitState(): void {
     isTestEnv: false,
     initNoSave: false,
     theme: '',
+    region: '',
     authenticationError: undefined,
     completedSteps: new Set(),
     completedStepsLoaded: new Set(),
     knownFieldKeys: new Set(),
     textVariableFormats: {}
   });
+  resetApiUrls();
+  resetStepAnswersInFlight();
   clearOptionLabels();
   resetInteractionDetected();
   defaultClient.reset();

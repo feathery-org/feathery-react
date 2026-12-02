@@ -17,6 +17,7 @@ import {
   setInteractionDetected
 } from '../interactionState';
 import FeatheryClient from '../featheryClient';
+import * as featheryClientModule from '../featheryClient';
 import { featheryWindow } from '../browser';
 import {
   getUploadsSnapshot,
@@ -166,6 +167,52 @@ describe('init', () => {
       await expect(
         defaultClient._fetch('https://api.feathery.io/api/x/', {}, false)
       ).resolves.toBe(response);
+    });
+
+    it('returns to the SDK API host when a restart names no region', async () => {
+      await init('org-key', {
+        userId: 'first-user',
+        _enterpriseRegion: 'eu',
+        _restart: true
+      });
+      expect(featheryClientModule.API_URL).toBe(
+        'https://api-eu.feathery.io/api/'
+      );
+
+      await init('sales-key', { userId: 'second-user', _restart: true });
+      expect(initState.region).toBe('');
+      expect(featheryClientModule.API_URL).toBe('https://api.feathery.io/api/');
+    });
+
+    it('saves custom fields in the new session while a step submit from before it never answers', async () => {
+      await init('first-key', { userId: 'first-user', _restart: true });
+      global.fetch = jest.fn(() => new Promise(() => {})) as any;
+      new FeatheryClient('form-a').submitStep(
+        [{ key: 'name', text_field: 'Ana' }],
+        { buttons: [], subgrids: [] },
+        true
+      );
+      await flush();
+
+      await init('second-key', { userId: 'second-user', _restart: true });
+      const fetchMock = jest
+        .fn()
+        .mockResolvedValue({ status: 200, ok: true, json: async () => ({}) });
+      global.fetch = fetchMock as any;
+      setInteractionDetected();
+      const saved = new FeatheryClient('form-b').submitCustom(
+        { note: 'second-user-answer' },
+        { shouldFlush: true }
+      );
+      await Promise.race([
+        saved,
+        new Promise((resolve) => setTimeout(resolve, 1000))
+      ]);
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('panel/custom/submit/v3/'),
+        expect.anything()
+      );
     });
   });
 

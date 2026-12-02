@@ -257,10 +257,17 @@ export default class IntegrationClient {
     this.submitQueue = Promise.resolve();
     this.eventQueue = Promise.resolve();
     this.generation = sessionGeneration();
-    this.offlineRequestHandler = new OfflineRequestHandler(
-      formKey,
+    this.offlineRequestHandler = this.createOfflineRequestHandler();
+  }
+
+  // A handler serves the session it was created in, even on a client that a
+  // restart resets rather than retires
+  protected createOfflineRequestHandler() {
+    const createdIn = sessionGeneration();
+    return new OfflineRequestHandler(
+      this.formKey,
       (message) => this.errorCallback(message),
-      () => this.isRetired()
+      () => createdIn !== sessionGeneration()
     );
   }
 

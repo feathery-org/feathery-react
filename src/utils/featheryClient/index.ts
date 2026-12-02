@@ -91,10 +91,12 @@ import { STEP_EVENT_LOAD, STEP_EVENT_SUBMIT } from '../stepEvents';
 
 declare const __PACKAGE_VERSION__: string;
 
-setEnvironment('production');
+// The environment the SDK loaded with, which a restart naming no region returns to
+let baseEnvironment: URL_ENUM = 'production';
 try {
-  setEnvironment((process.env.BACKEND_ENV || 'production') as URL_ENUM);
+  baseEnvironment = (process.env.BACKEND_ENV || 'production') as URL_ENUM;
 } catch (e) {} // process.env won't exist in production build
+setEnvironment(baseEnvironment);
 
 // client-utils builds the requests behind its own API helpers, so the SDK hands
 // it the credentials it holds and client-utils cannot see: the access link a
@@ -116,13 +118,18 @@ export const updateRegionApiUrls = (region: string) => {
     jp: 'productionJP'
   };
   if (!environmentMap[region]) return;
+  setApiUrls(environmentMap[region]);
+};
 
-  setEnvironment(environmentMap[region]);
+export const resetApiUrls = () => setApiUrls(baseEnvironment);
+
+function setApiUrls(environment: URL_ENUM) {
+  setEnvironment(environment);
   API_URL = getApiUrl();
   CDN_URL = getCdnUrl();
   STATIC_URL = getStaticUrl();
   S3_URL = getS3Url();
-};
+}
 
 // An event held until the user interacts, with the submit queue it follows
 interface HeldEvent {
@@ -176,6 +183,11 @@ const trackStepAnswers = (answers: Promise<unknown>) => {
     if (stepAnswersInFlight === settled) stepAnswersInFlight = null;
   });
   stepAnswersInFlight = settled;
+};
+
+// A submit from before a restart never settles, so the new session must not wait on it
+export const resetStepAnswersInFlight = () => {
+  stepAnswersInFlight = null;
 };
 
 export default class FeatheryClient extends IntegrationClient {
@@ -300,6 +312,8 @@ export default class FeatheryClient extends IntegrationClient {
   public reset() {
     this.discardBufferedWork();
     this.generation = sessionGeneration();
+    // The old handler's replay belongs to the old session and stops itself
+    this.offlineRequestHandler = this.createOfflineRequestHandler();
     this.submitQueue = Promise.resolve();
     this.eventQueue = Promise.resolve();
     this.customSubmitInFlight = {};
@@ -741,6 +755,7 @@ export default class FeatheryClient extends IntegrationClient {
       if (!response) return {};
 
       let res = await response.json();
+      if (this.isRetired()) return neverSettles<any>();
       if (res.data) {
         res = getABVariant(res);
         this._loadFormPackages(res);
@@ -871,6 +886,7 @@ export default class FeatheryClient extends IntegrationClient {
         reason + ' ' + userId + ' ' + this.formKey + response.status
       );
     });
+    if (this.isRetired()) return neverSettles<any>();
 
     // Turn form off if invalid collaborator for submission
     const collab = session.collaborator ?? {};
@@ -914,6 +930,7 @@ export default class FeatheryClient extends IntegrationClient {
       session.integrations,
       this
     );
+    if (this.isRetired()) return neverSettles<any>();
 
     const trueSession = { ...session, ...authSession };
     // Registered even when the session carries no data, since the field keys are
@@ -928,6 +945,7 @@ export default class FeatheryClient extends IntegrationClient {
     initState._internalUserId = trueSession.internal_id;
 
     const formData = await (formPromise ?? Promise.resolve());
+    if (this.isRetired()) return neverSettles<any>();
     Object.assign(
       fieldValues,
       normalizeKnownAsciiValues(fieldValues, this.formKey)
@@ -1013,6 +1031,7 @@ export default class FeatheryClient extends IntegrationClient {
    * Debounceable function responsible for pinging `/api/panel/custom/submit/<version>`
    */
   async _debouncedSubmitCustom(override: boolean) {
+    if (this.isRetired()) return this.discardBufferedWork();
     if (Object.keys(this.pendingCustomFieldUpdates).length === 0) {
       // if no pending changes, no need to keep listening for unload events.
       this._removeCustomFieldListener();

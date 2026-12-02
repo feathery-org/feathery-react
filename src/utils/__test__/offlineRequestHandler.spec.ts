@@ -15,8 +15,13 @@ import { featheryWindow } from '../browser';
 import {
   OfflineRequestHandler,
   SUPERSEDED_WRITE,
-  markFileUploadRetrySuccess
+  markFileUploadRetrySuccess,
+  untrackUnload
 } from '../offlineRequestHandler';
+import {
+  sessionGeneration,
+  startSessionGeneration
+} from '../sessionGeneration';
 import {
   fileRetryStatus as mockFileRetryStatus,
   initState as mockInitState
@@ -2639,6 +2644,70 @@ describe('OfflineRequestHandler - Integration Tests', () => {
     it('handles openDatabase returning undefined gracefully', async () => {
       const db = await handler.openDatabase();
       expect(db).toBeUndefined();
+    });
+  });
+
+  describe('SDK restart', () => {
+    // A handler retires the way a client's does: when a restart starts a new session
+    const handlerForThisSession = () => {
+      const createdIn = sessionGeneration();
+      const queue = new OfflineRequestHandler(
+        'test-form',
+        errorCallback,
+        () => createdIn !== sessionGeneration()
+      );
+      (queue as any).indexedDBSupported = false;
+      return queue;
+    };
+
+    it("keeps the new session's unload guard when a request from before the restart finishes", async () => {
+      const removeListener = jest.spyOn(
+        featheryWindow(),
+        'removeEventListener'
+      );
+      let finishOld: (response: any) => void = () => {};
+      const oldRun = jest.fn(
+        () => new Promise((resolve) => (finishOld = resolve))
+      );
+      handlerForThisSession().runOrSaveRequest(
+        oldRun,
+        '/save/',
+        { method: 'POST', body: 'old' },
+        'submit',
+        'step-1'
+      );
+      await waitUntil(() => oldRun.mock.calls.length > 0);
+
+      startSessionGeneration();
+      untrackUnload(true);
+      let finishNew: (response: any) => void = () => {};
+      const newRun = jest.fn(
+        () => new Promise((resolve) => (finishNew = resolve))
+      );
+      const newRequest = handlerForThisSession().runOrSaveRequest(
+        newRun,
+        '/save/',
+        { method: 'POST', body: 'new' },
+        'submit',
+        'step-1'
+      );
+      await waitUntil(() => newRun.mock.calls.length > 0);
+      removeListener.mockClear();
+
+      finishOld({ status: 200 });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(removeListener).not.toHaveBeenCalledWith(
+        'beforeunload',
+        expect.anything()
+      );
+
+      finishNew({ status: 200 });
+      await newRequest;
+      expect(removeListener).toHaveBeenCalledWith(
+        'beforeunload',
+        expect.anything()
+      );
+      removeListener.mockRestore();
     });
   });
 
