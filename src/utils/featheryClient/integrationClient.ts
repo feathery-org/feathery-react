@@ -1373,10 +1373,18 @@ export default class IntegrationClient {
     if (repeatable) payload.repeatable = repeatable;
     if (hubAssociation)
       payload.hub_association = hubAssociationPayload(hubAssociation);
+    const hasInlineValues = documentIds.some(
+      (doc) =>
+        typeof doc !== 'string' &&
+        ((doc as Record<string, any>).kind ?? 'template') === 'template' &&
+        (doc as Record<string, any>).values !== undefined
+    );
     // Derived from the request: a duplicate still hits the backend's running
-    // lock, while a different grouping, visibility or draft gets its own cache.
+    // lock, while a different grouping, visibility, draft or inline values
+    // gets its own cache.
     const generationId =
-      mergeGroups?.length && (openInEditor || reviewBeforeSend)
+      (mergeGroups?.length && (openInEditor || reviewBeforeSend)) ||
+      hasInlineValues
         ? uuidv5(
             JSON.stringify({ ...payload, draft }, (_key, value) =>
               value && typeof value === 'object' && !Array.isArray(value)
