@@ -16,7 +16,7 @@ import {
 // review is on, Suggested changes — each toggling its panel in the slot to the
 // rail's left. Always visible; scales to future panels (comments, history).
 
-export type PanelKind = 'changes' | 'sections' | 'history';
+export type PanelKind = 'changes' | 'sections' | 'history' | 'cell';
 
 const PANEL_RAIL_WIDTH = 44;
 
@@ -29,6 +29,8 @@ interface Props {
   changesCount: number;
   /** Show the version-history button (a history host is present). */
   showHistory?: boolean;
+  /** Show the Cell button (the document has live calculated cells). */
+  showCell?: boolean;
 }
 
 function RailButton({
@@ -105,7 +107,8 @@ export default function PanelRail({
   onToggle,
   showChanges,
   changesCount,
-  showHistory
+  showHistory,
+  showCell
 }: Props) {
   return (
     <div
@@ -132,6 +135,24 @@ export default function PanelRail({
           onClick={() => onToggle('changes')}
         >
           <ChangesIcon width={18} height={18} />
+        </RailButton>
+      )}
+      {showCell && (
+        <RailButton
+          label='Cell'
+          active={activePanel === 'cell'}
+          onClick={() => onToggle('cell')}
+        >
+          <span
+            aria-hidden
+            css={{
+              fontFamily: 'Georgia, serif',
+              fontStyle: 'italic',
+              fontSize: 14
+            }}
+          >
+            fx
+          </span>
         </RailButton>
       )}
       <RailButton

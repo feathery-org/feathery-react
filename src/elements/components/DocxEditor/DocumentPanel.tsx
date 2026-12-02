@@ -14,7 +14,7 @@ import {
 } from './history/types';
 import type { TrackedChangeAcceptance } from './history/useDocxHistorySession';
 
-export type PanelTab = 'changes' | 'sections' | 'history';
+export type PanelTab = 'changes' | 'sections' | 'history' | 'cell';
 
 // The panel's typographic system, matched to the version-history design (DM
 // Sans, falling back to the system stack when the face is not loaded).
@@ -31,7 +31,8 @@ const PANEL_WIDTH = 341;
 const TITLES: Record<PanelTab, string> = {
   changes: 'Suggested changes',
   sections: 'Sections',
-  history: 'Version History'
+  history: 'Version History',
+  cell: 'Cell'
 };
 
 interface Props {
@@ -73,6 +74,8 @@ interface Props {
     acceptance: TrackedChangeAcceptance,
     accept: () => void
   ) => Promise<void>;
+  /** Body of the Cell panel: the selected calculated cell's settings. */
+  cellPanel?: React.ReactNode;
 }
 
 export default function DocumentPanel({
@@ -97,7 +100,8 @@ export default function DocumentPanel({
   currentPendingCount,
   liveSessionAuthors,
   historyRefreshKey,
-  onAcceptTrackedChanges
+  onAcceptTrackedChanges,
+  cellPanel
 }: Props) {
   // Restore is offered only for an older version that is open — never for the
   // current version (it's already the live document).
@@ -181,6 +185,13 @@ export default function DocumentPanel({
                   onPendingCountChange={onChangesCount}
                   onAcceptTrackedChanges={onAcceptTrackedChanges}
                 />
+              </RailErrorBoundary>
+            </div>
+          )}
+          {open && tab === 'cell' && (
+            <div css={{ position: 'absolute', inset: 0 }}>
+              <RailErrorBoundary key={`cell:${boundaryKey}`}>
+                {cellPanel}
               </RailErrorBoundary>
             </div>
           )}

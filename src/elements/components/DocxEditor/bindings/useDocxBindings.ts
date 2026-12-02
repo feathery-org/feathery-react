@@ -11,6 +11,7 @@ import {
   BindingsOptions
 } from './attachBindings';
 import { Diagnostic } from './core/sfdtTypes';
+import { ReconciliationController } from './controller';
 import { SyncfusionEditorLike } from './editorAdapter';
 
 export interface UseDocxBindingsOptions extends BindingsOptions {
@@ -36,6 +37,8 @@ export interface DocxBindingsState {
   /** Reconcile anything uncommitted; false when the save must not proceed. */
   commitForSave: () => boolean;
   fieldValues: Record<string, string | null>;
+  /** The live controller, for UI that edits bindings through runCommands. */
+  controller: ReconciliationController | null;
 }
 
 const IDLE: DocxBindingsState = {
@@ -43,7 +46,8 @@ const IDLE: DocxBindingsState = {
   diagnostics: [],
   blocked: false,
   commitForSave: () => true,
-  fieldValues: {}
+  fieldValues: {},
+  controller: null
 };
 
 export function useDocxBindings({
@@ -107,7 +111,8 @@ export function useDocxBindings({
         .diagnostics()
         .some((entry) => entry.severity === 'error'),
       commitForSave: () => attached.commitForSave(),
-      fieldValues: attached.fieldValues()
+      fieldValues: attached.fieldValues(),
+      controller: attached.controller
     });
 
     return () => {

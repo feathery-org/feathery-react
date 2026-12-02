@@ -20,6 +20,10 @@ import {
   useReviewPanelPresentation
 } from './reviewPanelPresentation';
 import PanelRail from './PanelRail';
+import FormulaBar from './formulaCell/FormulaBar';
+import CellPanel from './formulaCell/CellPanel';
+import { useFormulaCell } from './useFormulaCell';
+import { FieldType, parseTag } from './bindings/core/tagDsl';
 import {
   DocxBindingsConfig,
   setActiveInlineRevisions,
@@ -405,11 +409,24 @@ function DocxEditor({
   // edit. No timeout - it stays as long as the cursor sits on the locked cell;
   // the bindings layer resolves it when the caret moves somewhere editable or
   // leaves the editor.
+  // Set once the editor exists; the hint reads it to tell formula cells apart.
+  const lockedHintEditorRef = useRef<any>(null);
   const handleLockedEdit = useCallback(() => {
     if (saveToastTimer.current) clearTimeout(saveToastTimer.current);
+    let onFormula = false;
+    try {
+      const tag =
+        lockedHintEditorRef.current?.selection?.currentContentControl
+          ?.contentControlProperties?.tag;
+      onFormula = !!tag && parseTag(String(tag))?.kind === 'formula';
+    } catch {
+      // An unreadable tag gets the generic hint.
+    }
     setSaveToast({
       type: 'info',
-      message: "This content is locked and can't be edited here."
+      message: onFormula
+        ? 'This cell is calculated. Edit its formula in the formula bar above.'
+        : "This content is locked and can't be edited here."
     });
   }, []);
 
@@ -471,6 +488,28 @@ function DocxEditor({
         }
       : bindings
   });
+
+  lockedHintEditorRef.current = editor;
+  const formulaCell = useFormulaCell(editor, bindingsState);
+  const applyFormula = (expression: string) => {
+    const problem = formulaCell.setExpression(expression);
+    if (!problem) markDirty();
+    return problem;
+  };
+  const applyCellFormat = (fieldType: FieldType, wholeColumn: boolean) => {
+    const problem = formulaCell.setFormat(fieldType, wholeColumn);
+    if (!problem) markDirty();
+    return problem;
+  };
+  const formulaInputRef = useRef<HTMLInputElement>(null);
+  // Excel's double-click-to-edit: the cell itself stays locked, so the
+  // double-click lands the caret in its formula instead.
+  const editSelectedFormula = () => {
+    const input = formulaInputRef.current;
+    if (!formulaCell.cell || !input) return;
+    input.focus();
+    input.select();
+  };
 
   const exportDoc = () => {
     const revision = editRevisionRef.current;
@@ -1278,8 +1317,19 @@ function DocxEditor({
           readOnly={preview || readOnly}
         />
       )}
+      {!preview && !readOnly && formulaCell.hasFormulas && (
+        <FormulaBar
+          cell={formulaCell.cell}
+          onApply={applyFormula}
+          onOpenSettings={() => setActivePanel('cell')}
+          inputRef={formulaInputRef}
+        />
+      )}
       <div css={{ flex: 1, minHeight: 0, display: 'flex' }}>
-        <div css={{ flex: 1, minWidth: 0, position: 'relative' }}>
+        <div
+          css={{ flex: 1, minWidth: 0, position: 'relative' }}
+          onDoubleClick={editSelectedFormula}
+        >
           {/* Syncfusion mounts its editor into this element. */}
           <div
             ref={containerRef}
@@ -1399,6 +1449,13 @@ function DocxEditor({
             }
             // Reload the list whenever a save lands so a new version and the
             // "Current" tag stay fresh while the panel is open.
+            cellPanel={
+              <CellPanel
+                cell={formulaCell.cell}
+                onApplyExpression={applyFormula}
+                onApplyFormat={applyCellFormat}
+              />
+            }
             historyRefreshKey={`${
               historySession.savedAt?.getTime() ?? 0
             }:${restoreRefreshKey}`}
@@ -1412,6 +1469,7 @@ function DocxEditor({
             showChanges={!!reviewChanges}
             changesCount={changesCount}
             showHistory={!!history}
+            showCell={bindingsState.ready && !readOnly}
             onToggle={(panel) =>
               setActivePanel((p) => {
                 const next = p === panel ? null : panel;

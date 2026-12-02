@@ -41,3 +41,6 @@ harness/bindings/bundle.js
 
 # Screenshots the headless lane takes at each settled state (yarn test:headless)
 .headless-evidence
+
+# Generated formula cells harness build (harness/formula-cells/webpack.config.js)
+harness/formula-cells/dist/
