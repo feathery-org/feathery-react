@@ -27,6 +27,15 @@ type TabEntry = {
 
 export const TAB_IMAGE_SELECTOR = 'img, [data-feathery-tab-icon]';
 
+// The mobile gap may face another side than the desktop one, so clear the rest.
+const AUTO_GAP_RESET = {
+  marginTop: 0,
+  marginRight: 0,
+  marginBottom: 0,
+  marginLeft: 0
+};
+const GLYPH_FILL = { '& > svg': { width: '100%', height: '100%' } };
+
 function applyTabsStyles(element: any, responsiveStyles: any) {
   responsiveStyles.addTargets(
     'tabsContainer',
@@ -122,15 +131,32 @@ function TabsElement({
   const activeStyles = styles.getTarget('tabActive');
   const hoverStyles = hoverStylesGuard(styles.getTarget('tabHover'));
   const imgStyles = styles.getTargets('img');
-  const iconGapStyles = hasImageMargins(element)
+  const breakpoint = styles.getMobileBreakpoint();
+  const mobileKey = `@media (max-width: ${breakpoint}px)`;
+  const autoGapStyles: any = hasImageMargins(element)
     ? {}
     : styles.getTarget('iconGap');
+  const iconGapStyles = autoGapStyles[mobileKey]
+    ? {
+        ...autoGapStyles,
+        [mobileKey]: { ...AUTO_GAP_RESET, ...autoGapStyles[mobileKey] }
+      }
+    : autoGapStyles;
   // The gap's own @media block would replace the image's, so merge the two.
+  const iconMobileStyles = mergeMobileStyles(
+    imgStyles,
+    iconGapStyles,
+    breakpoint
+  )[mobileKey];
   const iconStyles = {
     ...imgMaxSizeStyles,
     ...imgStyles,
     ...iconGapStyles,
-    ...mergeMobileStyles(imgStyles, iconGapStyles, styles.getMobileBreakpoint())
+    ...(element.styles?.image_width && GLYPH_FILL),
+    [mobileKey]: {
+      ...iconMobileStyles,
+      ...(element.mobile_styles?.image_width && GLYPH_FILL)
+    }
   };
 
   const renderMedia = (entry: TabEntry) => {
@@ -141,10 +167,7 @@ function TabsElement({
           aria-hidden
           css={{ display: 'inline-flex', alignItems: 'center', ...iconStyles }}
         >
-          <IconGlyph
-            glyph={entry.icon_glyph as IconGlyphData}
-            size={element.styles?.image_width ? '100%' : '1em'}
-          />
+          <IconGlyph glyph={entry.icon_glyph as IconGlyphData} />
         </span>
       );
     }

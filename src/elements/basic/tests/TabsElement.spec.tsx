@@ -321,7 +321,10 @@ describe('native dashboard Tabs', () => {
         const notes = screen.getByRole('button', { name: 'Notes' });
         const icon = notes.querySelector('[data-feathery-tab-icon]');
         expect(icon).toHaveAttribute('data-feathery-tab-icon', 'notes');
-        expect(icon?.querySelector('svg')).not.toBeNull();
+        expect(icon?.querySelector('svg')).toHaveStyle({
+          width: '100%',
+          height: '100%'
+        });
         expect(notes.firstChild).toBe(icon);
       }
     );
@@ -351,6 +354,47 @@ describe('native dashboard Tabs', () => {
       expect(
         (styles.getTargets('img') as any)['@media (max-width: 478px)']
       ).toMatchObject({ width: '12px' });
+    });
+
+    it('sizes the icon glyph and moves its gap with mobile-only styles', () => {
+      const element = {
+        id: 'mobile-icon-tabs',
+        properties: { entries: [mediaEntries[2]] },
+        styles: { flex_direction: 'row' },
+        mobile_styles: {
+          flex_direction: 'column',
+          image_width: 16,
+          image_width_unit: 'px'
+        }
+      };
+      render(
+        <TabsElement
+          element={element}
+          responsiveStyles={new ResponsiveStyles(element, [], true)}
+        />
+      );
+      const icon = screen
+        .getByRole('button', { name: 'Notes' })
+        .querySelector('[data-feathery-tab-icon]') as HTMLElement;
+      const iconClass = `.${icon.classList[0]}`;
+      const mobileCss = Array.from(document.styleSheets)
+        .flatMap((sheet) => Array.from(sheet.cssRules))
+        .map((rule) => rule.cssText)
+        .filter(
+          (text) =>
+            text.startsWith('@media (max-width: 478px)') &&
+            text.includes(iconClass)
+        )
+        .join('');
+
+      expect(icon).toHaveStyle({ marginRight: '0.5em' });
+      expect(mobileCss).toContain(
+        `${iconClass} {width: 16px; margin-top: 0; margin-right: 0; margin-bottom: 0.5em; margin-left: 0;}`
+      );
+      expect(mobileCss).toContain(
+        `${iconClass}>svg {width: 100%; height: 100%;}`
+      );
+      expect(icon.querySelector('svg')).toHaveAttribute('width', '1em');
     });
 
     it('ignores tab images in the menu presentation', () => {
