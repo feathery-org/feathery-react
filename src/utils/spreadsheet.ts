@@ -1,4 +1,5 @@
 import { featheryDoc, featheryWindow } from './browser';
+import { applyCspNonce } from './csp';
 
 const SPREADSHEET_EXTENSIONS = ['csv', 'xlsx', 'xls', 'xlsm'];
 
@@ -20,7 +21,7 @@ function loadSheetJS(): Promise<any> {
   if (sheetJSPromise) return sheetJSPromise;
   sheetJSPromise = new Promise((resolve, reject) => {
     const doc = featheryDoc();
-    const script = doc.createElement('script');
+    const script = applyCspNonce(doc.createElement('script'));
     script.src = SHEETJS_CDN;
     script.async = true;
     script.onload = () => resolve((featheryWindow() as any).XLSX);

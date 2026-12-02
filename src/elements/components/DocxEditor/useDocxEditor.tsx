@@ -25,6 +25,7 @@ import {
   useDocxBindings,
   UseDocxBindingsOptions
 } from './bindings/useDocxBindings';
+import { applyCspNonce } from '../../../utils/csp';
 
 // Replaced by Rollup/Webpack from SYNCFUSION_LICENSE_KEY at package build
 // time. The typeof guard keeps source-level test/dev transforms safe when they
@@ -672,7 +673,7 @@ export function closeTrackedChangeReviewPane(): void {
   const doc = featheryWindow().document;
   if (!doc || doc.getElementById(REVIEW_PANE_STYLE_ID)) return;
   try {
-    const style = doc.createElement('style');
+    const style = applyCspNonce(doc.createElement('style'));
     style.id = REVIEW_PANE_STYLE_ID;
     style.textContent =
       '.e-de-review-pane,.e-de-restrict-pane{display:none!important}';

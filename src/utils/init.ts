@@ -25,6 +25,7 @@ import { authState } from '../auth/LoginForm';
 import { showsFormatInText } from '../elements/fields/TextField/mask';
 import { registerOptionLabels } from './optionLabels';
 import { normalizeAsciiFieldValues } from './ascii';
+import { setCspNonce } from './csp';
 
 export type FeatheryFieldTypes =
   | null
@@ -54,6 +55,10 @@ type InitOptions = {
   // Token from a one-time or expiring access link. Read from the `_lt` URL
   // param when not passed.
   linkToken?: string;
+  // Content-Security-Policy nonce of the host page. Added to every script and
+  // style tag the SDK injects, including those inside custom component
+  // iframes, so forms render under a strict CSP without 'unsafe-inline'.
+  cspNonce?: string;
   _enterpriseRegion?: string;
 };
 
@@ -175,6 +180,7 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
   if (options.linkToken) initState.linkToken = options.linkToken;
   if (options.collaboratorReview)
     initState.collaboratorReview = options.collaboratorReview;
+  if (options.cspNonce) setCspNonce(options.cspNonce);
   if (options.language) {
     const langPieces = options.language.split(',');
     initState.language = langPieces.map((piece) => piece.trim()).join(',');

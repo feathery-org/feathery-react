@@ -1,5 +1,6 @@
 import { ComponentProps } from 'react';
 import { DataItem } from './useAIExtractionToast';
+import { ensureSpinnerStyles } from '../../../elements/components/Spinner';
 
 const CheckIcon = (props: ComponentProps<'svg'>) => (
   <svg width='20' height='20' viewBox='0 0 24 24' fill='none' {...props}>
@@ -14,45 +15,48 @@ const CheckIcon = (props: ComponentProps<'svg'>) => (
   </svg>
 );
 
-const SpinnerIcon = (props: ComponentProps<'svg'>) => (
-  <svg
-    style={{
-      width: '20px',
-      height: '20px',
-      borderRadius: '50%'
-    }}
-    viewBox='0 0 50 50'
-    {...props}
-  >
-    <circle
-      cx={25}
-      cy={25}
-      r={22.5}
+const SpinnerIcon = (props: ComponentProps<'svg'>) => {
+  ensureSpinnerStyles();
+  return (
+    <svg
       style={{
-        fill: 'none',
-        stroke: '#dbdfe8',
-        strokeWidth: 2,
-        opacity: 1
+        width: '20px',
+        height: '20px',
+        borderRadius: '50%'
       }}
-    />
-    <circle
-      cx={25}
-      cy={25}
-      r={22.5}
-      style={{
-        fill: 'none',
-        stroke: '#333849',
-        strokeWidth: 2,
-        opacity: 1,
-        strokeLinecap: 'round',
-        transformOrigin: '50% 50%',
-        transform: 'rotate3d(0,0,1,0deg)',
-        animation:
-          '2156ms ease-in-out 0s infinite normal none running feathery-spinner-arc,1829ms linear 0s infinite normal none running feathery-spinner-rotate'
-      }}
-    />
-  </svg>
-);
+      viewBox='0 0 50 50'
+      {...props}
+    >
+      <circle
+        cx={25}
+        cy={25}
+        r={22.5}
+        style={{
+          fill: 'none',
+          stroke: '#dbdfe8',
+          strokeWidth: 2,
+          opacity: 1
+        }}
+      />
+      <circle
+        cx={25}
+        cy={25}
+        r={22.5}
+        style={{
+          fill: 'none',
+          stroke: '#333849',
+          strokeWidth: 2,
+          opacity: 1,
+          strokeLinecap: 'round',
+          transformOrigin: '50% 50%',
+          transform: 'rotate3d(0,0,1,0deg)',
+          animation:
+            '2156ms ease-in-out 0s infinite normal none running feathery-spinner-arc,1829ms linear 0s infinite normal none running feathery-spinner-rotate'
+        }}
+      />
+    </svg>
+  );
+};
 
 const ErrorIcon = (props: ComponentProps<'svg'>) => (
   <svg width='20' height='20' viewBox='0 0 24 24' fill='none' {...props}>
