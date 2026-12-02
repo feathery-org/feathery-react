@@ -1,6 +1,6 @@
 import { CellValue, formatCellValue, parseInputValue } from './model';
 import { CellRule } from './validation';
-import { toStoredForm } from './hubValues';
+import { placeByNamePrefix, toStoredForm } from './hubValues';
 
 /**
  * How one column is edited and displayed.
@@ -44,16 +44,20 @@ export function editorKindFor(rule?: CellRule): EditorKind {
 
 /**
  * The choice a type-ahead `query` lands on: an exact match first ("NY", not the
- * first code starting with N), then the first choice starting with it.
+ * first code starting with N), then the first choice starting with it, then
+ * for a state or country column the place whose name starts with it.
  */
 export function matchChoice(
   choices: string[],
-  query: string
+  query: string,
+  type?: string
 ): string | undefined {
   const q = query.toLowerCase();
+  const byName = placeByNamePrefix(type, query);
   return (
     choices.find((choice) => choice.toLowerCase() === q) ??
-    choices.find((choice) => choice.toLowerCase().startsWith(q))
+    choices.find((choice) => choice.toLowerCase().startsWith(q)) ??
+    (byName && choices.includes(byName) ? byName : undefined)
   );
 }
 

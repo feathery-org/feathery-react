@@ -96,6 +96,21 @@ function placeCode(
   return names.get(nameKey(text)) ?? null;
 }
 
+const NAMES_BY_TYPE: Record<string, Map<string, string>> = {
+  us_state: STATE_BY_NAME,
+  country_code: COUNTRY_BY_NAME
+};
+
+/** The place a partly typed name means ("tex" -> TX), for type-ahead. */
+export function placeByNamePrefix(type: string | undefined, query: string) {
+  const names = type ? NAMES_BY_TYPE[type] : undefined;
+  const key = nameKey(query);
+  if (!names || !key) return undefined;
+  if (names.has(key)) return names.get(key);
+  for (const [name, code] of names) if (name.startsWith(key)) return code;
+  return undefined;
+}
+
 // Digit counts a zip or zip+4 can have once a spreadsheet drops leading zeros.
 const ZIP_NUMBER_LENGTHS = new Set([3, 4, 5, 7, 8, 9]);
 // The dash, if any, has to sit after the fifth digit: 123-45-6789 isn't a zip.
