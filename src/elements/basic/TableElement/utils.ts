@@ -1,6 +1,10 @@
 import { stringifyWithNull } from '../../../utils/primitives';
 import { CellCoord } from './types';
 
+/** The header shown for a column: its builder label, else its name. */
+export const columnHeader = (column: { name: string; label?: string }) =>
+  column.label || column.name;
+
 type SortableValue = {
   original: any;
   asNumber: number | null;

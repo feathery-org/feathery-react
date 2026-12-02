@@ -12,6 +12,7 @@ import { createColumnHelper, useTable } from '@tanstack/react-table';
 import type { CellSelectionState } from '@tanstack/react-table';
 import type { ScrollToOptions } from '@tanstack/react-virtual';
 import { AddColumnHandler, CellWrite, Column, GetCellShading } from '../types';
+import { columnHeader } from '../utils';
 import { CellValue } from './model';
 import {
   choicesFor,
@@ -261,12 +262,12 @@ export const SpreadsheetTable = forwardRef<
             (row) => row.cells[column.field_key] as unknown,
             {
               id: column.field_key,
-              header: column.name,
+              header: columnHeader(column),
               size: DEFAULT_COLUMN_WIDTH,
               minSize: MIN_COLUMN_WIDTH,
               meta: {
                 fieldKey: column.field_key,
-                name: column.name,
+                name: columnHeader(column),
                 index
               }
             }

@@ -9,6 +9,7 @@ import {
 import { TABLE_CLASS } from './classNames';
 import { Column } from './types';
 import { columnSortKey } from './useTableData';
+import { columnHeader } from './utils';
 
 type SortHeaderProps = {
   columns: Column[];
@@ -87,7 +88,7 @@ export function SortHeader({
             }}
           >
             <div css={sortHeaderContentStyle}>
-              <span>{column.name}</span>
+              <span>{columnHeader(column)}</span>
               {isSortable && (
                 <span css={sortIconContainerStyle}>
                   <SortIcon isSorted={isSorted} sortDirection={sortDirection} />
