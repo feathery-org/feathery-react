@@ -62,6 +62,51 @@ describe('applyRules', () => {
     expect(result.index.formulas.get('result')![0].text).toBe('8.5%');
   });
 
+  it('a sum leaves out a name nothing defines without holding saving, other operations still fail on it', () => {
+    const formula = (name: string, expr: string) => ({
+      contentControlProperties: {
+        tag: `[[name=${name}|expr=${expr}|type=currency]]`
+      },
+      inlines: [{ text: '$0.00' }]
+    });
+    const doc = {
+      sections: [
+        {
+          blocks: [
+            {
+              inlines: [
+                {
+                  contentControlProperties: {
+                    tag: '[[name=property|type=currency]]'
+                  },
+                  inlines: [{ text: '$200.00' }]
+                },
+                formula('total', 'sum(package,property)'),
+                formula('net', 'sub(property,package)'),
+                formula('empty', 'sum(package,umbrella)')
+              ]
+            }
+          ]
+        }
+      ]
+    };
+
+    const result = applyRules(doc, {});
+
+    expect(result.index.formulas.get('total')![0].text).toBe('$200.00');
+    expect(
+      result.diagnostics.map(({ severity, code, message }) => [
+        severity,
+        code,
+        message.split(':')[0]
+      ])
+    ).toEqual([
+      ['warning', 'missing-reference', expect.stringContaining('"package"')],
+      ['error', 'evaluation-failed', '"net"'],
+      ['error', 'evaluation-failed', '"empty"']
+    ]);
+  });
+
   it('rewrites nothing on a clean load', () => {
     const doc = buildCostsFixture();
     const result = applyRules(doc, {});

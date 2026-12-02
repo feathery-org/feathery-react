@@ -9,6 +9,7 @@ import {
   findReplaceCounterpart,
   installExportContentControlRecovery,
   installPasteIconReset,
+  installRowHeightKeptOnTypeChange,
   installRevisionGroupIsolation,
   installTrackedContentControlDeletion,
   preserveDocumentViewDuring
@@ -1122,6 +1123,7 @@ export function useDocxEditor({
           installTrackedContentControlDeletion(ed);
           installExportContentControlRecovery(ed);
           installPasteIconReset(ed);
+          installRowHeightKeptOnTypeChange(ed);
           // Status bar (bottom right): hide the Web-layout toggle — it flips
           // the document into continuous view, which breaks the paginated
           // editing/print flows this editor is built around.

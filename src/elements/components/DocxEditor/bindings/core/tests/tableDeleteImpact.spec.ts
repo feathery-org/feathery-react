@@ -50,19 +50,17 @@ describe('analyzeTableDeleteImpact', () => {
   });
 
   it('formulas that die with the table are not orphans', () => {
-    // expenses_total lives only inside the expenses table; only the outside
-    // reader combined_total is stranded.
+    // expenses_total lives only inside the expenses table, and the outside
+    // reader combined_total sums the rest without it.
     const impact = analyzeTableDeleteImpact(fixture(), 0, EXPENSES_BLOCK);
-    expect(impact?.orphans.map((orphan) => orphan.name)).toEqual([
-      'combined_total'
-    ]);
+    expect(impact?.orphans.map((orphan) => orphan.name)).toEqual([]);
   });
 
   it('ignores formulas that were already failing before the deletion', () => {
     const doc = fixture();
-    // With expenses gone, combined_total is already broken; deleting costs is
-    // then only responsible for grand_total.
-    doc.sections?.[0]?.blocks?.splice(EXPENSES_BLOCK, 1);
+    // With the expenses Subtotal row gone, combined_total is already broken;
+    // deleting costs is then only responsible for grand_total.
+    doc.sections?.[0]?.blocks?.[EXPENSES_BLOCK]?.blocks?.[0]?.rows?.splice(3, 1);
     const impact = analyzeTableDeleteImpact(doc, 0, COSTS_BLOCK);
     expect(impact?.orphans.map((orphan) => orphan.name)).toEqual([
       'grand_total'
@@ -123,10 +121,10 @@ describe('analyzeRangeDeleteImpact', () => {
     expect(impact.tableId).toBeNull();
   });
 
-  it('removing every occurrence of an input strands the formulas that read it', () => {
-    // grand_total feeds combined_total; wiping all its occurrences breaks it.
+  it('removing every occurrence of a summed input strands nothing', () => {
+    // grand_total feeds combined_total, which sums the rest without it.
     const impact = analyzeRangeDeleteImpact(fixture(), [GRAND_TOTAL_TAG()]);
-    expect(impact.orphans.map((o) => o.name)).toEqual(['combined_total']);
+    expect(impact.orphans.map((o) => o.name)).toEqual([]);
   });
 
   it('removing a self-contained value strands nothing', () => {

@@ -197,6 +197,117 @@ describe('A: the facts report every value a finalizer derived, by node, with its
       ])
     );
   });
+
+  it('(d) a recomputed number states how far it moved, in its own display', () => {
+    const summaryAfterRate = (rate: string) => {
+      const s = stateOf(flagship);
+      const run = firstRun(s.view.get('n144') as NfNode);
+      const r = prepareWrite(s, {
+        intent: 'Change the Buildings rate.',
+        scope: { ids: [run.id] },
+        changes: [replaceText(run, rate)]
+      } as unknown as WriteInput);
+      if (r.outcome !== 'verified')
+        throw new Error(JSON.stringify(r).slice(0, 600));
+      return String(
+        r.facts.find((f) => f.kind === 'finalizer' && f.name === 'formulas')
+          ?.summary
+      );
+    };
+
+    const raised = summaryAfterRate('$740.50');
+    expect(raised).toContain(
+      'line_total n148: "$7,686.00" to "$8,886.00" (+$1,200.00)'
+    );
+    expect(raised).toContain(
+      'property_premium_subtotal n228: "$22,054.40" to "$23,254.40" (+$1,200.00)'
+    );
+    expect(summaryAfterRate('$540.50')).toContain(
+      'line_total n148: "$7,686.00" to "$6,486.00" (-$1,200.00)'
+    );
+  });
+
+  it('(e) a sum this write left naming something undefined is reported once, naming the total and what it leaves out', () => {
+    const control = (tag: string, text: string) => ({
+      inlines: [{ text }],
+      contentControlProperties: {
+        lockContents: true,
+        tag,
+        color: '#00000000',
+        title: tag,
+        type: 'Text'
+      }
+    });
+    const native = (total: string) =>
+      JSON.stringify({
+        sections: [
+          {
+            blocks: [
+              { inlines: [control('[[name=first|type=currency]]', '$100.00')] },
+              {
+                inlines: [control('[[name=second|type=currency]]', '$200.00')]
+              },
+              {
+                inlines: [
+                  control(`[[name=total|expr=${total}|type=currency]]`, '$0.00')
+                ]
+              }
+            ]
+          }
+        ]
+      });
+    const missingFacts = (facts: Fact[]) =>
+      facts.filter(
+        (f) =>
+          f.kind === 'finalizer' &&
+          f.name === 'formulas' &&
+          f.summary.includes('leaves out')
+      );
+
+    const s = stateOf(native('sum(first,second)'));
+    const [total] = controlsNamed(s.view.nf.root, 'total');
+    const first = s.view
+      .nodes()
+      .find(
+        (n) =>
+          n.kind === 'paragraph' &&
+          arr<NfNode>(n.inlines).some(
+            (i) => (i.binding as { name?: string } | undefined)?.name === 'first'
+          )
+      ) as NfNode;
+    const deleted = prepareWrite(s, {
+      intent: 'Remove the first line item.',
+      scope: { ids: [first.id] },
+      changes: [{ kind: 'delete', id: first.id, base: baseOf(first) }]
+    } as unknown as WriteInput);
+    if (deleted.outcome !== 'verified')
+      throw new Error(JSON.stringify(deleted).slice(0, 600));
+    expect(missingFacts(deleted.facts)).toEqual([
+      expect.objectContaining({
+        ids: [total.id],
+        summary: expect.stringMatching(/"total".*"first"/)
+      })
+    ]);
+
+    const already = stateOf(native('sum(gone,second)'));
+    const run = firstRun(controlsNamed(already.view.nf.root, 'second')[0]);
+    const edited = prepareWrite(already, {
+      intent: 'Raise the second line item.',
+      scope: { ids: [run.id] },
+      changes: [replaceText(run, '$300.00')]
+    } as unknown as WriteInput);
+    if (edited.outcome !== 'verified')
+      throw new Error(JSON.stringify(edited).slice(0, 600));
+    expect(missingFacts(edited.facts)).toEqual([]);
+    expect(formulasDetail(edited.facts)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: controlsNamed(already.view.nf.root, 'total')[0].id,
+          after: '$300.00'
+        })
+      ])
+    );
+  });
 });
 
 describe("A2: what a finalizer touches is never charged to the model's scope", () => {

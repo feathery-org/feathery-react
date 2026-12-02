@@ -685,7 +685,29 @@ export function applyRules(
         return asNumber(values.get(item.key) as string);
       });
     }
-    const args = ast.args.map((arg) => evalAst(arg, node));
+    // A sum leaves out a name nothing in the document defines, unless it names nothing else
+    const defined =
+      ast.op === 'sum'
+        ? ast.args.filter(
+            (arg) =>
+              !('ref' in arg) ||
+              refTargets(arg.ref, node.occ) ||
+              bareCellRef(arg.ref)
+          )
+        : ast.args;
+    if (defined.length)
+      for (const arg of ast.args)
+        if (!defined.includes(arg) && 'ref' in arg)
+          diag(
+            diagnostics,
+            'warning',
+            'missing-reference',
+            `"${node.occ.name}" leaves out "${arg.ref}", which nothing in the document defines`,
+            node.occ.path
+          );
+    const args = (defined.length ? defined : ast.args).map((arg) =>
+      evalAst(arg, node)
+    );
     const flat: string[] = [];
     for (const arg of args) {
       if (Array.isArray(arg)) {

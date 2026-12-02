@@ -87,12 +87,26 @@ export function comparableText(pack: Pack, nf: NormalForm): string {
   return rec(nf.root);
 }
 
-/** Up to `limit` paths where two JSON values differ, for refusal detail. */
-export function differences(a: unknown, b: unknown, limit = 6): string[] {
+/** Up to `limit` paths where two JSON values differ, read through format references, for refusal detail */
+export function differences(
+  a: unknown,
+  b: unknown,
+  formatNamed: (name: string) => unknown = () => undefined,
+  limit = 12
+): string[] {
   const out: string[] = [];
   const rec = (x: unknown, y: unknown, path: string) => {
     if (out.length >= limit) return;
     if (canonicalJson(x) === canonicalJson(y)) return;
+    const [entryX, entryY] = [x, y].map((v) =>
+      typeof v === 'string' ? formatNamed(v) : undefined
+    );
+    if (entryX !== undefined || entryY !== undefined)
+      return rec(
+        entryX ?? (x === undefined ? {} : x),
+        entryY ?? (y === undefined ? {} : y),
+        path
+      );
     if (Array.isArray(x) && Array.isArray(y)) {
       if (x.length !== y.length)
         out.push(`${path || '/'}: ${x.length} items, expected ${y.length}`);
@@ -163,6 +177,12 @@ function compareWithNormalizations(
   const l = toFixedPoint(pack.projections.normalizations, live, used);
   const i = toFixedPoint(pack.projections.normalizations, intended, used);
   const equal = canon(l) === canon(i);
+  const formatsByName = new Map(
+    [...Object.values(l.formats), ...Object.values(i.formats)].map((entry) => [
+      `format:${hash64(canonicalJson(entry))}`,
+      entry
+    ])
+  );
   return {
     equal,
     normalizations: equal
@@ -170,7 +190,11 @@ function compareWithNormalizations(
           .map((n) => n.name)
           .filter((name) => used.has(name))
       : [],
-    diff: equal ? [] : differences(comparable(pack, l), comparable(pack, i))
+    diff: equal
+      ? []
+      : differences(comparable(pack, l), comparable(pack, i), (name) =>
+          formatsByName.get(name)
+        )
   };
 }
 

@@ -116,7 +116,7 @@ describe('the format pack', () => {
     expect((call('outline', { depth: 6 }) as { lines: string }).lines).toMatch(/ run "/);
   });
 
-  it('describes the paragraph styles that make a list item, so a new list can use one (Hilb 08d37625)', () => {
+  it('describes the look of every list a paragraph style or a paragraph uses, so a new item joins one that shows (Hilb 08d37625, ef32ffbe)', () => {
     const doc = JSON.parse(flagship);
     doc.styles = [
       ...doc.styles,
@@ -125,15 +125,20 @@ describe('the format pack', () => {
     ];
     doc.lists = [
       { listId: 3, abstractListId: 30 },
-      { listId: 4, abstractListId: 40 }
+      { listId: 4, abstractListId: 40 },
+      { listId: 5, abstractListId: 50 }
     ];
     doc.abstractLists = [
-      { abstractListId: 30, levels: [{ listLevelPattern: 'Bullet' }] },
-      { abstractListId: 40, levels: [{ listLevelPattern: 'Bullet' }, { listLevelPattern: 'Arabic' }] }
+      { abstractListId: 30, levels: [{ listLevelPattern: 'Bullet', numberFormat: '\uf0b7', characterFormat: { fontFamily: 'Symbol' } }] },
+      { abstractListId: 40, levels: [{ listLevelPattern: 'UpperRoman', numberFormat: '%1.' }, { listLevelPattern: 'LowerLetter', numberFormat: '%1.%2)' }] },
+      { abstractListId: 50, levels: [{ listLevelPattern: 'Bullet', numberFormat: '' }] }
     ];
+    const item = (text: string) => ({ paragraphFormat: { listFormat: { listId: 5, listLevelNumber: 0 } }, inlines: [{ text }] });
+    doc.sections[0].blocks.push(item('First item'), item('Second item'));
     expect(mount(JSON.stringify(doc)).session.descriptor().listStyles).toEqual([
-      { name: 'List Bullet', listId: 3, look: 'bullet' },
-      { name: 'List Number', listId: 4, look: 'numbered' }
+      { name: 'List Bullet', listId: 3, look: 'bullet', marker: '\uf0b7', font: 'Symbol' },
+      { name: 'List Number', listId: 4, look: 'numbered', marker: 'I.a)' },
+      { listId: 5, look: 'bullet', marker: '' }
     ]);
     expect(mount().session.descriptor()).not.toHaveProperty('listStyles');
   });
@@ -193,7 +198,7 @@ describe('the format pack', () => {
           }
         ]
       });
-    const broken = mount(doc('sum(Row4Premium,Row4Fees)')).session;
+    const broken = mount(doc('sub(Row4Premium,Row4Fees)')).session;
     const total = broken.state.view.nodes().find((n) => n.kind === 'control' && JSON.stringify(n.binding).includes('Row4Total')) as NfNode;
     expect(broken.descriptor().bindingErrors).toEqual([expect.objectContaining({ id: total.id, message: expect.stringContaining('Row4Premium') })]);
     expect(mount(doc('sum(Row4Fees)')).session.descriptor()).not.toHaveProperty('bindingErrors');
@@ -311,7 +316,7 @@ describe('the format pack', () => {
     expect(r.ok).toBe(false);
     expect(r.refusal.invariant).toBe('orphaned-dependents');
     expect(r.refusal.read).toEqual(['binding']);
-    expect(r.refusal.destroyed).toContain('summary_subtotal');
+    expect(r.refusal.destroyed).toContain('summary_motor');
   });
 
   it('copies a bound row: new identity minted, formulas recomputed, committed by splice and proved', () => {
