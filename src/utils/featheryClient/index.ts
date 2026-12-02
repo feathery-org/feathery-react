@@ -284,6 +284,29 @@ export default class FeatheryClient extends IntegrationClient {
     );
   }
 
+  // Drop buffered writes and held events when the host restarts the SDK on
+  // another key or submission, so nothing from the previous session flushes
+  // into the new one.
+  public reset() {
+    this.debouncedSubmitCustom.cancel();
+    this.pendingCustomFieldUpdates = {};
+    this.pendingRepeatedFileKeys = new Set();
+    this._removeCustomFieldListener();
+    this.userEventQueue.clear();
+    if (typeof CustomEvent !== 'undefined') {
+      featheryWindow().removeEventListener?.(
+        FEATHERY_INTERACTION_EVENT,
+        this.handleInteraction
+      );
+      featheryWindow().addEventListener?.(
+        FEATHERY_INTERACTION_EVENT,
+        this.handleInteraction
+      );
+    } else {
+      setInteractionDetected();
+    }
+  }
+
   async _submitJSONData(servars: any, stepKey: string, noComplete: boolean) {
     if (servars.length === 0) return Promise.resolve();
 

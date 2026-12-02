@@ -15,6 +15,9 @@ export const isInteractionDetected = () => interactionDetected;
 export const setInteractionDetected = () => {
   interactionDetected = true;
 };
+export const resetInteractionDetected = () => {
+  interactionDetected = false;
+};
 
 export const FEATHERY_INTERACTION_EVENT = 'feathery:interaction';
 export const INTERACTION_EVENT_TYPES = [

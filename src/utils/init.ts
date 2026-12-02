@@ -24,6 +24,8 @@ import { authState } from '../auth/LoginForm';
 // the elements tree would introduce here.
 import { showsFormatInText } from '../elements/fields/TextField/mask';
 import { clearOptionLabels, registerOptionLabels } from './optionLabels';
+import { resetInteractionDetected } from './interactionState';
+import { clearUploadProgress } from './fileUploadProgress';
 import { normalizeAsciiFieldValues } from './ascii';
 
 export type FeatheryFieldTypes =
@@ -270,6 +272,9 @@ function resetInitState(): void {
     textVariableFormats: {}
   });
   clearOptionLabels();
+  resetInteractionDetected();
+  defaultClient.reset();
+  clearUploadProgress();
   [fileDeduplicationCount, fileRetryStatus].forEach((tracked) =>
     Object.keys(tracked).forEach((key) => delete tracked[key])
   );

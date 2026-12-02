@@ -1,4 +1,5 @@
 import {
+  defaultClient,
   getFieldValues,
   init,
   initInfo,
@@ -10,6 +11,15 @@ import {
 } from '../init';
 import { processFileValues } from '../formHelperFunctions';
 import { clearOptionLabels, getOptionLabel } from '../optionLabels';
+import {
+  isInteractionDetected,
+  setInteractionDetected
+} from '../interactionState';
+import {
+  getUploadsSnapshot,
+  setUploadIndicatorEnabled,
+  startUpload
+} from '../fileUploadProgress';
 
 describe('init', () => {
   describe('init', () => {
@@ -61,6 +71,37 @@ describe('init', () => {
       expect(initInfo().collaboratorId).toBe('');
       expect(initInfo().userId).not.toBe('second-user');
       delete initState.remountCallbacks.mounted;
+    });
+
+    it('drops buffered custom submits, interaction state, and upload progress on restart', async () => {
+      jest.useFakeTimers();
+      try {
+        await init('first-key', { userId: 'first-user', _restart: true });
+        setInteractionDetected();
+        setUploadIndicatorEnabled('form-a', true);
+        startUpload('form-a', 'doc', ['a.pdf']);
+        expect(isInteractionDetected()).toBe(true);
+        expect(getUploadsSnapshot()).toHaveLength(1);
+
+        const fetchSpy = jest
+          .spyOn(defaultClient, '_fetch')
+          .mockResolvedValue({});
+        setFieldValues({ secret: 'from-first-org' }, false, false);
+        expect(defaultClient.pendingCustomFieldUpdates).toEqual({
+          secret: 'from-first-org'
+        });
+
+        await init('second-key', { userId: 'second-user', _restart: true });
+        jest.advanceTimersByTime(2000);
+
+        expect(defaultClient.pendingCustomFieldUpdates).toEqual({});
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(isInteractionDetected()).toBe(false);
+        expect(getUploadsSnapshot()).toEqual([]);
+        fetchSpy.mockRestore();
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 
