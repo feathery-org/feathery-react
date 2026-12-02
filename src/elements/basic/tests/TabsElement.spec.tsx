@@ -357,44 +357,57 @@ describe('native dashboard Tabs', () => {
     });
 
     it('sizes the icon glyph and moves its gap with mobile-only styles', () => {
-      const element = {
-        id: 'mobile-icon-tabs',
-        properties: { entries: [mediaEntries[2]] },
-        styles: { flex_direction: 'row' },
-        mobile_styles: {
-          flex_direction: 'column',
-          image_width: 16,
-          image_width_unit: 'px'
-        }
+      const renderMobileIconCss = (id: string, mobileStyles: any) => {
+        const element = {
+          id,
+          properties: { entries: [mediaEntries[2]] },
+          styles: { flex_direction: 'row' },
+          mobile_styles: {
+            image_width: 16,
+            image_width_unit: 'px',
+            ...mobileStyles
+          }
+        };
+        const { unmount } = render(
+          <TabsElement
+            element={element}
+            responsiveStyles={new ResponsiveStyles(element, [], true)}
+          />
+        );
+        const icon = screen
+          .getByRole('button', { name: 'Notes' })
+          .querySelector('[data-feathery-tab-icon]') as HTMLElement;
+        const iconClass = `.${icon.classList[0]}`;
+        const mobileCss = Array.from(document.styleSheets)
+          .flatMap((sheet) => Array.from(sheet.cssRules))
+          .map((rule) => rule.cssText)
+          .filter(
+            (text) =>
+              text.startsWith('@media (max-width: 478px)') &&
+              text.includes(iconClass)
+          )
+          .join('');
+        expect(icon).toHaveStyle({ marginRight: '0.5em' });
+        expect(mobileCss).toContain(
+          `${iconClass}>svg {width: 100%; height: 100%;}`
+        );
+        expect(icon.querySelector('svg')).toHaveAttribute('width', '1em');
+        unmount();
+        return { iconClass, mobileCss };
       };
-      render(
-        <TabsElement
-          element={element}
-          responsiveStyles={new ResponsiveStyles(element, [], true)}
-        />
-      );
-      const icon = screen
-        .getByRole('button', { name: 'Notes' })
-        .querySelector('[data-feathery-tab-icon]') as HTMLElement;
-      const iconClass = `.${icon.classList[0]}`;
-      const mobileCss = Array.from(document.styleSheets)
-        .flatMap((sheet) => Array.from(sheet.cssRules))
-        .map((rule) => rule.cssText)
-        .filter(
-          (text) =>
-            text.startsWith('@media (max-width: 478px)') &&
-            text.includes(iconClass)
-        )
-        .join('');
 
-      expect(icon).toHaveStyle({ marginRight: '0.5em' });
-      expect(mobileCss).toContain(
-        `${iconClass} {width: 16px; margin-top: 0; margin-right: 0; margin-bottom: 0.5em; margin-left: 0;}`
+      const moved = renderMobileIconCss('mobile-icon-tabs', {
+        flex_direction: 'column'
+      });
+      expect(moved.mobileCss).toContain(
+        `${moved.iconClass} {width: 16px; margin-top: 0; margin-right: 0; margin-bottom: 0.5em; margin-left: 0;}`
       );
-      expect(mobileCss).toContain(
-        `${iconClass}>svg {width: 100%; height: 100%;}`
+
+      const inherited = renderMobileIconCss('mobile-width-tabs', {});
+      expect(inherited.mobileCss).toContain(
+        `${inherited.iconClass} {width: 16px;}`
       );
-      expect(icon.querySelector('svg')).toHaveAttribute('width', '1em');
+      expect(inherited.mobileCss).not.toContain('margin');
     });
 
     it('ignores tab images in the menu presentation', () => {

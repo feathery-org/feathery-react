@@ -136,7 +136,8 @@ function TabsElement({
   const autoGapStyles: any = hasImageMargins(element)
     ? {}
     : styles.getTarget('iconGap');
-  const iconGapStyles = autoGapStyles[mobileKey]
+  const hasMobileGap = Object.keys(autoGapStyles[mobileKey] ?? {}).length > 0;
+  const iconGapStyles = hasMobileGap
     ? {
         ...autoGapStyles,
         [mobileKey]: { ...AUTO_GAP_RESET, ...autoGapStyles[mobileKey] }
