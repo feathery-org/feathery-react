@@ -893,6 +893,27 @@ describe('feathery.runComputerAgent return shape', () => {
   });
 });
 
+describe('feathery.openUrl', () => {
+  it('carries the release onto form links only', async () => {
+    const uuid = 'formContext-open-url';
+    setFormInternalState(uuid, { fields: {} } as any);
+    const open = jest.spyOn(featheryWindow(), 'open').mockReturnValue(null);
+    initState.release = 'rel-1';
+    try {
+      const { openUrl } = getFormContext(uuid);
+      await openUrl('https://acme.feathery.io/to/other');
+      await openUrl('https://example.com/to/other');
+      expect(open.mock.calls.map(([url]) => url)).toEqual([
+        'https://acme.feathery.io/to/other?_release=rel-1',
+        'https://example.com/to/other'
+      ]);
+    } finally {
+      initState.release = '';
+      open.mockRestore();
+    }
+  });
+});
+
 describe('requestIdentity', () => {
   const uuid = 'formContext-identity-test';
 

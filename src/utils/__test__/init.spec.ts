@@ -31,7 +31,7 @@ describe('init', () => {
         initState.release = '';
       });
 
-      it('carries the release only onto links to forms on this domain', () => {
+      it('carries the release only onto links to forms on this domain or Feathery form hosts', () => {
         const origin = window.location.origin;
         const form = `${origin}/to/other?_id=1`;
         initState.release = '';
@@ -46,12 +46,25 @@ describe('init', () => {
             `${origin}/to/other?name=a%20b&x=1&_release=rel-1#s2`
           ],
           [`${origin}/?slug=abc`, `${origin}/?slug=abc&_release=rel-1`],
-          [`${origin}/?_slug=abc`, `${origin}/?_slug=abc&_release=rel-1`]
+          [`${origin}/?_slug=abc`, `${origin}/?_slug=abc&_release=rel-1`],
+          [
+            'https://acme.feathery.io/to/other',
+            'https://acme.feathery.io/to/other?_release=rel-1'
+          ],
+          [
+            'https://form.feathery.io/?_slug=abc',
+            'https://form.feathery.io/?_slug=abc&_release=rel-1'
+          ]
         ])
           expect(withRelease(url)).toBe(expected);
         // Other sites, other paths and an explicit release are left alone
         for (const url of [
           'https://example.com/to/other',
+          'https://feathery.io.example.com/to/other',
+          'https://document.feathery.io/to/tok',
+          'https://eu.document.feathery.io/to/tok',
+          'http://acme.feathery.io/to/other',
+          'https://acme.feathery.io/pricing',
           `${origin}/about`,
           `${origin}/?id=abc`,
           `${origin}/to/other?_release=rel-2`,

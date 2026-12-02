@@ -360,7 +360,20 @@ function adoptLinkRedemption(token: string, redemption: LinkRedemption): void {
 
 const RELEASE_URL_PARAM = '_release';
 
-// A link to another hosted form on this domain opens the release this run is on
+// The SDK doesn't know the org's custom domains, so a form link qualifies on this
+// domain or a Feathery form host (any *.feathery.io but the eSign document hosts)
+function isReleaseFormHost(target: URL, here: Location) {
+  if (target.origin === here.origin) return true;
+  const labels = target.hostname.toLowerCase().split('.');
+  return (
+    target.protocol === 'https:' &&
+    labels.length > 2 &&
+    labels.slice(-2).join('.') === 'feathery.io' &&
+    !labels.includes('document')
+  );
+}
+
+// A link to another hosted form of this org opens the release this run is on
 function withRelease(url: string) {
   const { release } = initState;
   if (!release || !url || !runningInClient()) return url;
@@ -373,7 +386,7 @@ function withRelease(url: string) {
       (pathname === '/' &&
         (searchParams.has('slug') || searchParams.has('_slug')));
     if (
-      origin !== here.origin ||
+      !isReleaseFormHost(target, here) ||
       !isFormLink ||
       searchParams.has(RELEASE_URL_PARAM)
     )

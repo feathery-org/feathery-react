@@ -11,7 +11,8 @@ import {
   initState,
   setFieldValues,
   updateTheme,
-  updateUserId
+  updateUserId,
+  withRelease
 } from './init';
 import internalState, {
   AlloyEntities,
@@ -322,7 +323,7 @@ export const getFormContext = (formUuid: string) => {
         // submitQueue may have updated when awaiting the first time
         await formClient.submitQueue;
       }
-      featheryWindow()?.open(url, target, 'noopener');
+      featheryWindow()?.open(withRelease(url), target, 'noopener');
     },
     runIntegrationActions: (
       actionIds: IntegrationActionIds,
