@@ -48,6 +48,7 @@ import {
 } from './core/sfdtTypes';
 import { renderDisplay } from './core/valueTypes';
 import { DocumentPersistence, SaveResult } from './persistence';
+import { ReferenceAnchors } from './core/referenceShift';
 import type {
   BindingCommand,
   BindingCommandOptions,
@@ -187,6 +188,9 @@ export class ReconciliationController {
    */
   rowTemplates: RowTemplates = new Map();
 
+  /** The table layout each positional formula was written against. */
+  referenceAnchors: ReferenceAnchors = new Map();
+
   persistedRevision = 0;
 
   timings: Record<string, number> = {};
@@ -225,7 +229,10 @@ export class ReconciliationController {
 
   /** Load a saved document: reconcile once, then open the result. */
   loadInitial(sfdt: SfdtDocument, revision = 0): void {
-    const result = applyRules(sfdt, { rowTemplates: this.rowTemplates });
+    const result = applyRules(sfdt, {
+      rowTemplates: this.rowTemplates,
+      referenceAnchors: this.referenceAnchors
+    });
     this.commit(result, { apply: 'open', markDirty: false, event: 'load' });
     this.persistedRevision = revision;
   }
@@ -260,12 +267,14 @@ export class ReconciliationController {
       prevValues: this.values,
       mode: 'self-heal',
       rowTemplates: this.rowTemplates,
+      referenceAnchors: this.referenceAnchors,
       adoptRows: false
     });
     this.workingSfdt = parsed;
     this.values = result.values;
     this.index = result.index;
     this.rowTemplates = result.rowTemplates;
+    this.referenceAnchors = result.referenceAnchors;
     this.diagnostics = result.diagnostics;
     this.phase = 'idle';
     this.onChange({ controller: this, event: 'reopen', changed: [] });
@@ -330,6 +339,7 @@ export class ReconciliationController {
         prevValues: this.values,
         mode,
         rowTemplates: this.rowTemplates,
+        referenceAnchors: this.referenceAnchors,
         ...(adoptRows === false ? { adoptRows: false } : {}),
         ...(insertedRows ? { insertedRows } : {})
       });
@@ -348,7 +358,14 @@ export class ReconciliationController {
     const apply: CommitOptions['apply'] =
       result.sfdt === parsed
         ? 'none'
-        : result.structural && adoptRows !== false
+        : result.structural &&
+          (adoptRows !== false ||
+            // A moved reference is a tag change, not new content, so it is
+            // safe after undo/redo too - and needed, or the formula and the
+            // rows it reads disagree.
+            result.structuralMutations.every(
+              (mutation) => mutation.kind === 'retag-control'
+            ))
         ? 'structural'
         : result.writes.length && this.editor.updateValues
         ? 'patch'
@@ -542,7 +559,8 @@ export class ReconciliationController {
     }
     const result = applyRules(mutated, {
       prevValues: this.values,
-      rowTemplates: this.rowTemplates
+      rowTemplates: this.rowTemplates,
+      referenceAnchors: this.referenceAnchors
     });
     // Rules run AFTER the commands, and they recompute formulas - so content
     // captured while building the mutation is pre-recomputation and stale. The
@@ -752,6 +770,7 @@ export class ReconciliationController {
       this.values = result.values;
       this.index = result.index;
       this.rowTemplates = result.rowTemplates;
+      this.referenceAnchors = result.referenceAnchors;
       this.diagnostics = result.diagnostics;
     }
     if (markDirty) this.dirty = true;

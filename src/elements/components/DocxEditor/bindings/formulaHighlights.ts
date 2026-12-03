@@ -42,8 +42,9 @@ export interface FormulaReference {
 }
 
 const TOKEN_RE =
-  /([A-Za-z_][A-Za-z0-9_]*!)?([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)(:(?:[A-Z]{1,2}[1-9][0-9]*|end))?/g;
-const CELL_RE = /^([A-Z]{1,2})([1-9][0-9]*)$/;
+  /([A-Za-z_][A-Za-z0-9_]*!)?(\$?[A-Z]{1,2}\$?[1-9][0-9]*(?![A-Za-z0-9_.])|[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)(:(?:\$?[A-Z]{1,2}\$?[1-9][0-9]*|end))?/g;
+// `$` pins a row or column when copied; it reads the same cell.
+const CELL_RE = /^\$?([A-Z]{1,2})\$?([1-9][0-9]*)$/;
 
 function colIndex(letters: string): number {
   let out = 0;
@@ -201,9 +202,10 @@ export function formulaReferences(
 
     const tableId = qualifier ? qualifier.slice(0, -1) : null;
     const cellShaped = CELL_RE.test(name);
+    const pinned = name.includes('$');
     const bindsName = index.occurrences.some((o) => o.name === name);
     const areas =
-      qualifier || rangeEnd || (cellShaped && !bindsName)
+      qualifier || rangeEnd || pinned || (cellShaped && !bindsName)
         ? positionalAreas(
             sfdt,
             index,
@@ -214,7 +216,7 @@ export function formulaReferences(
           )
         : namedAreas(sfdt, index, formula, name);
 
-    const key = text.replace(/\s+/g, '');
+    const key = text.replace(/[\s$]+/g, '');
     if (!colors.has(key))
       colors.set(key, HIGHLIGHT_COLORS[colors.size % HIGHLIGHT_COLORS.length]);
     out.push({ start, end, text, color: colors.get(key) as string, areas });

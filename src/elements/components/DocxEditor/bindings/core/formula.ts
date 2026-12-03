@@ -6,6 +6,8 @@
 //   A                            bare reference; mirrors another value as-is
 //   sum(B2:B9)  sum(B2:end)      positional range over the formula's own table
 //   summary!B3, sum(summary!B2:end)   positional refs into a named table
+//   $D$2  D$2  $D2               Excel's absolute markers; they read the same
+//                                cell, and only change how a ref is copied
 //
 // Args are references, positional cells/ranges, literals, or nested calls. A
 // whole expression may be a single reference, never a single literal.
@@ -68,7 +70,10 @@ export type Ast =
   | { range: RangeRef }
   | { op: FormulaOperator; args: Ast[] };
 
-const CELL_RE = /^[A-Z]{1,2}([1-9][0-9]*)$/;
+const CELL_RE = /^\$?[A-Z]{1,2}\$?([1-9][0-9]*)$/;
+
+/** Written where a deleted row or column used to be, as Excel does. */
+export const REF_ERROR = '#REF!';
 
 /** 'A' -> 0, 'Z' -> 25, 'AA' -> 26, ... */
 function colIndex(letters: string): number {
@@ -81,7 +86,9 @@ function parseCellToken(value: string): { col: number; row: number } | null {
   const match = CELL_RE.exec(value);
   if (!match) return null;
   return {
-    col: colIndex(value.slice(0, value.length - match[1].length)),
+    col: colIndex(
+      value.slice(0, value.length - match[1].length).replace(/\$/g, '')
+    ),
     row: Number(match[1])
   };
 }
@@ -111,7 +118,7 @@ function tokenize(src: string): Token[] {
   // rejects the flag on a literal while the compile target is es5, so the same
   // regex is built through the constructor instead.
   const re = new RegExp(
-    '\\s*(?:([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)|(-?\\d+(?:\\.\\d+)?)|([(),:!]))',
+    '\\s*(?:(\\$[A-Z]{1,2}\\$?[1-9][0-9]*|[A-Z]{1,2}\\$[1-9][0-9]*|[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)|(-?\\d+(?:\\.\\d+)?)|([(),:!]))',
     'y'
   );
   let pos = 0;
@@ -133,6 +140,12 @@ function tokenize(src: string): Token[] {
 }
 
 export function parseExpression(src: string): Ast {
+  if (src.includes(REF_ERROR))
+    throw new FormulaError(
+      `${REF_ERROR} a cell this formula used was deleted: ${JSON.stringify(
+        src
+      )}`
+    );
   const tokens = tokenize(src);
   let i = 0;
   const peek = (): Token | undefined => tokens[i];
@@ -230,7 +243,8 @@ export function parseExpression(src: string): Ast {
     // names a binding or (only when it is cell-shaped AND unbound) a positional
     // cell. This keeps a binding named Q1 or FY2024 from being stolen by cell
     // parsing. A range (`:`) or a `table!`-qualified ref is unambiguous here.
-    if (peek()?.t === ':') {
+    // `$` only appears in a cell, so $D$2 is positional like a range is.
+    if (peek()?.t === ':' || (token.v as string).includes('$')) {
       i--; // hand the start cell back to the positional parser
       return positional(null);
     }

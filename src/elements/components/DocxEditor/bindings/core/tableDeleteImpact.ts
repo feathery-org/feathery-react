@@ -195,7 +195,12 @@ export function analyzeBindingOrphans(
   trimmed: SfdtDocument
 ): OrphanedFormula[] {
   const before = applyRules(doc, { adoptRows: false });
-  const after = applyRules(trimmed, { adoptRows: false });
+  // Cell references (D2:D7) move with the rows, as the live reconcile moves
+  // them, so only a formula left pointing at a deleted cell counts.
+  const after = applyRules(trimmed, {
+    adoptRows: false,
+    referenceAnchors: before.referenceAnchors
+  });
   // Only failures the deletion introduces count; a formula already broken
   // before is not this deletion's dependent.
   const alreadyFailing = failedFormulaNames(before);

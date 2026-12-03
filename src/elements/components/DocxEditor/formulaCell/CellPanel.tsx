@@ -399,6 +399,11 @@ export default function CellPanel({
           <li>
             <code>summary!B3</code> reads another table
           </li>
+          <li>
+            Cell positions follow rows and columns you add or remove, as in
+            Excel; a new line item copies its row&apos;s formula, and{' '}
+            <code>$C$2</code> keeps a reference fixed when it is copied
+          </li>
         </ul>
       </Section>
     </div>

@@ -23,6 +23,8 @@ import {
   wholeContentDeleted
 } from './sfdtAdapter';
 import { createPositionalGrid } from './positionalGrid';
+import { anchorReferences, ReferenceAnchors } from './referenceShift';
+import { formatTag } from './tagDsl';
 import {
   Ast,
   bareCellRef,
@@ -94,6 +96,8 @@ interface ApplyRulesOptions {
   adoptRows?: boolean;
   /** Rows a just-executed native insert created, from the insertRow wrap. */
   insertedRows?: InsertedRowsHint | null;
+  /** The table layout each positional formula was written against. */
+  referenceAnchors?: ReferenceAnchors | null;
 }
 
 export interface ApplyRulesResult {
@@ -108,6 +112,8 @@ export interface ApplyRulesResult {
   structural: boolean;
   /** Carry these into the next reconcile. */
   rowTemplates: RowTemplates;
+  /** Carry these into the next reconcile too. */
+  referenceAnchors: ReferenceAnchors;
 }
 
 function diag(
@@ -272,7 +278,8 @@ export function applyRules(
     mode = 'commit',
     rowTemplates = null,
     adoptRows = true,
-    insertedRows = null
+    insertedRows = null,
+    referenceAnchors = null
   }: ApplyRulesOptions = {}
 ): ApplyRulesResult {
   const diagnostics: Diagnostic[] = [];
@@ -329,6 +336,34 @@ export function applyRules(
     }
   }
   if (next !== sfdt) index = scanBindings(next);
+
+  /* ---- 0b. positional references follow inserted and deleted rows ----
+     Excel's adjustment: D5 becomes D6 when a row goes in above it, a deleted
+     cell becomes #REF!, and a new line item's formulas are filled relative to
+     the row they were copied from. See referenceShift.ts. */
+  const adoptedRows = new Map<string, Set<string>>();
+  for (const record of changed)
+    if (record.type === 'row-adopted') {
+      if (!adoptedRows.has(record.tableId))
+        adoptedRows.set(record.tableId, new Set());
+      adoptedRows.get(record.tableId)?.add(record.rowId);
+    }
+  const anchored = anchorReferences(
+    next,
+    index,
+    referenceAnchors,
+    adoptedRows,
+    (occurrence, expression) =>
+      formatTag({ ...(occurrence.def as any), expression })
+  );
+  const nextAnchors = anchored.anchors;
+  if (anchored.retags.length) {
+    next = anchored.sfdt;
+    index = scanBindings(next);
+    structural = true;
+    for (const retag of anchored.retags)
+      structuralMutations.push({ kind: 'retag-control', ...retag });
+  }
   diagnostics.push(...index.diagnostics);
 
   // A field copy Robin deleted is on its way out while a live copy speaks for the name
@@ -807,7 +842,8 @@ export function applyRules(
       writes: writeList,
       structuralMutations,
       structural,
-      rowTemplates: rememberTemplates(index)
+      rowTemplates: rememberTemplates(index),
+      referenceAnchors: nextAnchors
     };
   }
   return {
@@ -819,6 +855,7 @@ export function applyRules(
     writes: writeList,
     structuralMutations,
     structural,
-    rowTemplates: rememberTemplates(index)
+    rowTemplates: rememberTemplates(index),
+    referenceAnchors: nextAnchors
   };
 }
