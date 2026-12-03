@@ -418,6 +418,66 @@ describe('installTableDeleteGuard', () => {
     }
   });
 
+  it('keeps a title cut from a long tag in step with the rewritten tag', () => {
+    editor = makeEditor(buildCostsFixture());
+    uninstall = installTableDeleteGuard(
+      editor as unknown as SyncfusionEditorLike,
+      { confirm: jest.fn(() => Promise.resolve(true)) }
+    );
+    const grandTotals = () =>
+      [...(editor as any).documentHelper.contentControlCollection].filter(
+        (control) =>
+          String(control.contentControlProperties?.tag).includes('grand_total')
+      );
+    for (const control of grandTotals()) {
+      const properties = control.contentControlProperties;
+      properties.tag = properties.tag.replace(
+        ']]',
+        '|label=Grand total of every cost line in this table]]'
+      );
+      properties.title = properties.tag.slice(0, 60);
+    }
+
+    caretIntoControl(editor, 'name=costs_tax');
+    (editor as any).editorModule.deleteRow();
+
+    for (const control of grandTotals()) {
+      const { tag, title } = control.contentControlProperties;
+      expect(tag).not.toContain('costs_tax');
+      expect(title).toBe(tag.slice(0, 60));
+    }
+  });
+
+  it('gives a capped title back its cut on undo when the rewritten tag fits the cap', () => {
+    editor = makeEditor(buildCostsFixture());
+    uninstall = installTableDeleteGuard(
+      editor as unknown as SyncfusionEditorLike,
+      { confirm: jest.fn(() => Promise.resolve(true)) }
+    );
+    const grandTotals = () =>
+      [...(editor as any).documentHelper.contentControlCollection].filter(
+        (control) =>
+          String(control.contentControlProperties?.tag).includes('grand_total')
+      );
+    const before = grandTotals().map((control) => {
+      const properties = control.contentControlProperties;
+      properties.tag = properties.tag.replace(']]', '|label=Totals]]');
+      properties.title = properties.tag.slice(0, 60);
+      return { tag: properties.tag, title: properties.title };
+    });
+
+    caretIntoControl(editor, 'name=costs_tax');
+    (editor as any).editorModule.deleteRow();
+    (editor as any).editorHistoryModule.undo();
+
+    expect(
+      grandTotals().map(({ contentControlProperties: { tag, title } }) => ({
+        tag,
+        title
+      }))
+    ).toEqual(before);
+  });
+
   it('keeps the rewritten sum when an undo is refused', () => {
     editor = makeEditor(buildCostsFixture());
     uninstall = installTableDeleteGuard(

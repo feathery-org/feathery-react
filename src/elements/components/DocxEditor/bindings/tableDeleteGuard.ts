@@ -35,6 +35,7 @@ import {
   TableDeleteImpact
 } from './core/tableDeleteImpact';
 import { SfdtDocument } from './core/sfdtTypes';
+import { TITLE_CAP } from './core/tagDsl';
 import {
   isContentControlAttached,
   normalizeContentControlCollection,
@@ -272,8 +273,8 @@ export function installTableDeleteGuard(
         ({ fromTag }) => fromTag === properties?.tag
       );
       if (properties && rewrite && isContentControlAttached(control)) {
-        if (properties.title === properties.tag)
-          properties.title = rewrite.toTag;
+        if (properties.title === properties.tag?.slice(0, TITLE_CAP))
+          properties.title = rewrite.toTag.slice(0, TITLE_CAP);
         properties.tag = rewrite.toTag;
       }
     }
