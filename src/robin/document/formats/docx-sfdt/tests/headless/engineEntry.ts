@@ -31,7 +31,10 @@ import HistoryGroup from '../../../../../../elements/components/DocxEditor/DocxT
 import { installHistoryRouting } from '../../../../../../elements/components/DocxEditor/historyRouting';
 import { registerCardResolver, registerHistoryRoute } from '../../../../mounts';
 import { installDocumentTailInvariant } from '../../../../../../elements/components/DocxEditor/documentTailInvariant';
-import { installPasteIconReset } from '../../../../../../utils/documentEditorPrimitives';
+import {
+  installPasteIconReset,
+  installRowHeightKeptOnTypeChange
+} from '../../../../../../utils/documentEditorPrimitives';
 import { robinMarks } from '../../../../../../elements/components/DocxEditor/robinDocument';
 import { isRobinWriting, onDocumentReplaced } from '../../../../../../elements/components/DocxEditor/robinActivity';
 
@@ -125,6 +128,7 @@ function makeEditor(id: string): DocumentEditor {
   instance.appendTo(host);
   installDocumentTailInvariant(instance as any);
   installPasteIconReset(instance as any);
+  installRowHeightKeptOnTypeChange(instance as any);
   return instance;
 }
 
@@ -319,6 +323,24 @@ const api = {
     e.currentUser = 'User';
     e.selection.select(at, at);
     e.editorModule.insertText(text);
+    return settled();
+  },
+
+  /** The person inserts a picture at `at`, as the toolbar's Image button does */
+  async userInsertImage(at: string, image: string, width: number, height: number): Promise<string> {
+    const e = live() as any;
+    e.enableTrackChanges = false;
+    e.selection.select(at, at);
+    e.editorModule.insertImage(image, width, height);
+    return settled();
+  },
+
+  /** The person deletes the table row at `at`, as the toolbar's Delete Row does */
+  async userDeleteRow(at: string): Promise<string> {
+    const e = live() as any;
+    e.enableTrackChanges = false;
+    e.selection.select(at, at);
+    e.editorModule.deleteRow();
     return settled();
   },
 
