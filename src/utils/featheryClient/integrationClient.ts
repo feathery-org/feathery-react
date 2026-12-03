@@ -785,8 +785,8 @@ export default class IntegrationClient {
     }
     const { userId, sdkKey } = initInfo();
     const openInEditor = action.envelope_action === 'open_in_editor';
-    // The server resolves container eligibility before suppressing signers;
-    // mixed selections need them when falling back to the PDF overlay.
+    // Only the legacy draft-view key blanks signers. Open in Editor keeps them,
+    // because the server can fall back from a container to the PDF overlay.
     const isDraftView = !openInEditor && !!action.view_draft_container;
     // The configured field names whoever signs inline, in the form. Nobody does
     // on a DocuSign action - every recipient is mailed by DocuSign, and the
