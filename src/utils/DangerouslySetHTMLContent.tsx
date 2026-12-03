@@ -3,7 +3,11 @@ import { featheryDoc } from './browser';
 import { removeCustomErrorHandler, setCustomErrorHandler } from './error';
 
 // Allows running scripts in dangerous HTML
-function DangerouslySetHtmlContent({ html = '', ...rest }: any) {
+function DangerouslySetHtmlContent({
+  html = '',
+  createFragment,
+  ...rest
+}: any) {
   const divRef = useRef<any>(null);
   const isFirstRender = useRef(true);
   const [removeScriptHandler, setRemoveScriptHandler] = useState(false);
@@ -13,7 +17,11 @@ function DangerouslySetHtmlContent({ html = '', ...rest }: any) {
     isFirstRender.current = false;
 
     setCustomErrorHandler();
-    const slotHtml = featheryDoc().createRange().createContextualFragment(html); // Create a 'tiny' document and parse the html string
+    // Create a 'tiny' document and parse the html string, unless the caller
+    // builds the fragment itself
+    const slotHtml = createFragment
+      ? createFragment()
+      : featheryDoc().createRange().createContextualFragment(html);
     divRef.current.innerHTML = ''; // Clear the container
     divRef.current.appendChild(slotHtml); // Append the new content
     setRemoveScriptHandler(true);

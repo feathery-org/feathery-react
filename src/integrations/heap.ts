@@ -1,4 +1,5 @@
 import { featheryDoc, featheryWindow } from '../utils/browser';
+import { applyCspNonce } from '../utils/csp';
 
 let heapInstalled = false;
 
@@ -10,7 +11,7 @@ export function installHeap(heapConfig: any) {
     featheryWindow().heap.load = function (e: string) {
       featheryWindow().heap.appid = e;
       featheryWindow().heap.config = {};
-      const r = featheryDoc().createElement('script');
+      const r = applyCspNonce(featheryDoc().createElement('script'));
       r.type = 'text/javascript';
       r.async = !0;
       r.src = 'https://cdn.heapanalytics.com/js/heap-' + e + '.js';

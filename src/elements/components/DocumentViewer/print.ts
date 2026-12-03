@@ -1,5 +1,6 @@
 import { loadPdfjs, PDFJS_STANDARD_FONT_DATA_URL } from './pdfjsLoader';
 import { featheryDoc, featheryWindow } from '../../../utils/browser';
+import { applyCspNonce } from '../../../utils/csp';
 
 // PDF user space is 72 units per inch; 150 DPI keeps text crisp on paper
 // without the multi-hundred-MB canvases a long packet would need at 300.
@@ -87,7 +88,7 @@ async function renderPrintMarkup(pdfjs: any, pdfProxies: any[]) {
   const doc = featheryDoc();
   const root = doc.createElement('div');
   root.className = PRINT_ROOT_CLASS;
-  const style = doc.createElement('style');
+  const style = applyCspNonce(doc.createElement('style'));
   style.textContent = PRINT_CSS;
   root.appendChild(style);
   const urls: string[] = [];

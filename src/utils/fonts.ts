@@ -1,4 +1,5 @@
 import { featheryDoc, runningInClient } from './browser';
+import { applyCspNonce } from './csp';
 
 const loadedGoogleFonts = new Set<string>();
 
@@ -102,7 +103,7 @@ export function loadGoogleFonts(families: string[]) {
   });
   if (!toLoad.length) return;
 
-  const link = featheryDoc().createElement('link');
+  const link = applyCspNonce(featheryDoc().createElement('link'));
   link.rel = 'stylesheet';
   // Google's v1 CSS API: families joined by '|', spaces as '+'
   link.href = `https://fonts.googleapis.com/css?family=${toLoad

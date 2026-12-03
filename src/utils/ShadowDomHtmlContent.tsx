@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { featheryDoc } from './browser';
+import { applyCspNonce } from './csp';
 
 interface ShadowDomHtmlContentProps {
   html: string;
@@ -37,7 +38,7 @@ export const ShadowDomHtmlContent: React.FC<ShadowDomHtmlContentProps> = ({
 
     wrapper.innerHTML = html;
 
-    const style = featheryDoc().createElement('style');
+    const style = applyCspNonce(featheryDoc().createElement('style'));
     style.textContent = `
       :host {
         display: block;
