@@ -19,13 +19,11 @@ type TabEntry = {
   id: string;
   label: string;
   step_key: string;
-  image?: string;
-  image_id?: string;
   icon_source?: string;
   icon_glyph?: IconGlyphData | null;
 };
 
-export const TAB_IMAGE_SELECTOR = 'img, [data-feathery-tab-icon]';
+export const TAB_IMAGE_SELECTOR = '[data-feathery-tab-icon]';
 
 // The mobile gap may face another side than the desktop one, so clear the rest.
 const AUTO_GAP_RESET = {
@@ -161,27 +159,16 @@ function TabsElement({
   };
 
   const renderMedia = (entry: TabEntry) => {
-    if (hasIconGlyph(entry.icon_glyph)) {
-      return (
-        <span
-          data-feathery-tab-icon={entry.icon_source}
-          aria-hidden
-          css={{ display: 'inline-flex', alignItems: 'center', ...iconStyles }}
-        >
-          <IconGlyph glyph={entry.icon_glyph as IconGlyphData} />
-        </span>
-      );
-    }
-    if (entry.image) {
-      return (
-        <img
-          src={entry.image}
-          alt=''
-          css={{ ...imgMaxSizeStyles, ...imgStyles }}
-        />
-      );
-    }
-    return null;
+    if (!hasIconGlyph(entry.icon_glyph)) return null;
+    return (
+      <span
+        data-feathery-tab-icon={entry.icon_source}
+        aria-hidden
+        css={{ display: 'inline-flex', alignItems: 'center', ...iconStyles }}
+      >
+        <IconGlyph glyph={entry.icon_glyph as IconGlyphData} />
+      </span>
+    );
   };
 
   if (presentation === 'menu') {

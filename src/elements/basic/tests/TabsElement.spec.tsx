@@ -268,7 +268,7 @@ describe('native dashboard Tabs', () => {
       paddingInlineEnd: '16px'
     });
   });
-  describe('tab images and icons', () => {
+  describe('tab icons', () => {
     const glyph = { nodes: [['path', { d: 'M12 5l0 14' }]] };
     const mediaEntries = [
       { ...entries[0], image: 'https://cdn.example.com/claims.png' },
@@ -283,7 +283,7 @@ describe('native dashboard Tabs', () => {
     ];
 
     it.each(['vertical', 'horizontal'])(
-      'renders a %s tab image or icon before its label and leaves plain tabs unchanged',
+      'renders a %s tab icon before its label and ignores image sources',
       (direction) => {
         const element = {
           id: 'media-tabs',
@@ -301,22 +301,12 @@ describe('native dashboard Tabs', () => {
           />
         );
 
-        const claims = screen.getByRole('button', { name: 'Claims' });
-        const img = claims.querySelector('img[alt=""]');
-        expect(img).toHaveAttribute(
-          'src',
-          'https://cdn.example.com/claims.png'
-        );
-        expect(claims.firstChild).toBe(img);
-        expect(img).toHaveStyle({ width: '20px' });
-        expect(claims).toHaveStyle({
-          display: 'flex',
-          'flex-direction': 'column'
-        });
-
-        const summary = screen.getByRole('button', { name: 'Summary' });
-        expect(summary.querySelector('img')).toBeNull();
-        expect(summary).not.toHaveStyle({ display: 'flex' });
+        // Tabs only take icons, so an image source is not drawn.
+        for (const name of ['Claims', 'Summary']) {
+          const tab = screen.getByRole('button', { name });
+          expect(tab.querySelector('img, [data-feathery-tab-icon]')).toBeNull();
+          expect(tab).not.toHaveStyle({ display: 'flex' });
+        }
 
         const notes = screen.getByRole('button', { name: 'Notes' });
         const icon = notes.querySelector('[data-feathery-tab-icon]');
@@ -326,10 +316,15 @@ describe('native dashboard Tabs', () => {
           height: '100%'
         });
         expect(notes.firstChild).toBe(icon);
+        expect(icon).toHaveStyle({ width: '20px' });
+        expect(notes).toHaveStyle({
+          display: 'flex',
+          'flex-direction': 'column'
+        });
       }
     );
 
-    it('colors tab images on hover and selected and keeps mobile sizing', () => {
+    it('colors tab icons on hover and selected and keeps mobile sizing', () => {
       const element = {
         id: 'colored-tabs',
         properties: { entries: mediaEntries },
@@ -410,7 +405,7 @@ describe('native dashboard Tabs', () => {
       expect(inherited.mobileCss).not.toContain('margin');
     });
 
-    it('ignores tab images in the menu presentation', () => {
+    it('ignores tab icons in the menu presentation', () => {
       const element = {
         id: 'menu-tabs',
         properties: { entries: mediaEntries, presentation: 'menu' },
