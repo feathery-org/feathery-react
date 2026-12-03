@@ -463,6 +463,21 @@ describe('native dashboard Tabs', () => {
       );
       expect(desktopOnly.desktopMarginRight).not.toBe('0.5em');
       expect(desktopOnly.mobileCss).toContain('margin-right: 0.5em');
+
+      // A theme missing the other sides still applies one authored mobile side.
+      const partial = renderIcon(
+        'partial-margin-tabs',
+        {
+          image_margin_top: undefined,
+          image_margin_right: undefined,
+          image_margin_bottom: undefined,
+          image_margin_left: undefined
+        },
+        { image_margin_right: 12 }
+      );
+      expect(partial.desktopMarginRight).toBe('0.5em');
+      expect(partial.mobileCss).toContain('margin: 0px 12px 0px 0px');
+      expect(partial.mobileCss).not.toContain('0.5em');
     });
 
     it('ignores tab icons in the menu presentation', () => {

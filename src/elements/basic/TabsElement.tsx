@@ -34,6 +34,12 @@ const AUTO_GAP_RESET = {
   marginLeft: 0
 };
 const GLYPH_FILL = { '& > svg': { width: '100%', height: '100%' } };
+const IMAGE_MARGIN_KEYS = [
+  'image_margin_top',
+  'image_margin_right',
+  'image_margin_bottom',
+  'image_margin_left'
+];
 
 // Each viewport gets the automatic icon gap only when its own image margins,
 // including the desktop ones mobile inherits, are all zero.
@@ -88,6 +94,10 @@ function applyTabsStyles(element: any, responsiveStyles: any) {
   responsiveStyles.applyFlexDirection('tab');
   responsiveStyles.applyContentAlign('tab');
   responsiveStyles.applyImageStyles();
+  // Theme style maps can omit sides; a missing side is 0 so one authored side still applies.
+  responsiveStyles.apply('img', IMAGE_MARGIN_KEYS, (...sides: any[]) => ({
+    margin: sides.map((side) => `${Number(side) || 0}px`).join(' ')
+  }));
 
   responsiveStyles.applyColor(
     'tabHover',
