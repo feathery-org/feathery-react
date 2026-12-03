@@ -405,6 +405,66 @@ describe('native dashboard Tabs', () => {
       expect(inherited.mobileCss).not.toContain('margin');
     });
 
+    it('decides the automatic icon gap separately for each viewport', () => {
+      const zeroMargins = {
+        image_margin_top: 0,
+        image_margin_right: 0,
+        image_margin_bottom: 0,
+        image_margin_left: 0
+      };
+      const renderIcon = (id: string, desktop: any, mobile: any) => {
+        const element = {
+          id,
+          properties: { entries: [mediaEntries[2]] },
+          styles: { flex_direction: 'row', ...zeroMargins, ...desktop },
+          mobile_styles: mobile
+        };
+        const { unmount } = render(
+          <TabsElement
+            element={element}
+            responsiveStyles={new ResponsiveStyles(element, [], true)}
+          />
+        );
+        const icon = screen
+          .getByRole('button', { name: 'Notes' })
+          .querySelector('[data-feathery-tab-icon]') as HTMLElement;
+        const iconClass = `.${icon.classList[0]}`;
+        const mobileCss = Array.from(document.styleSheets)
+          .flatMap((sheet) => Array.from(sheet.cssRules))
+          .map((rule) => rule.cssText)
+          .filter(
+            (text) =>
+              text.startsWith('@media (max-width: 478px)') &&
+              text.includes(iconClass)
+          )
+          .join('');
+        const desktopMarginRight = getComputedStyle(icon).marginRight;
+        unmount();
+        return { desktopMarginRight, mobileCss };
+      };
+
+      // Mobile-only padding keeps the desktop gap and replaces it on mobile.
+      const mobileOnly = renderIcon(
+        'mobile-margin-tabs',
+        {},
+        {
+          image_margin_left: 12
+        }
+      );
+      expect(mobileOnly.desktopMarginRight).toBe('0.5em');
+      expect(mobileOnly.mobileCss).toContain('margin: 0px 0px 0px 12px');
+      expect(mobileOnly.mobileCss).not.toContain('0.5em');
+
+      // Desktop padding drops the desktop gap; mobile zeroing it brings it back.
+      const desktopOnly = renderIcon(
+        'desktop-margin-tabs',
+        { image_margin_left: 12 },
+        zeroMargins
+      );
+      expect(desktopOnly.desktopMarginRight).not.toBe('0.5em');
+      expect(desktopOnly.mobileCss).toContain('margin-right: 0.5em');
+    });
+
     it('ignores tab icons in the menu presentation', () => {
       const element = {
         id: 'menu-tabs',

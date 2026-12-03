@@ -7,7 +7,8 @@ import {
   hasImageMargins,
   imgMaxSizeStyles,
   INNER_PADDING_KEYS,
-  mergeMobileStyles
+  mergeMobileStyles,
+  nativeIconGapStyles
 } from '../styles';
 import {
   hasIconGlyph,
@@ -33,6 +34,24 @@ const AUTO_GAP_RESET = {
   marginLeft: 0
 };
 const GLYPH_FILL = { '& > svg': { width: '100%', height: '100%' } };
+
+// Each viewport gets the automatic icon gap only when its own image margins,
+// including the desktop ones mobile inherits, are all zero.
+function getIconGapStyles(element: any, styles: any, mobileKey: string) {
+  const desktop = element.styles ?? {};
+  const mobile = { ...desktop, ...element.mobile_styles };
+  const { [mobileKey]: mobileDirectionGap = {}, ...desktopGap } =
+    styles.getTarget('iconGap');
+  const hasDesktopGap = !hasImageMargins({ styles: desktop });
+  const gapStyles: any = hasDesktopGap ? desktopGap : {};
+  if (hasImageMargins({ styles: mobile })) return gapStyles;
+
+  if (Object.keys(mobileDirectionGap).length > 0)
+    gapStyles[mobileKey] = { ...AUTO_GAP_RESET, ...mobileDirectionGap };
+  else if (!hasDesktopGap)
+    gapStyles[mobileKey] = nativeIconGapStyles(mobile.flex_direction);
+  return gapStyles;
+}
 
 function applyTabsStyles(element: any, responsiveStyles: any) {
   responsiveStyles.addTargets(
@@ -131,16 +150,7 @@ function TabsElement({
   const imgStyles = styles.getTargets('img');
   const breakpoint = styles.getMobileBreakpoint();
   const mobileKey = `@media (max-width: ${breakpoint}px)`;
-  const autoGapStyles: any = hasImageMargins(element)
-    ? {}
-    : styles.getTarget('iconGap');
-  const hasMobileGap = Object.keys(autoGapStyles[mobileKey] ?? {}).length > 0;
-  const iconGapStyles = hasMobileGap
-    ? {
-        ...autoGapStyles,
-        [mobileKey]: { ...AUTO_GAP_RESET, ...autoGapStyles[mobileKey] }
-      }
-    : autoGapStyles;
+  const iconGapStyles = getIconGapStyles(element, styles, mobileKey);
   // The gap's own @media block would replace the image's, so merge the two.
   const iconMobileStyles = mergeMobileStyles(
     imgStyles,
