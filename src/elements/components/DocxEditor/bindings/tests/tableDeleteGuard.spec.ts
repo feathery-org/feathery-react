@@ -341,6 +341,182 @@ describe('installTableDeleteGuard', () => {
     expect(scan(editor).formulas.has('grand_total')).toBe(true);
   });
 
+  it('deleting a row a total sums drops it from that sum without asking, and one undo restores both', () => {
+    editor = makeEditor(buildCostsFixture());
+    const confirm = jest.fn(() => Promise.resolve(true));
+    uninstall = installTableDeleteGuard(
+      editor as unknown as SyncfusionEditorLike,
+      { confirm }
+    );
+    const grandTotalExpressions = () =>
+      scan(editor)
+        .formulas.get('grand_total')
+        ?.map((occurrence) =>
+          occurrence.def.kind === 'formula' ? occurrence.def.expression : null
+        );
+
+    caretIntoControl(editor, 'name=costs_tax');
+    (editor as any).editorModule.deleteRow();
+
+    expect(confirm).not.toHaveBeenCalled();
+    expect(costsRowCount(editor)).toBe(5);
+    expect(grandTotalExpressions()).toEqual([
+      'sum(costs_subtotal)',
+      'sum(costs_subtotal)'
+    ]);
+
+    const history = (editor as any).editorHistoryModule;
+    history.undo();
+    expect(costsRowCount(editor)).toBe(6);
+    expect(scan(editor).formulas.has('costs_tax')).toBe(true);
+    expect(grandTotalExpressions()).toEqual([
+      'sum(costs_subtotal,costs_tax)',
+      'sum(costs_subtotal,costs_tax)'
+    ]);
+
+    history.redo();
+    expect(costsRowCount(editor)).toBe(5);
+    expect(grandTotalExpressions()).toEqual([
+      'sum(costs_subtotal)',
+      'sum(costs_subtotal)'
+    ]);
+  });
+
+  it('drops a deleted row from its sums when the undo stack is full, and the titles follow the tags', () => {
+    editor = makeEditor(buildCostsFixture());
+    const confirm = jest.fn(() => Promise.resolve(true));
+    uninstall = installTableDeleteGuard(
+      editor as unknown as SyncfusionEditorLike,
+      { confirm }
+    );
+    const history = (editor as any).editorHistoryModule;
+    history.undoLimit = 3;
+    const filler = () => ({ destroy: () => undefined });
+    history.undoStackIn = [filler(), filler(), filler()];
+    const grandTotals = () =>
+      [...(editor as any).documentHelper.contentControlCollection].filter(
+        (control) =>
+          String(control.contentControlProperties?.tag).includes('grand_total')
+      );
+    for (const control of grandTotals())
+      control.contentControlProperties.title =
+        control.contentControlProperties.tag;
+
+    caretIntoControl(editor, 'name=costs_tax');
+    (editor as any).editorModule.deleteRow();
+
+    expect(confirm).not.toHaveBeenCalled();
+    const totals = scan(editor).formulas.get('grand_total') ?? [];
+    expect(
+      totals.map((occurrence) =>
+        occurrence.def.kind === 'formula' ? occurrence.def.expression : null
+      )
+    ).toEqual(['sum(costs_subtotal)', 'sum(costs_subtotal)']);
+    for (const control of grandTotals()) {
+      const { tag, title } = control.contentControlProperties;
+      expect(title).toBe(tag);
+    }
+  });
+
+  it('keeps a title cut from a long tag in step with the rewritten tag', () => {
+    editor = makeEditor(buildCostsFixture());
+    uninstall = installTableDeleteGuard(
+      editor as unknown as SyncfusionEditorLike,
+      { confirm: jest.fn(() => Promise.resolve(true)) }
+    );
+    const grandTotals = () =>
+      [...(editor as any).documentHelper.contentControlCollection].filter(
+        (control) =>
+          String(control.contentControlProperties?.tag).includes('grand_total')
+      );
+    for (const control of grandTotals()) {
+      const properties = control.contentControlProperties;
+      properties.tag = properties.tag.replace(
+        ']]',
+        '|label=Grand total of every cost line in this table]]'
+      );
+      properties.title = properties.tag.slice(0, 60);
+    }
+
+    caretIntoControl(editor, 'name=costs_tax');
+    (editor as any).editorModule.deleteRow();
+
+    for (const control of grandTotals()) {
+      const { tag, title } = control.contentControlProperties;
+      expect(tag).not.toContain('costs_tax');
+      expect(title).toBe(tag.slice(0, 60));
+    }
+  });
+
+  it('gives a capped title back its cut on undo when the rewritten tag fits the cap', () => {
+    editor = makeEditor(buildCostsFixture());
+    uninstall = installTableDeleteGuard(
+      editor as unknown as SyncfusionEditorLike,
+      { confirm: jest.fn(() => Promise.resolve(true)) }
+    );
+    const grandTotals = () =>
+      [...(editor as any).documentHelper.contentControlCollection].filter(
+        (control) =>
+          String(control.contentControlProperties?.tag).includes('grand_total')
+      );
+    const before = grandTotals().map((control) => {
+      const properties = control.contentControlProperties;
+      properties.tag = properties.tag.replace(']]', '|label=Totals]]');
+      properties.title = properties.tag.slice(0, 60);
+      return { tag: properties.tag, title: properties.title };
+    });
+
+    caretIntoControl(editor, 'name=costs_tax');
+    (editor as any).editorModule.deleteRow();
+    (editor as any).editorHistoryModule.undo();
+
+    expect(
+      grandTotals().map(({ contentControlProperties: { tag, title } }) => ({
+        tag,
+        title
+      }))
+    ).toEqual(before);
+  });
+
+  it('keeps the rewritten sum when an undo is refused', () => {
+    editor = makeEditor(buildCostsFixture());
+    uninstall = installTableDeleteGuard(
+      editor as unknown as SyncfusionEditorLike,
+      { confirm: jest.fn(() => Promise.resolve(true)) }
+    );
+    caretIntoControl(editor, 'name=costs_tax');
+    (editor as any).editorModule.deleteRow();
+
+    (editor as any).isReadOnly = true;
+    (editor as any).editorHistoryModule.undo();
+
+    expect(costsRowCount(editor)).toBe(5);
+    expect(
+      (scan(editor).formulas.get('grand_total') ?? []).map((occurrence) =>
+        occurrence.def.kind === 'formula' ? occurrence.def.expression : null
+      )
+    ).toEqual(['sum(costs_subtotal)', 'sum(costs_subtotal)']);
+  });
+
+  it('deleting a whole table whose subtotal feeds another total still confirms', async () => {
+    editor = makeEditor(buildCostsFixture());
+    const confirm = jest.fn(() => Promise.resolve(false));
+    uninstall = installTableDeleteGuard(
+      editor as unknown as SyncfusionEditorLike,
+      { confirm }
+    );
+
+    caretIntoControl(editor, 'name=expenses_total');
+    (editor as any).editorModule.deleteTable();
+    await flush();
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(
+      confirm.mock.calls[0][0].orphans.map((orphan: any) => orphan.name)
+    ).toEqual(['combined_total']);
+    expect(scan(editor).tables.has('expenses')).toBe(true);
+  });
+
   it('passes through untouched under track changes', async () => {
     editor = makeEditor(buildCostsFixture());
     const confirm = jest.fn(() => Promise.resolve(true));
