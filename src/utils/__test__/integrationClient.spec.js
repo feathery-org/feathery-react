@@ -939,15 +939,44 @@ describe('IntegrationClient', () => {
         json: jest.fn().mockResolvedValue({ files: [] })
       });
 
-      const result = await integrationClient.generateEnvelopes({
+      const action = {
         envelope_action: 'download',
         editor_mode: 'container-abc',
         run_async: false,
         documents: ['doc1', { kind: 'file_upload', field_id: 'f1' }]
-      });
+      };
+
+      const result = await integrationClient.generateEnvelopes(action);
 
       expect(result.status).not.toBe('error');
-      expect(global.fetch).toHaveBeenCalled();
+      const body = JSON.parse(global.fetch.mock.calls[0][1].body);
+      expect(body.envelope_action).toBe('fill');
+      expect(body.editor_mode).toBeUndefined();
+      expect(body.documents).toEqual(action.documents);
+    });
+
+    it('sends a Sign that kept a container Mode to its configured signers', async () => {
+      const integrationClient = new IntegrationClient('test_form_key');
+      Object.assign(fieldValues, { signer_field: 'test@example.com' });
+      global.fetch.mockResolvedValue({
+        ok: true,
+        json: jest.fn().mockResolvedValue({ files: [] })
+      });
+
+      await integrationClient.generateEnvelopes({
+        envelope_action: 'sign',
+        editor_mode: 'container-abc',
+        envelope_signer_field_key: 'signer_field',
+        run_async: false,
+        documents: ['doc1', { kind: 'file_upload', field_id: 'f1' }]
+      });
+
+      const body = JSON.parse(global.fetch.mock.calls[0][1].body);
+      expect(body.envelope_action).toBe('sign');
+      expect(body.editor_mode).toBeUndefined();
+      expect(body.signers).toEqual([
+        { document_id: 'doc1', email: 'test@example.com', filler: true }
+      ]);
     });
 
     it('only gives template documents the shared signer field', async () => {
