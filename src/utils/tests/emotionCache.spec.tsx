@@ -1,5 +1,6 @@
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { FeatheryCacheProvider } from '../emotionCache';
+import { setCspNonce } from '../csp';
 
 describe('FeatheryCacheProvider', () => {
   it('anchors emotion styles at the top of <head> so later user CSS wins specificity ties', () => {
@@ -36,5 +37,23 @@ describe('FeatheryCacheProvider', () => {
     });
 
     userStyle.remove();
+  });
+
+  it('re-inserts styles with the nonce when init() sets it after render', () => {
+    render(
+      <FeatheryCacheProvider>
+        <div css={{ color: 'rgb(1, 2, 3)' }}>styled</div>
+      </FeatheryCacheProvider>
+    );
+    const nonced = () =>
+      Array.from(
+        document.querySelectorAll('style[data-emotion^="feathery"]')
+      ).filter((tag) => tag.getAttribute('nonce') === 'late1');
+    expect(nonced()).toHaveLength(0);
+
+    act(() => setCspNonce('late1'));
+
+    expect(nonced().length).toBeGreaterThan(0);
+    setCspNonce(undefined);
   });
 });

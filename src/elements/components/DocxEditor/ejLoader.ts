@@ -3,6 +3,7 @@
 // pulling in the editor hook.
 import { featheryDoc, featheryWindow } from '../../../utils/browser';
 import { EJ2_STYLE_INTEGRITY, EJ2_STYLE_URLS } from './constants';
+import { applyCspNonce } from '../../../utils/csp';
 
 // Inject the Syncfusion theme CSS once (deduped across all editor instances).
 const LOADED_STYLES = new Set<string>();
@@ -12,7 +13,7 @@ export function loadStyles(): void {
   EJ2_STYLE_URLS.forEach((href) => {
     if (LOADED_STYLES.has(href)) return;
     LOADED_STYLES.add(href);
-    const link = doc.createElement('link');
+    const link = applyCspNonce(doc.createElement('link'));
     link.rel = 'stylesheet';
     link.href = href;
     link.integrity = EJ2_STYLE_INTEGRITY[href];
@@ -28,7 +29,7 @@ const ACCENT_STYLE_ID = 'feathery-docx-accent';
 function loadAccentOverride(): void {
   const doc = featheryDoc();
   if (doc.getElementById(ACCENT_STYLE_ID)) return;
-  const style = doc.createElement('style');
+  const style = applyCspNonce(doc.createElement('style'));
   style.id = ACCENT_STYLE_ID;
   style.textContent = `:root{
     --color-sf-primary:#e2626e;
