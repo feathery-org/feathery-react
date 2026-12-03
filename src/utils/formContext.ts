@@ -18,10 +18,7 @@ import internalState, {
   GetConfigParams,
   CreateEgnyteFolderParams,
   DocusignNotification,
-  GetDocusignEnvelopeParams,
   GetEgnyteFileParams,
-  ListEgnyteFolderParams,
-  UploadFileToEgnyteParams,
   LoanProCustomerObject,
   RunComputerAgentOptions,
   SendDocusignParams,
@@ -57,11 +54,14 @@ import {
   ExtractionActionOptions,
   FillQuikParams,
   ForwardInboxEmailOptions,
+  GetDocusignEnvelopeOptions,
   HubActionOptions,
   HubAssociation,
   IntegrationActionIds,
   IntegrationActionOptions,
-  PageSelectionInput
+  ListEgnyteFolderOptions,
+  PageSelectionInput,
+  UploadFileToEgnyteOptions
 } from '@feathery/client-utils';
 
 const uploadFieldIdByKey = (steps: any, fieldKey: string): string | null => {
@@ -346,15 +346,15 @@ export const getFormContext = (formUuid: string) => {
     fillQuikForms: (params: FillQuikParams) => formState.fillQuikForms(params),
     sendDocusignEnvelope: (params: SendDocusignParams) =>
       formState.sendDocusignEnvelope(params),
-    getDocusignEnvelope: (params: GetDocusignEnvelopeParams) =>
+    getDocusignEnvelope: (params: GetDocusignEnvelopeOptions) =>
       formState.getDocusignEnvelope(params),
     updateDocusignEnvelope: (params: UpdateDocusignEnvelopeParams) =>
       formState.updateDocusignEnvelope(params),
-    uploadFileToEgnyte: (params: UploadFileToEgnyteParams) =>
+    uploadFileToEgnyte: (params: UploadFileToEgnyteOptions) =>
       formState.uploadFileToEgnyte(params),
     createEgnyteFolder: (params: CreateEgnyteFolderParams) =>
       formState.createEgnyteFolder(params),
-    listEgnyteFolder: (params: ListEgnyteFolderParams = {}) =>
+    listEgnyteFolder: (params: ListEgnyteFolderOptions = {}) =>
       formState.listEgnyteFolder(params),
     getEgnyteFile: (params: GetEgnyteFileParams) =>
       formState.getEgnyteFile(params),

@@ -1,10 +1,23 @@
 import IntegrationClient from '../featheryClient/integrationClient';
-import { fieldValues, initInfo } from '../init';
+import { fieldValues, initInfo, initState } from '../init';
+import * as clientUtils from '@feathery/client-utils';
 import {
   getApiUrl,
   getStaticUrl,
   setEnvironment
 } from '@feathery/client-utils';
+
+// Spies that still run the real request, so the tests can check both what the
+// SDK hands client-utils and what goes out on the wire.
+jest.mock('@feathery/client-utils', () => {
+  const actual = jest.requireActual('@feathery/client-utils');
+  return {
+    ...actual,
+    getDocusignEnvelope: jest.fn(actual.getDocusignEnvelope),
+    uploadFileToEgnyte: jest.fn(actual.uploadFileToEgnyte),
+    listEgnyteFolder: jest.fn(actual.listEgnyteFolder)
+  };
+});
 
 // Mock the API_URL and STATIC_URL to avoid circular dependency issues
 // since ../featheryClient/integrationClient imports them from ../featheryClient
@@ -2467,6 +2480,182 @@ describe('IntegrationClient', () => {
       );
       expect(requestBody().voided_reason).toBeUndefined();
       expect(result).toEqual({ status: 'discarded' });
+    });
+  });
+
+  describe('client-utils DocuSign and Egnyte actions', () => {
+    const actions = [
+      ['getDocusignEnvelope', { envelopeId: 'env-1', includeDocuments: false }],
+      [
+        'uploadFileToEgnyte',
+        {
+          file: { name: 'a.pdf', data: 'YQ==' },
+          path: 'Clients',
+          createFolder: false
+        }
+      ],
+      ['listEgnyteFolder', { path: 'Clients', count: 10, offset: 20 }]
+    ];
+
+    afterEach(() => {
+      delete initState.authenticationError;
+    });
+
+    it.each(actions)(
+      '%s runs the client-utils action for this form and user',
+      async (name, options) => {
+        const integrationClient = new IntegrationClient('test_form_key');
+        const response = { from: name };
+        clientUtils[name].mockResolvedValueOnce(response);
+
+        const result = await integrationClient[name](options);
+
+        expect(clientUtils[name]).toHaveBeenCalledWith(
+          'test_sdk_key',
+          options,
+          'test_form_key',
+          'test_user_id'
+        );
+        expect(result).toBe(response);
+      }
+    );
+
+    it('lists the root when listEgnyteFolder gets no options', async () => {
+      const integrationClient = new IntegrationClient('test_form_key');
+      clientUtils.listEgnyteFolder.mockResolvedValueOnce({ path: '' });
+
+      await integrationClient.listEgnyteFolder();
+
+      expect(clientUtils.listEgnyteFolder).toHaveBeenCalledWith(
+        'test_sdk_key',
+        {},
+        'test_form_key',
+        'test_user_id'
+      );
+    });
+
+    it.each(actions)(
+      '%s sends nothing once the form has an authentication error',
+      async (name, options) => {
+        initState.authenticationError = 'User does not have access';
+        const integrationClient = new IntegrationClient('test_form_key');
+
+        await expect(integrationClient[name](options)).resolves.toBeUndefined();
+
+        expect(clientUtils[name]).not.toHaveBeenCalled();
+        expect(global.fetch).not.toHaveBeenCalled();
+      }
+    );
+
+    // A proxy in front of the API can answer with an HTML error page.
+    it.each(actions)(
+      '%s names the HTTP status when the error body is not JSON',
+      async (name, options) => {
+        const integrationClient = new IntegrationClient('test_form_key');
+        global.fetch.mockResolvedValue({
+          ok: false,
+          status: 502,
+          json: jest.fn().mockRejectedValue(new SyntaxError('Unexpected <')),
+          text: jest.fn().mockResolvedValue('<html>Bad Gateway</html>')
+        });
+
+        await expect(integrationClient[name](options)).rejects.toMatchObject({
+          name: 'FetchError',
+          message: 'HTTP 502'
+        });
+      }
+    );
+  });
+
+  describe('getDocusignEnvelope', () => {
+    it('asks for the envelope with its documents by default', async () => {
+      const integrationClient = new IntegrationClient('test_form_key');
+      const envelope = { status: 'completed', documents: [] };
+      global.fetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: jest.fn().mockResolvedValue(envelope)
+      });
+
+      const result = await integrationClient.getDocusignEnvelope({
+        envelopeId: 'env-123'
+      });
+
+      expect(requestUrl().split('?')[0]).toMatch(/docusign\/envelope\/$/);
+      const query = queryOf(requestUrl());
+      expect(query.get('docusign_envelope_id')).toBe('env-123');
+      expect(query.get('include_documents')).toBe('true');
+      expect(query.get('form_key')).toBe('test_form_key');
+      expect(query.get('fuser_key')).toBe('test_user_id');
+      expect(result).toEqual(envelope);
+    });
+
+    it('passes on the reason the server gives for refusing', async () => {
+      const integrationClient = new IntegrationClient('test_form_key');
+      const payload = [
+        { message: 'DocuSign has no envelope env-gone.', code: 'not-found' }
+      ];
+      global.fetch.mockResolvedValue({
+        ok: false,
+        status: 404,
+        json: jest.fn().mockResolvedValue(payload),
+        text: jest.fn().mockResolvedValue(JSON.stringify(payload))
+      });
+
+      await expect(
+        integrationClient.getDocusignEnvelope({ envelopeId: 'env-gone' })
+      ).rejects.toThrow('DocuSign has no envelope env-gone.');
+    });
+  });
+
+  describe('uploadFileToEgnyte', () => {
+    it('accepts a getDocusignEnvelope document unchanged', async () => {
+      const integrationClient = new IntegrationClient('test_form_key');
+      global.fetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: jest.fn().mockResolvedValue({ path: 'Clients/a.pdf' })
+      });
+      const docusignDocument = {
+        document_id: '1',
+        name: 'a.pdf',
+        data: 'YQ==',
+        type: 'content',
+        pages: 2
+      };
+
+      const result = await integrationClient.uploadFileToEgnyte({
+        file: docusignDocument,
+        path: 'Clients'
+      });
+
+      expect(requestUrl()).toMatch(/egnyte\/file\/$/);
+      expect(requestMethod()).toBe('POST');
+      expect(requestBody()).toEqual({
+        fuser_key: 'test_user_id',
+        form_key: 'test_form_key',
+        file: { name: 'a.pdf', data: 'YQ==', type: 'content' },
+        path: 'Clients',
+        create_folder: true
+      });
+      expect(result).toEqual({ path: 'Clients/a.pdf' });
+    });
+
+    // Chromium rejects a keepalive request whose body passes 64KB, and a
+    // base64 document is usually larger than that.
+    it('sends the upload without keepalive', async () => {
+      const integrationClient = new IntegrationClient('test_form_key');
+      global.fetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: jest.fn().mockResolvedValue({})
+      });
+
+      await integrationClient.uploadFileToEgnyte({
+        file: { name: 'a.pdf', data: 'YQ==' }
+      });
+
+      expect(global.fetch.mock.calls[0][1].keepalive).toBe(false);
     });
   });
 

@@ -17,7 +17,10 @@ import {
   ExtractionActionOptions,
   FillQuikParams,
   ForwardInboxEmailOptions,
-  PageSelectionInput
+  GetDocusignEnvelopeOptions,
+  ListEgnyteFolderOptions,
+  PageSelectionInput,
+  UploadFileToEgnyteOptions
 } from '@feathery/client-utils';
 import type { DocumentReviewTrigger } from '../types/Form';
 
@@ -152,34 +155,8 @@ export type SendDocusignParams = {
   // to the fuser's stored field values
   ignoreTemplateFieldMapping?: boolean;
 };
-export type GetDocusignEnvelopeParams = {
-  envelopeId: string;
-  // false returns status + timestamps only (no document downloads)
-  includeDocuments?: boolean;
-};
-export type EgnyteFile = {
-  name: string;
-  data: string; // base64
-  // DocuSign's document type (content/summary/certificate), not a MIME type
-  type?: string;
-};
-export type UploadFileToEgnyteParams = {
-  // A getDocusignEnvelope document can be passed straight through
-  file: EgnyteFile;
-  // Relative to the root folder configured on the Egnyte integration
-  path?: string;
-  name?: string; // overrides file.name
-  createFolder?: boolean; // defaults to true
-};
 export type CreateEgnyteFolderParams = {
   path: string;
-};
-export type ListEgnyteFolderParams = {
-  // Relative to the root folder configured on the Egnyte integration.
-  // Omit to list the root itself.
-  path?: string;
-  count?: number;
-  offset?: number;
 };
 export type GetEgnyteFileParams = {
   // File path relative to the root. Pass a path from listEgnyteFolder as it
@@ -301,13 +278,13 @@ export interface FormInternalState {
   forwardInboxEmail: (options: ForwardInboxEmailOptions) => Promise<void>;
   fillQuikForms: (params: FillQuikParams) => Promise<void>;
   sendDocusignEnvelope: (params: SendDocusignParams) => Promise<void>;
-  getDocusignEnvelope: (params: GetDocusignEnvelopeParams) => Promise<any>;
+  getDocusignEnvelope: (params: GetDocusignEnvelopeOptions) => Promise<any>;
   updateDocusignEnvelope: (
     params: UpdateDocusignEnvelopeParams
   ) => Promise<any>;
-  uploadFileToEgnyte: (params: UploadFileToEgnyteParams) => Promise<any>;
+  uploadFileToEgnyte: (params: UploadFileToEgnyteOptions) => Promise<any>;
   createEgnyteFolder: (params: CreateEgnyteFolderParams) => Promise<any>;
-  listEgnyteFolder: (params?: ListEgnyteFolderParams) => Promise<any>;
+  listEgnyteFolder: (params?: ListEgnyteFolderOptions) => Promise<any>;
   getEgnyteFile: (params: GetEgnyteFileParams) => Promise<any>;
   getDocusignBrands: () => Promise<any>;
   getConfig: GetConfig;
