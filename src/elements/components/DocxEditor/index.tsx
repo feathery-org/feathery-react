@@ -22,6 +22,8 @@ import {
 import PanelRail from './PanelRail';
 import FormulaBar from './formulaCell/FormulaBar';
 import CellPanel from './formulaCell/CellPanel';
+import FormulaHighlightLayer from './formulaCell/FormulaHighlightLayer';
+import { formulaReferences } from './bindings/formulaHighlights';
 import { useFormulaCell } from './useFormulaCell';
 import { FieldType, parseTag } from './bindings/core/tagDsl';
 import {
@@ -502,6 +504,35 @@ function DocxEditor({
     return problem;
   };
   const formulaInputRef = useRef<HTMLInputElement>(null);
+  const [formulaDraft, setFormulaDraft] = useState<string | null>(null);
+  const showFormulaBar = !preview && !readOnly && formulaCell.hasFormulas;
+  // Follows the draft, so outlines move as a formula is typed or picked.
+  const formulaRefs = useMemo(() => {
+    const controller = bindingsState.controller;
+    const cell = formulaCell.cell;
+    if (
+      !showFormulaBar ||
+      !cell ||
+      !controller?.workingSfdt ||
+      !controller.index
+    )
+      return [];
+    try {
+      return formulaReferences(
+        controller.workingSfdt,
+        controller.index,
+        cell.occurrence,
+        formulaDraft ?? cell.occurrence.def.expression
+      );
+    } catch {
+      return [];
+    }
+  }, [
+    showFormulaBar,
+    formulaCell.cell,
+    formulaDraft,
+    bindingsState.fieldValues
+  ]);
   const formulaPickingRef = useRef(false);
   const setFormulaPicking = (on: boolean) => {
     formulaPickingRef.current = on;
@@ -1323,7 +1354,7 @@ function DocxEditor({
           readOnly={preview || readOnly}
         />
       )}
-      {!preview && !readOnly && formulaCell.hasFormulas && (
+      {showFormulaBar && (
         <FormulaBar
           cell={formulaCell.cell}
           onApply={applyFormula}
@@ -1331,6 +1362,8 @@ function DocxEditor({
           inputRef={formulaInputRef}
           pick={formulaCell.pick}
           onPickingChange={setFormulaPicking}
+          references={formulaRefs}
+          onDraftChange={setFormulaDraft}
         />
       )}
       <div css={{ flex: 1, minHeight: 0, display: 'flex' }}>
@@ -1338,6 +1371,11 @@ function DocxEditor({
           css={{ flex: 1, minWidth: 0, position: 'relative' }}
           onDoubleClick={editSelectedFormula}
         >
+          <FormulaHighlightLayer
+            editor={editor}
+            references={formulaRefs}
+            layoutKey={bindingsState.fieldValues}
+          />
           {/* Syncfusion mounts its editor into this element. */}
           <div
             ref={containerRef}

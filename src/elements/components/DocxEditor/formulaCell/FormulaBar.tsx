@@ -14,6 +14,38 @@ import {
 } from '../TrackedChangeGroups/styles';
 import { FormulaCellState, FormulaPick } from '../useFormulaCell';
 import { insertReference } from '../bindings/rangeReference';
+import { FormulaReference } from '../bindings/formulaHighlights';
+
+const TEXT = {
+  boxSizing: 'border-box' as const,
+  height: 28,
+  padding: '0 8px',
+  fontFamily: MONO,
+  fontSize: 12.5,
+  lineHeight: '28px',
+  letterSpacing: 'normal'
+};
+
+// The draft with each reference in its highlight color, Excel style.
+function segments(draft: string, references: FormulaReference[]) {
+  const out: React.ReactNode[] = [];
+  let at = 0;
+  for (const reference of references) {
+    if (reference.start < at || reference.end > draft.length) continue;
+    out.push(draft.slice(at, reference.start));
+    out.push(
+      <span
+        key={reference.start}
+        style={{ color: reference.color, fontWeight: 600 }}
+      >
+        {draft.slice(reference.start, reference.end)}
+      </span>
+    );
+    at = reference.end;
+  }
+  out.push(draft.slice(at));
+  return out;
+}
 
 interface Props {
   cell: FormulaCellState | null;
@@ -24,6 +56,9 @@ interface Props {
   pick: FormulaPick | null;
   /** On while the formula is being edited, so dragging across cells picks a range. */
   onPickingChange: (on: boolean) => void;
+  /** References in the draft, colored to match their outlines on the page. */
+  references: FormulaReference[];
+  onDraftChange: (draft: string) => void;
 }
 
 // Excel's formula bar for the selected calculated cell: the cell itself stays
@@ -34,7 +69,9 @@ export default function FormulaBar({
   onOpenSettings,
   inputRef,
   pick,
-  onPickingChange
+  onPickingChange,
+  references,
+  onDraftChange
 }: Props) {
   const expression = cell?.occurrence.def.expression ?? '';
   const [draft, setDraft] = useState(expression);
@@ -94,8 +131,20 @@ export default function FormulaBar({
     }
   }, [pick]);
 
+  useEffect(() => onDraftChange(draft), [draft]);
+
+  const mirrorRef = useRef<HTMLDivElement>(null);
+  // A long formula scrolls inside the input; the colored copy has to follow.
+  const syncScroll = () => {
+    const input = inputRef.current;
+    const mirror = mirrorRef.current;
+    if (input && mirror) mirror.scrollLeft = input.scrollLeft;
+  };
+  useEffect(syncScroll);
+
   const rememberCaret = (event: React.SyntheticEvent<HTMLInputElement>) => {
     caretRef.current = event.currentTarget.selectionStart ?? 0;
+    syncScroll();
   };
 
   // Stays on screen with nothing selected, like Excel's, so selecting a cell
@@ -159,51 +208,80 @@ export default function FormulaBar({
         fx
       </span>
       <span css={{ color: INK_3, fontFamily: MONO }}>=</span>
-      <input
-        ref={inputRef}
-        aria-label='Formula'
-        value={draft}
-        disabled={!cell}
-        placeholder='Select a calculated cell to see its formula'
-        spellCheck={false}
-        onFocus={() => {
-          if (!cell || editing) return;
-          setEditing(true);
-          onPickingChange(true);
-        }}
-        onSelect={rememberCaret}
-        onChange={(event) => {
-          setDraft(event.target.value);
-          setError(null);
-          // Typing settles the picked reference; the next drag adds a new one.
-          pendingRef.current = null;
-          rememberCaret(event);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            apply();
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            reset();
-          }
-        }}
+      <div
         css={{
+          position: 'relative',
           flex: 1,
           minWidth: 0,
-          height: 28,
-          padding: '0 8px',
+          overflow: 'hidden',
           border: `1px solid ${
             error ? DEL : editing ? INK_2 : dirty ? INK_3 : LINE_STRONG
           }`,
           borderRadius: 6,
-          background: PAPER,
-          fontFamily: MONO,
-          fontSize: 12.5,
-          color: INK,
-          outline: 'none'
+          background: PAPER
         }}
-      />
+      >
+        <div
+          ref={mirrorRef}
+          aria-hidden
+          css={{
+            ...TEXT,
+            position: 'absolute',
+            inset: 0,
+            whiteSpace: 'pre',
+            overflow: 'hidden',
+            pointerEvents: 'none',
+            color: INK
+          }}
+        >
+          {segments(draft, references)}
+        </div>
+        <input
+          ref={inputRef}
+          aria-label='Formula'
+          value={draft}
+          disabled={!cell}
+          placeholder='Select a calculated cell to see its formula'
+          spellCheck={false}
+          onFocus={() => {
+            if (!cell || editing) return;
+            setEditing(true);
+            onPickingChange(true);
+          }}
+          onSelect={rememberCaret}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setError(null);
+            // Typing settles the picked reference; the next drag adds a new one.
+            pendingRef.current = null;
+            rememberCaret(event);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              apply();
+            } else if (event.key === 'Escape') {
+              event.preventDefault();
+              reset();
+            }
+          }}
+          onScroll={syncScroll}
+          onKeyUp={syncScroll}
+          css={{
+            ...TEXT,
+            position: 'relative',
+            width: '100%',
+            border: 0,
+            background: 'transparent',
+            // The colored copy underneath shows the text; the input keeps the
+            // caret, the selection and the typing.
+            color: references.length ? 'transparent' : INK,
+            caretColor: INK,
+            outline: 'none',
+            '&::placeholder': { color: INK_3 }
+          }}
+        />
+      </div>
       {dirty || editing ? (
         <>
           <button

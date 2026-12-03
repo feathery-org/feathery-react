@@ -31,7 +31,10 @@ export function columnLetters(col: number): string {
 
 // The editor numbers body blocks after unwrapping block-level content controls,
 // which is how every [[table=...]] marker wraps its table.
-function bodyBlockPaths(sfdt: SfdtDocument, section: number): SfdtPath[] {
+export function bodyBlockPaths(
+  sfdt: SfdtDocument,
+  section: number
+): SfdtPath[] {
   const out: SfdtPath[] = [];
   const walk = (blocks: any[], path: SfdtPath) => {
     blocks.forEach((block, i) => {
@@ -46,7 +49,7 @@ function bodyBlockPaths(sfdt: SfdtDocument, section: number): SfdtPath[] {
   return out;
 }
 
-const samePath = (a: SfdtPath, b: SfdtPath) =>
+export const samePath = (a: SfdtPath, b: SfdtPath) =>
   a.length === b.length && a.every((part, i) => String(part) === String(b[i]));
 
 /** The marked table at a body block, or null for prose or an unmarked table. */
