@@ -45,7 +45,9 @@ describe('table format writes land', () => {
   it.each([
     ['a height with its type on the rows', 'rows', { height: 16, heightType: 'AtLeast' }, { height: 24, heightType: 'Exactly' }],
     ['a height with its type on their shared format entry', 'format', { height: 16, heightType: 'Exactly' }, { height: 28, heightType: 'AtLeast' }],
-    ['only the height type', 'rows', { height: 24, heightType: 'AtLeast' }, { heightType: 'Exactly' }]
+    ['only the height type', 'rows', { height: 24, heightType: 'AtLeast' }, { heightType: 'Exactly' }],
+    ['a height with its type on automatic rows', 'rows', { heightType: 'Auto' }, { height: 24, heightType: 'AtLeast' }],
+    ['automatic height', 'rows', { height: 24, heightType: 'Exactly' }, { heightType: 'Auto', height: 0 }]
   ])('a row %s lands at the intended height and one Undo restores it (Hilb 28e61ae5)', async (_label, via, before, props) => {
     await lane.call('open', tableDoc(before));
     const rows = [await nodeAt(['sections', 0, 'blocks', 1, 'rows', 0]), await nodeAt(['sections', 0, 'blocks', 1, 'rows', 1])];
