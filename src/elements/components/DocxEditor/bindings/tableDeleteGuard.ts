@@ -421,7 +421,9 @@ export function installTableDeleteGuard(
           if (current.length === lengthBefore) break;
         }
       }
-      if (rewrites)
+      const after = this?.[stackKey];
+      const took = !Array.isArray(after) || after[after.length - 1] !== top;
+      if (rewrites && took)
         retagControls(
           stackKey === 'redoStack'
             ? rewrites

@@ -418,6 +418,26 @@ describe('installTableDeleteGuard', () => {
     }
   });
 
+  it('keeps the rewritten sum when an undo is refused', () => {
+    editor = makeEditor(buildCostsFixture());
+    uninstall = installTableDeleteGuard(
+      editor as unknown as SyncfusionEditorLike,
+      { confirm: jest.fn(() => Promise.resolve(true)) }
+    );
+    caretIntoControl(editor, 'name=costs_tax');
+    (editor as any).editorModule.deleteRow();
+
+    (editor as any).isReadOnly = true;
+    (editor as any).editorHistoryModule.undo();
+
+    expect(costsRowCount(editor)).toBe(5);
+    expect(
+      (scan(editor).formulas.get('grand_total') ?? []).map((occurrence) =>
+        occurrence.def.kind === 'formula' ? occurrence.def.expression : null
+      )
+    ).toEqual(['sum(costs_subtotal)', 'sum(costs_subtotal)']);
+  });
+
   it('deleting a whole table whose subtotal feeds another total still confirms', async () => {
     editor = makeEditor(buildCostsFixture());
     const confirm = jest.fn(() => Promise.resolve(false));
