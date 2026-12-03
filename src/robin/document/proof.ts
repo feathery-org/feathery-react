@@ -176,7 +176,14 @@ function compareWithNormalizations(
   const used = new Set<string>();
   const l = toFixedPoint(pack.projections.normalizations, live, used);
   const i = toFixedPoint(pack.projections.normalizations, intended, used);
-  const equal = canon(l) === canon(i);
+  if (canon(l) === canon(i))
+    return {
+      equal: true,
+      normalizations: pack.projections.normalizations
+        .map((n) => n.name)
+        .filter((name) => used.has(name)),
+      diff: []
+    };
   const formatsByName = new Map(
     [...Object.values(l.formats), ...Object.values(i.formats)].map((entry) => [
       `format:${hash64(canonicalJson(entry))}`,
@@ -184,17 +191,11 @@ function compareWithNormalizations(
     ])
   );
   return {
-    equal,
-    normalizations: equal
-      ? pack.projections.normalizations
-          .map((n) => n.name)
-          .filter((name) => used.has(name))
-      : [],
-    diff: equal
-      ? []
-      : differences(comparable(pack, l), comparable(pack, i), (name) =>
-          formatsByName.get(name)
-        )
+    equal: false,
+    normalizations: [],
+    diff: differences(comparable(pack, l), comparable(pack, i), (name) =>
+      formatsByName.get(name)
+    )
   };
 }
 
