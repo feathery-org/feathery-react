@@ -11,6 +11,7 @@ import {
 } from './bindings/formulaCell';
 import { FieldType, parseTag } from './bindings/core/tagDsl';
 import { renderDisplay } from './bindings/core/valueTypes';
+import { PickedCell, rangeReference } from './bindings/rangeReference';
 
 export interface FormulaCellState {
   occurrence: FormulaOccurrence;
@@ -22,13 +23,43 @@ export interface FormulaCellState {
   originalExpression: string;
 }
 
+/** Cells picked in the document while a formula is being edited. */
+export interface FormulaPick {
+  reference: string;
+  cellCount: number;
+  /** Each mouse drag gets its own id, so a drag in progress replaces its own pick. */
+  dragId: number;
+  /** The mouse is released; the formula bar can take focus back. */
+  done: boolean;
+}
+
 export interface FormulaCellApi {
   cell: FormulaCellState | null;
+  pick: FormulaPick | null;
+  /** While on, selecting table cells picks a range instead of leaving the cell. */
+  setPicking: (on: boolean) => void;
   /** The open document has calculated cells, so the formula bar belongs on screen. */
   hasFormulas: boolean;
   /** Returns an error to show, or null when the edit landed. */
   setExpression: (expression: string) => string | null;
   setFormat: (fieldType: FieldType, wholeColumn: boolean) => string | null;
+}
+
+// Where the editor's selection end sits, when it is in a top-level body table.
+function pickedCell(
+  editor: any,
+  position: any,
+  offset: unknown
+): PickedCell | null {
+  const cell = position?.paragraph?.associatedCell;
+  const table = cell?.ownerTable;
+  if (!cell || !table || table.isInsideTable) return null;
+  const section = Number(String(offset ?? '').split(';')[0]);
+  const row = cell.ownerRow?.rowIndex;
+  if (!Number.isInteger(section) || !Number.isInteger(row)) return null;
+  if (!Number.isInteger(table.index) || !Number.isInteger(cell.columnIndex))
+    return null;
+  return { section, block: table.index, row, col: cell.columnIndex };
 }
 
 function cellKey(occurrence: FormulaOccurrence) {
@@ -48,11 +79,52 @@ export function useFormulaCell(
   // not be read as the user leaving the cell.
   const applyingRef = useRef(false);
   const originalsRef = useRef(new Map<string, string>());
+  const pickingRef = useRef(false);
+  const dragRef = useRef({ id: 0, down: false });
+  const [pick, setPick] = useState<FormulaPick | null>(null);
+  const ownTableRef = useRef<string | null>(null);
+
+  const setPicking = useCallback((on: boolean) => {
+    pickingRef.current = on;
+    if (!on) setPick(null);
+  }, []);
 
   useEffect(() => {
     if (!editor || !ready || !controller) return undefined;
+    const readPick = () => {
+      const selection = editor.selection;
+      const start = pickedCell(
+        editor,
+        selection?.start,
+        selection?.startOffset
+      );
+      const end = pickedCell(editor, selection?.end, selection?.endOffset);
+      if (!start || !end || !controller.workingSfdt || !controller.index)
+        return;
+      const range = rangeReference({
+        sfdt: controller.workingSfdt,
+        index: controller.index,
+        ownTableId: ownTableRef.current,
+        start,
+        end
+      });
+      if (!range) return;
+      setPick({
+        ...range,
+        dragId: dragRef.current.id,
+        done: !dragRef.current.down
+      });
+    };
     const read = () => {
       if (applyingRef.current) return;
+      if (pickingRef.current) {
+        try {
+          readPick();
+        } catch {
+          // A selection the layout cannot place is simply not a pick.
+        }
+        return;
+      }
       try {
         const control = editor.selection?.currentContentControl;
         const tag = control?.contentControlProperties?.tag;
@@ -65,14 +137,38 @@ export function useFormulaCell(
         setSelectedTag(null);
       }
     };
+    // Point mode follows the mouse: a press starts a new pick, and the release
+    // hands focus back to the formula bar.
+    const element: HTMLElement | undefined = editor.element;
+    const doc = element?.ownerDocument;
+    const onDown = () => {
+      dragRef.current = { id: dragRef.current.id + 1, down: true };
+    };
+    const onUp = () => {
+      if (!dragRef.current.down) return;
+      dragRef.current.down = false;
+      if (pickingRef.current)
+        setPick((current) =>
+          current && current.dragId === dragRef.current.id
+            ? { ...current, done: true }
+            : current
+        );
+    };
+    element?.addEventListener('mousedown', onDown, true);
+    doc?.addEventListener('mouseup', onUp, true);
     editor.addEventListener?.('selectionChange', read);
-    return () => editor.removeEventListener?.('selectionChange', read);
+    return () => {
+      element?.removeEventListener('mousedown', onDown, true);
+      doc?.removeEventListener('mouseup', onUp, true);
+      editor.removeEventListener?.('selectionChange', read);
+    };
   }, [editor, ready, controller]);
 
   const cell = useMemo<FormulaCellState | null>(() => {
     if (!controller || !selectedTag) return null;
     const occurrence = findFormulaByTag(controller.index, selectedTag);
     if (!occurrence || !controller.index) return null;
+    ownTableRef.current = occurrence.tableId;
     const key = cellKey(occurrence);
     if (!originalsRef.current.has(key))
       originalsRef.current.set(key, occurrence.def.expression);
@@ -158,5 +254,5 @@ export function useFormulaCell(
     [controller, fieldValues]
   );
 
-  return { cell, hasFormulas, setExpression, setFormat };
+  return { cell, pick, setPicking, hasFormulas, setExpression, setFormat };
 }

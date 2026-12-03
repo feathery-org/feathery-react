@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   DEL,
   INK,
@@ -6,19 +6,24 @@ import {
   INK_3,
   LINE,
   LINE_STRONG,
+  CARD_SHADOW,
   MONO,
   PANEL,
   PAPER,
   btn
 } from '../TrackedChangeGroups/styles';
-import { FormulaCellState } from '../useFormulaCell';
+import { FormulaCellState, FormulaPick } from '../useFormulaCell';
+import { insertReference } from '../bindings/rangeReference';
 
 interface Props {
   cell: FormulaCellState | null;
   onApply: (expression: string) => string | null;
   onOpenSettings: () => void;
   /** Lets the editor focus the formula when a calculated cell is double-clicked. */
-  inputRef?: React.Ref<HTMLInputElement>;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  pick: FormulaPick | null;
+  /** On while the formula is being edited, so dragging across cells picks a range. */
+  onPickingChange: (on: boolean) => void;
 }
 
 // Excel's formula bar for the selected calculated cell: the cell itself stays
@@ -27,17 +32,71 @@ export default function FormulaBar({
   cell,
   onApply,
   onOpenSettings,
-  inputRef
+  inputRef,
+  pick,
+  onPickingChange
 }: Props) {
   const expression = cell?.occurrence.def.expression ?? '';
   const [draft, setDraft] = useState(expression);
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  // The input's caret survives the click into the document that picks a range.
+  const caretRef = useRef(0);
+  // The span the current drag inserted, replaced as the drag grows.
+  const pendingRef = useRef<{
+    dragId: number;
+    start: number;
+    end: number;
+  } | null>(null);
+
+  const stopEditing = () => {
+    setEditing(false);
+    pendingRef.current = null;
+    onPickingChange(false);
+  };
 
   // A different cell, or the same cell after a recalculation, resets the draft.
   useEffect(() => {
     setDraft(expression);
     setError(null);
+    stopEditing();
   }, [cell?.occurrence.tag, expression]);
+
+  useEffect(() => {
+    if (!pick || !editing) return;
+    const pending = pendingRef.current;
+    const replace = pending && pending.dragId === pick.dragId ? pending : null;
+    setDraft((current) => {
+      const next = insertReference(
+        current,
+        Math.min(caretRef.current, current.length),
+        pick.reference,
+        replace
+      );
+      pendingRef.current = {
+        dragId: pick.dragId,
+        start: next.start,
+        end: next.end
+      };
+      caretRef.current = next.end;
+      return next.draft;
+    });
+    setError(null);
+    if (pick.done) {
+      // Back to the formula with the caret after the new reference, ready for
+      // a comma, a closing bracket or another drag.
+      const input = inputRef.current;
+      const at = caretRef.current;
+      requestAnimationFrame(() => {
+        input?.focus();
+        input?.setSelectionRange(at, at);
+      });
+    }
+  }, [pick]);
+
+  const rememberCaret = (event: React.SyntheticEvent<HTMLInputElement>) => {
+    caretRef.current = event.currentTarget.selectionStart ?? 0;
+  };
 
   // Stays on screen with nothing selected, like Excel's, so selecting a cell
   // never shifts the page under the second click of a double-click.
@@ -45,15 +104,21 @@ export default function FormulaBar({
     ? cell.occurrence.def.options.label ?? cell.occurrence.name
     : '';
   const dirty = !!cell && draft.trim() !== expression;
-  const apply = () => setError(onApply(draft));
+  const apply = () => {
+    const problem = onApply(draft);
+    setError(problem);
+    if (!problem) stopEditing();
+  };
   const reset = () => {
     setDraft(expression);
     setError(null);
+    stopEditing();
   };
 
   return (
     <div
       css={{
+        position: 'relative',
         display: 'flex',
         flexWrap: 'wrap',
         alignItems: 'center',
@@ -101,9 +166,18 @@ export default function FormulaBar({
         disabled={!cell}
         placeholder='Select a calculated cell to see its formula'
         spellCheck={false}
+        onFocus={() => {
+          if (!cell || editing) return;
+          setEditing(true);
+          onPickingChange(true);
+        }}
+        onSelect={rememberCaret}
         onChange={(event) => {
           setDraft(event.target.value);
           setError(null);
+          // Typing settles the picked reference; the next drag adds a new one.
+          pendingRef.current = null;
+          rememberCaret(event);
         }}
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
@@ -119,7 +193,9 @@ export default function FormulaBar({
           minWidth: 0,
           height: 28,
           padding: '0 8px',
-          border: `1px solid ${error ? DEL : dirty ? INK_3 : LINE_STRONG}`,
+          border: `1px solid ${
+            error ? DEL : editing ? INK_2 : dirty ? INK_3 : LINE_STRONG
+          }`,
           borderRadius: 6,
           background: PAPER,
           fontFamily: MONO,
@@ -128,7 +204,7 @@ export default function FormulaBar({
           outline: 'none'
         }}
       />
-      {dirty ? (
+      {dirty || editing ? (
         <>
           <button
             type='button'
@@ -157,6 +233,33 @@ export default function FormulaBar({
       >
         Cell settings
       </button>
+      {editing && !error && (
+        // Floats over the page: shifting the document mid-drag would move the
+        // cells out from under the pointer.
+        <span
+          css={{
+            position: 'absolute',
+            top: '100%',
+            left: 12,
+            zIndex: 5,
+            marginTop: 4,
+            padding: '4px 8px',
+            border: `1px solid ${LINE}`,
+            borderRadius: 6,
+            background: PAPER,
+            boxShadow: CARD_SHADOW,
+            pointerEvents: 'none',
+            color: INK_2,
+            fontSize: 12
+          }}
+        >
+          {pick
+            ? `Picked ${pick.reference} (${pick.cellCount} ${
+                pick.cellCount === 1 ? 'cell' : 'cells'
+              }). Drag again to add another range, or press Enter to apply.`
+            : 'Drag across cells in a table to add a range, e.g. E2:E7. Drag again to add another.'}
+        </span>
+      )}
       {error && (
         <span
           role='alert'

@@ -390,7 +390,14 @@ export default function CellPanel({
             <code>sub(subtotal, discount)</code> subtracts
           </li>
           <li>
-            <code>sum(B2:end)</code> uses cell positions
+            <code>sum(E2:E7)</code> or <code>sum(E2:end)</code> uses cell
+            positions; drag across cells while editing to pick one
+          </li>
+          <li>
+            <code>sum(A2:A9, D2:D9, G2:G9)</code> adds several columns
+          </li>
+          <li>
+            <code>summary!B3</code> reads another table
           </li>
         </ul>
       </Section>

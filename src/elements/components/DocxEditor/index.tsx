@@ -502,11 +502,17 @@ function DocxEditor({
     return problem;
   };
   const formulaInputRef = useRef<HTMLInputElement>(null);
+  const formulaPickingRef = useRef(false);
+  const setFormulaPicking = (on: boolean) => {
+    formulaPickingRef.current = on;
+    formulaCell.setPicking(on);
+  };
   // Excel's double-click-to-edit: the cell itself stays locked, so the
   // double-click lands the caret in its formula instead.
   const editSelectedFormula = () => {
     const input = formulaInputRef.current;
-    if (!formulaCell.cell || !input) return;
+    // Mid-edit, clicks in the document pick ranges; they must not select the draft.
+    if (!formulaCell.cell || !input || formulaPickingRef.current) return;
     input.focus();
     input.select();
   };
@@ -1323,6 +1329,8 @@ function DocxEditor({
           onApply={applyFormula}
           onOpenSettings={() => setActivePanel('cell')}
           inputRef={formulaInputRef}
+          pick={formulaCell.pick}
+          onPickingChange={setFormulaPicking}
         />
       )}
       <div css={{ flex: 1, minHeight: 0, display: 'flex' }}>
