@@ -50,17 +50,19 @@ describe('analyzeTableDeleteImpact', () => {
   });
 
   it('formulas that die with the table are not orphans', () => {
-    // expenses_total lives only inside the expenses table, and the outside
-    // reader combined_total sums the rest without it.
+    // expenses_total lives only inside the expenses table; only the outside
+    // reader combined_total is stranded.
     const impact = analyzeTableDeleteImpact(fixture(), 0, EXPENSES_BLOCK);
-    expect(impact?.orphans.map((orphan) => orphan.name)).toEqual([]);
+    expect(impact?.orphans.map((orphan) => orphan.name)).toEqual([
+      'combined_total'
+    ]);
   });
 
   it('ignores formulas that were already failing before the deletion', () => {
     const doc = fixture();
-    // With the expenses Subtotal row gone, combined_total is already broken;
-    // deleting costs is then only responsible for grand_total.
-    doc.sections?.[0]?.blocks?.[EXPENSES_BLOCK]?.blocks?.[0]?.rows?.splice(3, 1);
+    // With expenses gone, combined_total is already broken; deleting costs is
+    // then only responsible for grand_total.
+    doc.sections?.[0]?.blocks?.splice(EXPENSES_BLOCK, 1);
     const impact = analyzeTableDeleteImpact(doc, 0, COSTS_BLOCK);
     expect(impact?.orphans.map((orphan) => orphan.name)).toEqual([
       'grand_total'
@@ -99,6 +101,31 @@ describe('analyzeRowDeleteImpact', () => {
     ]);
   });
 
+  it('deleting a row only sums read drops its name from them instead of stranding them', () => {
+    const impact = analyzeRowDeleteImpact(fixture(), 0, COSTS_BLOCK, 4, 4);
+    expect(impact?.orphans).toEqual([]);
+    expect(impact?.rewrites).toEqual([
+      {
+        fromTag: '[[name=grand_total|expr=sum(costs_subtotal,costs_tax)]]',
+        toTag: '[[name=grand_total|expr=sum(costs_subtotal)]]'
+      }
+    ]);
+  });
+
+  it('a sum the delete would leave with nothing still strands', () => {
+    const doc = JSON.parse(
+      JSON.stringify(fixture())
+        .split('sum(costs_subtotal,costs_tax)')
+        .join('sum(costs_tax)')
+    ) as SfdtDocument;
+    const impact = analyzeRowDeleteImpact(doc, 0, COSTS_BLOCK, 4, 4);
+    expect(impact?.rewrites).toEqual([]);
+    expect(impact?.orphans.map((orphan) => orphan.name)).toEqual([
+      'combined_total',
+      'grand_total'
+    ]);
+  });
+
   it('deleting every row reports as a table deletion', () => {
     const impact = analyzeRowDeleteImpact(fixture(), 0, COSTS_BLOCK, 0, 5);
     expect(impact?.scope).toBe('table');
@@ -121,10 +148,10 @@ describe('analyzeRangeDeleteImpact', () => {
     expect(impact.tableId).toBeNull();
   });
 
-  it('removing every occurrence of a summed input strands nothing', () => {
-    // grand_total feeds combined_total, which sums the rest without it.
+  it('removing every occurrence of an input strands the formulas that read it', () => {
+    // grand_total feeds combined_total; wiping all its occurrences breaks it.
     const impact = analyzeRangeDeleteImpact(fixture(), [GRAND_TOTAL_TAG()]);
-    expect(impact.orphans.map((o) => o.name)).toEqual([]);
+    expect(impact.orphans.map((o) => o.name)).toEqual(['combined_total']);
   });
 
   it('removing a self-contained value strands nothing', () => {

@@ -18,6 +18,7 @@
 // are unwrapped to plain text - the same cached-number semantics the export
 // strip applies. The delete runs FIRST, then the unwraps: dying copies of a
 // repeated tag are pruned by then, so tag lookup alone finds the survivors.
+// A row whose only dependents are sums is instead dropped from those sums, with no prompt.
 // The whole set is one grouped history entry - a single undo restores the
 // table/row and re-wraps the prose formulas together. Grouping is safe with
 // these entry types: the earlier teardown crash came from removeContentControl
@@ -30,6 +31,7 @@ import {
   analyzeRangeDeleteImpact,
   analyzeRowDeleteImpact,
   analyzeTableDeleteImpact,
+  FormulaRewrite,
   TableDeleteImpact
 } from './core/tableDeleteImpact';
 import { SfdtDocument } from './core/sfdtTypes';
@@ -260,6 +262,23 @@ export function installTableDeleteGuard(
     }
   };
 
+  const retagControls = (rewrites: FormulaRewrite[]): void => {
+    for (const control of editor.documentHelper?.contentControlCollection ??
+      []) {
+      const properties = control.contentControlProperties as
+        | { tag?: string; title?: string }
+        | undefined;
+      const rewrite = rewrites.find(
+        ({ fromTag }) => fromTag === properties?.tag
+      );
+      if (properties && rewrite && isContentControlAttached(control)) {
+        if (properties.title === properties.tag)
+          properties.title = rewrite.toTag;
+        properties.tag = rewrite.toTag;
+      }
+    }
+  };
+
   // Ordering and grouping differ by scope, and both matter for undo:
   //
   //   table - delete FIRST, unwrap after, all in ONE grouped entry (a single
@@ -281,6 +300,8 @@ export function installTableDeleteGuard(
   //   delete takes the plain text with it and its own undo restores it.
   let atomicSetCounter = 0;
   const atomicSetIds = new WeakMap<object, number>();
+  // A line item's delete also drops it from the sums that read it, which history does not record
+  const rewritesByEntry = new WeakMap<object, FormulaRewrite[]>();
 
   const performDelete = (
     impact: TableDeleteImpact,
@@ -299,6 +320,7 @@ export function installTableDeleteGuard(
     const stackBefore = Array.isArray(history?.undoStack)
       ? history?.undoStack.length
       : 0;
+    const topBefore = history?.undoStack?.at?.(-1);
     let grouped = false;
     if (
       tags.length &&
@@ -328,6 +350,13 @@ export function installTableDeleteGuard(
       );
       if (!unwrapFirst && tags.length)
         withContentControlLocksBypassed(module, () => unwrapControls(tags));
+      // A full stack drops its oldest entries first, so the delete's entry is the new top
+      const top = history?.undoStack?.at?.(-1);
+      const deleteEntry = top !== topBefore ? top : undefined;
+      if (impact.rewrites?.length && deleteEntry) {
+        retagControls(impact.rewrites);
+        rewritesByEntry.set(deleteEntry, impact.rewrites);
+      }
       return result;
     } finally {
       running = false;
@@ -378,6 +407,7 @@ export function installTableDeleteGuard(
       const stack = this?.[stackKey];
       const top = Array.isArray(stack) ? stack[stack.length - 1] : undefined;
       const setId = top ? atomicSetIds.get(top) : undefined;
+      const rewrites = top ? rewritesByEntry.get(top) : undefined;
       const result = original.apply(this, args);
       if (setId !== undefined) {
         for (let safety = 0; safety < 100; safety++) {
@@ -391,6 +421,15 @@ export function installTableDeleteGuard(
           if (current.length === lengthBefore) break;
         }
       }
+      if (rewrites)
+        retagControls(
+          stackKey === 'redoStack'
+            ? rewrites
+            : rewrites.map(({ fromTag, toTag }) => ({
+                fromTag: toTag,
+                toTag: fromTag
+              }))
+        );
       // Undo re-registers restored controls at the END of the collection, and
       // every Syncfusion lookup assumes document order - out of order, a
       // restored control loses chrome, lock, and engine writes.

@@ -4,7 +4,7 @@
  * formula, carries an edited field's value to its other occurrences, and re-renders field values in
  * their type's display; each control whose text differs takes the engine's text: its first run
  * keeps its id and look, any other run goes, as the editor's own write does. The summary gives each
- * recomputed value's change and names a sum that leaves out something nothing defines.
+ * recomputed value's change.
  */
 import type { FactDetail } from '../../../envelope';
 import type { Finalizer } from '../../../pack';
@@ -206,41 +206,19 @@ export const formulasFinalizer: Finalizer = {
           ]
         : [])
     ].join('. ');
-    // A sum this write left naming something undefined, not one the document already had
-    const missingBefore = new Set(
-      bindingState(before.nf)
-        .result.diagnostics.filter((d) => d.code === 'missing-reference')
-        .map((d) => d.message)
-    );
-    const missing = state.result.diagnostics.filter(
-      (d) => d.code === 'missing-reference' && !missingBefore.has(d.message)
-    );
-    const missingIds = missing.flatMap((d) => state.nodeAt(d.path)?.id ?? []);
     return {
       ids: list,
-      facts: [
-        ...(detail.length
-          ? [
-              {
-                kind: 'finalizer',
-                name: 'formulas',
-                ids: list,
-                summary,
-                detail
-              }
-            ]
-          : []),
-        ...(missing.length
-          ? [
-              {
-                kind: 'finalizer',
-                name: 'formulas',
-                ids: missingIds,
-                summary: missing.map((d) => d.message).join('. ')
-              }
-            ]
-          : [])
-      ]
+      facts: detail.length
+        ? [
+            {
+              kind: 'finalizer',
+              name: 'formulas',
+              ids: list,
+              summary,
+              detail
+            }
+          ]
+        : []
     };
   }
 };

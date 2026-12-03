@@ -198,7 +198,7 @@ describe('the format pack', () => {
           }
         ]
       });
-    const broken = mount(doc('sub(Row4Premium,Row4Fees)')).session;
+    const broken = mount(doc('sum(Row4Premium,Row4Fees)')).session;
     const total = broken.state.view.nodes().find((n) => n.kind === 'control' && JSON.stringify(n.binding).includes('Row4Total')) as NfNode;
     expect(broken.descriptor().bindingErrors).toEqual([expect.objectContaining({ id: total.id, message: expect.stringContaining('Row4Premium') })]);
     expect(mount(doc('sum(Row4Fees)')).session.descriptor()).not.toHaveProperty('bindingErrors');
@@ -316,7 +316,7 @@ describe('the format pack', () => {
     expect(r.ok).toBe(false);
     expect(r.refusal.invariant).toBe('orphaned-dependents');
     expect(r.refusal.read).toEqual(['binding']);
-    expect(r.refusal.destroyed).toContain('summary_motor');
+    expect(r.refusal.destroyed).toContain('summary_subtotal');
   });
 
   it('copies a bound row: new identity minted, formulas recomputed, committed by splice and proved', () => {

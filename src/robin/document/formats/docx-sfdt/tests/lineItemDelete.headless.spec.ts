@@ -38,12 +38,18 @@ const totalText = async () => {
   return { tag: value.contentControlProperties?.tag, text: (value.inlines ?? [value]).map((i: any) => i.text).join('') };
 };
 
-it('a total stays live and drops a line item the person deletes from its table (Hilb 84c26567)', async () => {
+it('a total stays live and drops a line item the person deletes from its table, and undo brings both back (Hilb 84c26567)', async () => {
   await lane.call('open', summary);
   expect(await totalText()).toEqual({ tag: total.contentControlProperties.tag, text: '$600.00' });
 
   await lane.call('userDeleteRow', '0;1;1;1;0;0');
 
-  expect(await totalText()).toEqual({ tag: total.contentControlProperties.tag, text: '$500.00' });
+  expect(await totalText()).toEqual({ tag: expect.stringContaining('expr=sum(PropertyPremium,UmbrellaPremium)'), text: '$500.00' });
   expect((await lane.call<any>('descriptor')).bindingErrors).toBeUndefined();
+
+  await lane.call('pressInDocument', 'z');
+  await lane.call('settled');
+
+  expect(await totalText()).toEqual({ tag: total.contentControlProperties.tag, text: '$600.00' });
+  expect(await lane.call<string>('serialize')).toContain('PackagePremium|type=currency');
 });
