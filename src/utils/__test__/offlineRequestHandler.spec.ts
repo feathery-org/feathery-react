@@ -2660,6 +2660,22 @@ describe('OfflineRequestHandler - Integration Tests', () => {
       return queue;
     };
 
+    it('takes no unload guard for a replay a restart overtook', async () => {
+      const addListener = jest.spyOn(featheryWindow(), 'addEventListener');
+      const queue = handlerForThisSession();
+      (queue as any).memoryRequests.set('memory:1', {});
+      const replay = queue.replayRequests();
+
+      startSessionGeneration();
+      await replay;
+
+      expect(addListener).not.toHaveBeenCalledWith(
+        'beforeunload',
+        expect.anything()
+      );
+      addListener.mockRestore();
+    });
+
     it("keeps the new session's unload guard when a request from before the restart finishes", async () => {
       const removeListener = jest.spyOn(
         featheryWindow(),

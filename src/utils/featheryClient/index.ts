@@ -1054,6 +1054,9 @@ export default class FeatheryClient extends IntegrationClient {
     }
 
     const uniqueId = uuidv4();
+    // A restart resets the default client instead of retiring it, so a flush
+    // checks its own session across each wait
+    const startedIn = sessionGeneration();
     const req = (async () => {
       // Keep the whole flush registered as in flight, including this wait and
       // value resolution, so concurrent flushers cannot mistake it for a
@@ -1064,6 +1067,8 @@ export default class FeatheryClient extends IntegrationClient {
         if (stepAnswers === stepAnswersInFlight) break;
         stepAnswers = stepAnswersInFlight;
       }
+      // The pending updates now belong to the new session, which sends them itself
+      if (startedIn !== sessionGeneration()) return;
 
       const customKeyValues = { ...this.pendingCustomFieldUpdates };
       this.pendingCustomFieldUpdates = {}; // Clear pending updates after copying them
@@ -1125,6 +1130,7 @@ export default class FeatheryClient extends IntegrationClient {
           jsonKeyVals[key] = entry;
         })
       );
+      if (startedIn !== sessionGeneration()) return;
 
       formData.set('custom_key_values', JSON.stringify(jsonKeyVals));
       if (Object.keys(fileIndices).length)

@@ -198,6 +198,31 @@ describe('init', () => {
       expect(featheryClientModule.API_URL).toBe('https://api.feathery.io/api/');
     });
 
+    it('does not send custom fields the default client was resolving when the host restarted', async () => {
+      await init('first-key', { userId: 'first-user', _restart: true });
+      setInteractionDetected();
+      const fetchMock = jest
+        .fn()
+        .mockResolvedValue({ status: 200, ok: true, json: async () => ({}) });
+      global.fetch = fetchMock as any;
+      let resolveAnswer: (value: string) => void = () => {};
+      defaultClient.submitCustom(
+        { secret: new Promise<string>((resolve) => (resolveAnswer = resolve)) },
+        { shouldFlush: true }
+      );
+      await flush();
+
+      await init('second-key', { userId: 'second-user', _restart: true });
+      resolveAnswer('first-user-answer');
+      await flush();
+      await flush();
+
+      expect(fetchMock).not.toHaveBeenCalledWith(
+        expect.stringContaining('panel/custom/submit/v3/'),
+        expect.anything()
+      );
+    });
+
     it('saves custom fields in the new session while a step submit from before it never answers', async () => {
       await init('first-key', { userId: 'first-user', _restart: true });
       global.fetch = jest.fn(() => new Promise(() => {})) as any;

@@ -569,6 +569,8 @@ export class OfflineRequestHandler {
             // A terminal event needs every answer acknowledged first. It is
             // refused rather than queued so its side effects cannot fire twice.
             if (isCompletion) {
+              // A retired completion must not prompt or refuse on the new form
+              if (isStale()) return neverSettles();
               await this.confirmRejectedAnswers();
               if (await this.hasQueuedAnswerWrite()) {
                 throw new AnswersPendingError();
@@ -586,7 +588,10 @@ export class OfflineRequestHandler {
             }
           }
         } catch (error) {
-          if (isCompletion) throw error;
+          if (isCompletion) {
+            if (isStale()) return neverSettles();
+            throw error;
+          }
           // An unreadable queue cannot prevent this step's answers being sent.
           // Completion still requires a successful read of every pending answer.
           console.warn('Error preparing saved requests', error);
@@ -870,6 +875,7 @@ export class OfflineRequestHandler {
   public async replayRequests({
     isUserWaiting = false
   }: { isUserWaiting?: boolean } = {}) {
+    if (this.isRetired()) return;
     if (!this.indexedDBSupported && !this.memoryRequests.size) {
       return;
     }
@@ -887,6 +893,8 @@ export class OfflineRequestHandler {
       return;
     }
 
+    // A replay a restart overtook must not take the new session's unload guard
+    if (this.isRetired()) return;
     this.isReplayingRequests.set(this.formKey, true);
     trackUnload();
     // Declared outside the try block: Babel's block scoping fails to compile
