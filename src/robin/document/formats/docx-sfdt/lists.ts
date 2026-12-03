@@ -9,10 +9,10 @@ const isObject = (v: unknown): v is Obj =>
 
 const FIRST_NUMBER: Record<string, string> = {
   Arabic: '1',
-  LowerLetter: 'a',
-  UpperLetter: 'A',
-  LowerRoman: 'i',
-  UpperRoman: 'I'
+  LowLetter: 'a',
+  UpLetter: 'A',
+  LowRoman: 'i',
+  UpRoman: 'I'
 };
 
 /** Every list a paragraph style or a paragraph uses, and the look of each */

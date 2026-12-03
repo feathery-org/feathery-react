@@ -130,7 +130,7 @@ describe('the format pack', () => {
     ];
     doc.abstractLists = [
       { abstractListId: 30, levels: [{ listLevelPattern: 'Bullet', numberFormat: '\uf0b7', characterFormat: { fontFamily: 'Symbol' } }] },
-      { abstractListId: 40, levels: [{ listLevelPattern: 'UpperRoman', numberFormat: '%1.' }, { listLevelPattern: 'LowerLetter', numberFormat: '%1.%2)' }] },
+      { abstractListId: 40, levels: [{ listLevelPattern: 'UpRoman', numberFormat: '%1.' }, { listLevelPattern: 'LowLetter', numberFormat: '%1.%2)' }] },
       { abstractListId: 50, levels: [{ listLevelPattern: 'Bullet', numberFormat: '' }] }
     ];
     const item = (text: string) => ({ paragraphFormat: { listFormat: { listId: 5, listLevelNumber: 0 } }, inlines: [{ text }] });
