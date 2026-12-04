@@ -10,12 +10,14 @@ import {
   filePathMap,
   fileDeduplicationCount,
   fileRetryStatus,
+  findSelectionServars,
   initInfo,
   initState,
   restoredFileKeys,
   setFieldValues,
   normalizeKnownAsciiValues
 } from './init';
+import { toSelectionFieldValue } from './fieldHelperFunctions';
 import throttle from 'lodash.throttle';
 import { ACTION_EXECUTION_ORDER, ACTION_STORE_FIELD } from './elementActions';
 import { featheryDoc, featheryWindow } from './browser';
@@ -151,6 +153,20 @@ export const lookUpTrigger = (
   return { id: elementID, type, ...payload, ...additionalPayload };
 };
 
+/**
+ * A server-side rule can have stored a bare option string, which the backend
+ * rejects when the next step save sends it back. Only `keys` are reshaped, and
+ * only once a loaded form schema marks them as selection fields.
+ */
+export function shapeSelectionValues(
+  values: Record<string, any>,
+  keys: string[]
+) {
+  findSelectionServars(keys).forEach((servar, key) => {
+    if (key in values) values[key] = toSelectionFieldValue(servar, values[key]);
+  });
+}
+
 /** Update the fieldValues cache with a backend session */
 export function updateSessionValues(session: any, formKey?: string) {
   processFileValues(session.file_values);
@@ -176,6 +192,11 @@ export function updateSessionValues(session: any, formKey?: string) {
   // would flatten a repeat hole and silently undo it.
   Object.keys(session.file_values ?? {}).forEach(
     (key) => delete transformedFieldValues[key]
+  );
+
+  shapeSelectionValues(
+    transformedFieldValues,
+    Object.keys(transformedFieldValues)
   );
 
   Object.assign(

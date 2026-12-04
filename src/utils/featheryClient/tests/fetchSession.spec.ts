@@ -2,7 +2,12 @@
 // client files form an import cycle, and '../../init' is mocked because it
 // instantiates FeatheryClient eagerly at module load.
 import FeatheryClient from '../index';
-import { initInfo, initState } from '../../init';
+import {
+  fieldValues,
+  findSelectionServars,
+  initInfo,
+  initState
+} from '../../init';
 import { apiFetch, FormAuthenticationError } from '@feathery/client-utils';
 
 jest.mock('@feathery/client-utils', () => ({
@@ -25,6 +30,7 @@ jest.mock('../../init', () => ({
   registerKnownFieldKeys: jest.fn(),
   registerTextVariableFields: jest.fn(),
   normalizeKnownAsciiValues: jest.fn((values) => values),
+  findSelectionServars: jest.fn(() => new Map()),
   setFieldValues: jest.fn(),
   markStepCompleted: jest.fn(),
   fileDeduplicationCount: {},
@@ -63,5 +69,45 @@ describe('fetchSession when the request fails', () => {
     );
 
     await expect(newClient().fetchSession()).resolves.toEqual([]);
+  });
+});
+
+describe('fetchSession selection values', () => {
+  it('reshapes a bare option once a form schema that loads after the session marks it', async () => {
+    (apiFetch as jest.Mock).mockResolvedValue({
+      status: 200,
+      json: () =>
+        Promise.resolve({
+          integrations: {},
+          servars: ['trustee'],
+          field_values: { trustee: 'No' },
+          file_values: {}
+        })
+    });
+    let schemaLoaded = false;
+    (findSelectionServars as jest.Mock).mockImplementation(
+      () =>
+        new Map(
+          schemaLoaded
+            ? [['trustee', { key: 'trustee', type: 'button_group' }]]
+            : []
+        )
+    );
+    let loadSchema = () => {};
+    const formPromise = new Promise((resolve) => {
+      loadSchema = () => {
+        schemaLoaded = true;
+        resolve({});
+      };
+    });
+
+    const pending = newClient().fetchSession(formPromise);
+    for (let tick = 0; tick < 20 && !('trustee' in fieldValues); tick++)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fieldValues.trustee).toBe('No');
+
+    loadSchema();
+    await pending;
+    expect(fieldValues.trustee).toEqual(['No']);
   });
 });

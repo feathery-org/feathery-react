@@ -8,7 +8,7 @@ import {
   setFieldValues,
   updateUserId
 } from '../init';
-import { processFileValues } from '../formHelperFunctions';
+import { processFileValues, updateSessionValues } from '../formHelperFunctions';
 import { clearOptionLabels, getOptionLabel } from '../optionLabels';
 
 describe('init', () => {
@@ -321,5 +321,17 @@ describe('setFieldValues', () => {
     setFieldValues({ shared: 'CA' }, false, true);
 
     expect(fieldValues.shared).toBe('CA');
+  });
+
+  it('reshapes bare selections loaded from a session', () => {
+    updateSessionValues({
+      servars: ['trustee', 'owners', 'name'],
+      file_values: {},
+      field_values: { trustee: 'No', owners: [['Yes'], null], name: 'Jane' }
+    });
+
+    expect(fieldValues.trustee).toEqual(['No']);
+    expect(fieldValues.owners).toEqual([['Yes'], []]);
+    expect(fieldValues.name).toBe('Jane');
   });
 });

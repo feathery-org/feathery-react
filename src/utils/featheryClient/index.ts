@@ -20,6 +20,7 @@ import { encodeGetParams } from '../primitives';
 import {
   getABVariant,
   isStoreFieldValueAction,
+  shapeSelectionValues,
   updateSessionValues
 } from '../formHelperFunctions';
 import {
@@ -894,6 +895,12 @@ export default class FeatheryClient extends IntegrationClient {
     initState._internalUserId = trueSession.internal_id;
 
     const formData = await (formPromise ?? Promise.resolve());
+    // The form schema can arrive after the session, so shape its values again
+    if (!noData)
+      shapeSelectionValues(
+        fieldValues,
+        Object.keys(trueSession.field_values ?? {})
+      );
     Object.assign(
       fieldValues,
       normalizeKnownAsciiValues(fieldValues, this.formKey)
