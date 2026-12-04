@@ -10,6 +10,8 @@ export type Column = {
   // Set when the table's data_source is 'hub': the Data Hub field this column maps to.
   hub_field_id?: string;
   hub_field_key?: string;
+  // Display-only header for a Data Hub column; `name` stays the logic/rowData key.
+  label?: string;
 };
 
 /**

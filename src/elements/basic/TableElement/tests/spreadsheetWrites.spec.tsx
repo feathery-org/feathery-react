@@ -231,6 +231,64 @@ describe('Data Hub batched writes', () => {
     });
   });
 
+  test('a labelled column keeps its label across a hub rename and writes to the hub key', async () => {
+    const labelled = {
+      ...element,
+      properties: {
+        ...element.properties,
+        hub_field_labels: { hf1: 'Customer name' }
+      }
+    };
+    const dataHubAction = jest.fn(({ operation }) =>
+      operation === 'get'
+        ? Promise.resolve([{ id: 'entry1', data: { full_name: 'Alice' } }])
+        : Promise.resolve({ updated: 1 })
+    );
+    // hf1 was renamed from `name` to `full_name` after the label was set.
+    const getHubSchemas = jest.fn(() =>
+      Promise.resolve({
+        hubs: [
+          {
+            id: 'hub1',
+            fields: [
+              { id: 'hf1', key: 'full_name', type: 'text' },
+              { id: 'hf2', key: 'email', type: 'text' }
+            ]
+          }
+        ]
+      })
+    );
+    const client = { dataHubAction, getHubSchemas } as any;
+    const { result } = renderHook(() =>
+      useHubTableSource({ element: labelled, client, enabled: true })
+    );
+    await waitFor(() =>
+      expect(result.current.hubFieldValues[key('full_name')]).toEqual(['Alice'])
+    );
+    const byId = (id: string) =>
+      result.current.hubColumns.find((col) => col.hub_field_id === id);
+    expect(byId('hf1')).toMatchObject({
+      name: 'full_name',
+      hub_field_key: 'full_name',
+      label: 'Customer name'
+    });
+    expect(byId('hf2')?.label).toBeUndefined();
+    dataHubAction.mockClear();
+
+    act(() =>
+      result.current.handleCellsEdit([
+        { fieldKey: key('full_name'), rowIndex: 0, value: 'Alicia' }
+      ])
+    );
+    await waitFor(() => expect(dataHubAction).toHaveBeenCalledTimes(1));
+    expect(dataHubAction).toHaveBeenCalledWith({
+      hubId: 'hub1',
+      operation: 'update',
+      where: [{ entryId: 'entry1' }],
+      data: { full_name: 'Alicia' }
+    });
+  });
+
   test('only the changed fields of a row are sent', async () => {
     const dataHubAction = jest.fn(({ operation }) =>
       operation === 'get'
