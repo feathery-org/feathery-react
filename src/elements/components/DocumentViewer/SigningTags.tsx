@@ -104,7 +104,7 @@ const VISUALLY_HIDDEN = {
   whiteSpace: 'nowrap'
 } as const;
 
-const signerName = (signers: SigningRecipient[], signer: number) =>
+export const signerName = (signers: SigningRecipient[], signer: number) =>
   signers[signer]?.name || `Signer ${signer + 1}`;
 
 const PenIcon = ({ size }: { size: number }) => (
