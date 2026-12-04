@@ -616,6 +616,41 @@ describe('row insertion and deletion', () => {
     }
   );
 
+  test('leaving a boolean dropdown is no edit, but picking its label is', () => {
+    const onCellsEdit = jest.fn();
+    render(
+      <SpreadsheetTable
+        {...dropdownProps({
+          onCellsEdit,
+          fieldValues: { ...fieldValues, city_key: ['true', false, true] },
+          cellRules: {
+            city_key: {
+              label: 'City',
+              type: 'boolean',
+              booleanLabels: ['Yes', 'No']
+            }
+          }
+        })}
+      />
+    );
+    // A workflow stored the string, which opens as its label
+    const firstYes = () =>
+      screen.getAllByText('Yes')[0].closest('[role="gridcell"]')!;
+    fireEvent.doubleClick(firstYes());
+    fireEvent.keyDown(grid(), { key: 'Tab' });
+    // Typing a letter no choice starts with opens on the stored label too
+    fireEvent.mouseDown(firstYes());
+    fireEvent.keyDown(grid(), { key: 'x' });
+    fireEvent.keyDown(grid(), { key: 'Tab' });
+    expect(onCellsEdit).not.toHaveBeenCalled();
+
+    fireEvent.doubleClick(firstYes());
+    fireEvent.click(option('Yes'));
+    expect(onCellsEdit).toHaveBeenCalledWith([
+      { rowIndex: 0, fieldKey: 'city_key', value: true }
+    ]);
+  });
+
   test('only pinning in the row menu, and no add strip, when adding and deleting are off', () => {
     renderTable({ add_delete_rows: false });
     openRowMenu(2);

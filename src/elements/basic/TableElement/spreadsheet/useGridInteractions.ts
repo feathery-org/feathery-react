@@ -290,17 +290,20 @@ export function useGridInteractions(options: GridInteractionOptions) {
   );
 
   const commitCellValue = React.useCallback(
-    (rowId: string, columnId: string, draft: string, move?: CommitMove) => {
+    (
+      rowId: string,
+      columnId: string,
+      draft: string,
+      move?: CommitMove,
+      keepStored = false
+    ) => {
       const rowIndex = rowIndexById.get(rowId);
       const before = valueByIds(rowId, columnId);
       const after = parse(columnId, draft, before);
-      // Leaving the text the editor opened on is no edit, even when parsing
-      // it would retype the value ("false" stored, "No" shown, false parsed)
-      const untouched = draft === formatValue(columnId, before);
       if (
         rowIndex !== undefined &&
+        !keepStored &&
         !isReadOnly?.(columnId) &&
-        !untouched &&
         !cellValuesEqual(before, after)
       ) {
         execute('Edit cell', [{ rowIndex, fieldKey: columnId, before, after }]);
@@ -324,7 +327,6 @@ export function useGridInteractions(options: GridInteractionOptions) {
     [
       appendAfterLastRow,
       execute,
-      formatValue,
       isReadOnly,
       moveTab,
       parse,
@@ -344,14 +346,21 @@ export function useGridInteractions(options: GridInteractionOptions) {
   const commitEditing = React.useCallback(
     (move?: CommitMove, draft?: string) => {
       if (!editing) return;
+      // Leaving a dropdown on the label it opened on is no edit, though the
+      // label would parse to a retyped value ("false" stored, "No" shown)
+      const keepStored =
+        draft === undefined &&
+        editing.draft === editing.stored &&
+        choicesFor?.(editing.columnId) != null;
       commitCellValue(
         editing.rowId,
         editing.columnId,
         draft ?? editing.draft,
-        move
+        move,
+        keepStored
       );
     },
-    [commitCellValue, editing]
+    [choicesFor, commitCellValue, editing]
   );
 
   const cancelEditing = React.useCallback(() => {

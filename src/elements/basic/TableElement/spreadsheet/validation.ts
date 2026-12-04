@@ -206,7 +206,7 @@ export function validateCellValue(
       parseBooleanText(String(value), rule) === undefined
     ) {
       return rule.booleanLabels
-        ? `Must be ${rule.booleanLabels.join(' or ')}`
+        ? `Must be ${listChoices(rule.booleanLabels)}`
         : 'Must be true or false';
     }
     return null;
@@ -464,7 +464,7 @@ export function fieldCellRules(
 ): CellRules {
   const rules: CellRules = {};
   columns.forEach((column) => {
-    // Only a hidden field is untyped; a visible field keeps its own type
+    // The builder offers it only on Boolean or Any hidden field columns
     if (column.value_type === 'boolean' && column.field_type === 'hidden') {
       rules[column.field_key] = {
         label: column.name,
