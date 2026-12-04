@@ -463,6 +463,72 @@ export function getFieldValue(field: any) {
       };
 }
 
+// Selection fields store a list of selections, and the backend rejects a bare
+// string on step saves. File fields share ARRAY_FIELD_TYPES but hold one file
+// per repeat row, so they keep their own row model.
+export function isSelectionField(servar?: any): boolean {
+  return Boolean(
+    servar &&
+      ARRAY_FIELD_TYPES.includes(servar.type) &&
+      !FILE_FIELD_TYPES.includes(servar.type)
+  );
+}
+
+function isEmptySelection(val: unknown): boolean {
+  return val === '' || val === null || val === undefined;
+}
+
+// The backend accepts only strings as selections
+function toSelection(val: any): any {
+  return typeof val === 'number' || typeof val === 'boolean'
+    ? String(val)
+    : val;
+}
+
+function allowsMultipleSelections(servar: any): boolean {
+  return servar.type !== 'button_group' || Boolean(servar.metadata?.multiple);
+}
+
+function getKnownOptions(servar: any): Set<string> {
+  const metadata = servar.metadata ?? {};
+  const options = Array.isArray(metadata.options) ? metadata.options : [];
+  const repeatOptions = Array.isArray(metadata.repeat_options)
+    ? metadata.repeat_options.filter(Boolean).flat()
+    : [];
+  return new Set(
+    [...options, ...repeatOptions].map((option: any) =>
+      option && typeof option === 'object' ? option.value : option
+    )
+  );
+}
+
+// 'CA, NY' is two selections only when the whole string is not an option and
+// every part is one, since option text may itself contain commas
+function splitSelections(servar: any, val: string): string[] {
+  if (!val.includes(',') || !allowsMultipleSelections(servar)) return [val];
+
+  const knownOptions = getKnownOptions(servar);
+  if (knownOptions.has(val)) return [val];
+
+  const parts = val.split(',').map((part) => part.trim());
+  return parts.every((part) => knownOptions.has(part)) ? parts : [val];
+}
+
+// Rules commonly assign one option (`'No'`), which becomes `['No']`
+export function toSelectionList(servar: any, val: any): any[] {
+  if (Array.isArray(val)) return val.map(toSelection);
+  if (isEmptySelection(val)) return [];
+  if (typeof val === 'string') return splitSelections(servar, val);
+  return [toSelection(val)];
+}
+
+// A repeated selection field holds one selection list per row
+export function toSelectionFieldValue(servar: any, val: any): any[] {
+  if (!servar.repeated) return toSelectionList(servar, val);
+  if (Array.isArray(val)) return val.map((row) => toSelectionList(servar, row));
+  return isEmptySelection(val) ? [] : [toSelectionList(servar, val)];
+}
+
 export function castServarVal(
   servarType: string | undefined,
   val: any,

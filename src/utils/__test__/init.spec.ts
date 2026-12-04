@@ -1,12 +1,14 @@
 import {
+  fieldValues,
   init,
   initInfo,
   initState,
   registerTextVariableFields,
   restoredFileKeys,
+  setFieldValues,
   updateUserId
 } from '../init';
-import { processFileValues } from '../formHelperFunctions';
+import { processFileValues, updateSessionValues } from '../formHelperFunctions';
 import { clearOptionLabels, getOptionLabel } from '../optionLabels';
 
 describe('init', () => {
@@ -272,5 +274,64 @@ describe('restoredFileKeys', () => {
 
     await updateUserId('new-submission');
     expect(restoredFileKeys.has('f')).toBe(false);
+  });
+});
+
+describe('setFieldValues', () => {
+  const formSchema = (servars: Record<string, any>[]) => ({
+    steps: { main: { servar_fields: servars.map((servar) => ({ servar })) } }
+  });
+
+  beforeEach(() => {
+    initState.formSchemas = {
+      intake: formSchema([
+        { key: 'trustee', type: 'button_group', repeated: false },
+        { key: 'owners', type: 'button_group', repeated: true },
+        { key: 'name', type: 'text_field', repeated: false },
+        { key: 'shared', type: 'dropdown_multi', repeated: false }
+      ]),
+      review: formSchema([
+        { key: 'shared', type: 'text_field', repeated: false }
+      ])
+    };
+  });
+
+  afterEach(() => {
+    initState.formSchemas = {};
+    ['trustee', 'owners', 'name', 'shared', 'unknown'].forEach(
+      (key) => delete fieldValues[key]
+    );
+  });
+
+  it('stores selection fields as selection lists', () => {
+    setFieldValues({ trustee: 'No', owners: ['Yes', ''] }, false, true);
+
+    expect(fieldValues.trustee).toEqual(['No']);
+    expect(fieldValues.owners).toEqual([['Yes'], []]);
+  });
+
+  it('leaves other and unknown fields as given', () => {
+    setFieldValues({ name: 'Jane', unknown: 'No' }, false, true);
+
+    expect(fieldValues.name).toBe('Jane');
+    expect(fieldValues.unknown).toBe('No');
+  });
+
+  it('leaves a key alone when loaded forms disagree on its type', () => {
+    setFieldValues({ shared: 'CA' }, false, true);
+
+    expect(fieldValues.shared).toBe('CA');
+  });
+
+  it('reshapes bare selections loaded from a session', () => {
+    updateSessionValues({
+      servars: ['trustee', 'owners', 'name'],
+      file_values: {},
+      field_values: { trustee: 'No', owners: [['Yes'], null], name: 'Jane' }
+    });
+
+    expect(fieldValues.trustee).toEqual(['No']);
+    expect(fieldValues.owners).toEqual([['Yes'], []]);
+    expect(fieldValues.name).toBe('Jane');
   });
 });

@@ -35,6 +35,7 @@ jest.mock('../../init', () => ({
   registerKnownFieldKeys: jest.fn(),
   registerTextVariableFields: jest.fn(),
   normalizeKnownAsciiValues: jest.fn((values) => values),
+  findSelectionServars: jest.fn(() => new Map()),
   setFieldValues: jest.fn(),
   markStepCompleted: jest.fn(),
   fileDeduplicationCount: {},
