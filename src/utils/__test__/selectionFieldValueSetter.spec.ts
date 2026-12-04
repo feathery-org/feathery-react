@@ -41,6 +41,17 @@ const servarFields = [
   { servar: { key: 'colors', type: 'multiselect', repeated: false } },
   {
     servar: {
+      key: 'tags',
+      type: 'dropdown_multi',
+      repeated: false,
+      metadata: {
+        options: null,
+        repeat_options: [null, [null, { value: 'A' }, 'B']]
+      }
+    }
+  },
+  {
+    servar: {
       key: 'answer',
       type: 'button_group',
       repeated: false,
@@ -94,6 +105,10 @@ describe('assigning a selection field value', () => {
     expect(assign('states', 'CA, NY')).toEqual(['CA', 'NY']);
     expect(assign('states', 'Washington, DC')).toEqual(['Washington, DC']);
     expect(assign('states', 'CA, Texas')).toEqual(['CA, Texas']);
+  });
+
+  it('splits against option metadata that holds nulls', () => {
+    expect(assign('tags', 'A, B')).toEqual(['A', 'B']);
   });
 
   it('does not split for a single-select button group', () => {

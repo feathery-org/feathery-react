@@ -490,12 +490,14 @@ function allowsMultipleSelections(servar: any): boolean {
 }
 
 function getKnownOptions(servar: any): Set<string> {
-  const { options = [], repeat_options: repeatOptions = [] } =
-    servar.metadata ?? {};
-  const allOptions = [...options, ...repeatOptions.filter(Boolean).flat()];
+  const metadata = servar.metadata ?? {};
+  const options = Array.isArray(metadata.options) ? metadata.options : [];
+  const repeatOptions = Array.isArray(metadata.repeat_options)
+    ? metadata.repeat_options.filter(Boolean).flat()
+    : [];
   return new Set(
-    allOptions.map((option: any) =>
-      typeof option === 'object' ? option?.value : option
+    [...options, ...repeatOptions].map((option: any) =>
+      option && typeof option === 'object' ? option.value : option
     )
   );
 }
