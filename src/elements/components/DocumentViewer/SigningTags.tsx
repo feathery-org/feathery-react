@@ -27,7 +27,8 @@ export interface SigningTag {
 }
 
 export interface SigningRecipient {
-  name: string;
+  name: string | null;
+  email?: string | null;
 }
 
 interface SignerColor {
@@ -104,8 +105,17 @@ const VISUALLY_HIDDEN = {
   whiteSpace: 'nowrap'
 } as const;
 
-const signerName = (signers: SigningRecipient[], signer: number) =>
-  signers[signer]?.name || `Signer ${signer + 1}`;
+// A nameless recipient goes by their email, so it isn't repeated beside it.
+const signerIdentity = (signers: SigningRecipient[], signer: number) => {
+  const { name, email } = signers[signer] ?? {};
+  const primary = name || email || `Signer ${signer + 1}`;
+  const secondary = name && email ? email : null;
+  return {
+    primary,
+    secondary,
+    label: secondary ? `${primary} (${secondary})` : primary
+  };
+};
 
 const PenIcon = ({ size }: { size: number }) => (
   <svg
@@ -146,10 +156,9 @@ export function SigningTagLayer({
         const height = tag.height * scale;
         const isInline = INLINE_TYPES.includes(tag.type);
         const isMark = MARK_TYPES.includes(tag.type);
-        const label = `${TAG_LABEL[tag.type]}: ${signerName(
-          signers,
-          tag.signer
-        )}`;
+        const label = `${TAG_LABEL[tag.type]}: ${
+          signerIdentity(signers, tag.signer).label
+        }`;
         return (
           <div
             key={`${tag.signer}-${tag.type}-${tag.x}-${tag.y}`}
@@ -240,16 +249,20 @@ export function SignerLegend({ signers, tags, onJump }: SignerLegendProps) {
       <li css={{ color: color.textMuted, fontSize: fontSize.sm }}>Signers</li>
       {tagged.map((signer) => {
         const { fill, border } = signerColor(signer);
+        const { primary, secondary, label } = signerIdentity(signers, signer);
         return (
-          <li key={signer}>
+          // Shrinkable, so on a phone a long email wraps instead of pushing
+          // the count out of view.
+          <li key={signer} css={{ minWidth: 0, maxWidth: '100%' }}>
             <button
               type='button'
-              title={`Go to the next field for ${signerName(signers, signer)}`}
+              title={`Go to the next field for ${label}`}
               onClick={() => onJump(signer)}
               css={{
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
+                maxWidth: '100%',
                 padding: '4px 8px',
                 border: '1px solid transparent',
                 borderRadius: radius.sm,
@@ -264,6 +277,7 @@ export function SignerLegend({ signers, tags, onJump }: SignerLegendProps) {
               <span
                 aria-hidden='true'
                 css={{
+                  flex: 'none',
                   width: 12,
                   height: 12,
                   boxSizing: 'border-box',
@@ -272,8 +286,33 @@ export function SignerLegend({ signers, tags, onJump }: SignerLegendProps) {
                   border: `1px solid ${border}`
                 }}
               />
-              {signerName(signers, signer)}
-              <span css={{ color: color.textMuted, fontSize: fontSize.sm }}>
+              <span
+                css={{
+                  minWidth: 0,
+                  overflowWrap: 'anywhere',
+                  textAlign: 'left'
+                }}
+              >
+                {primary}
+                {secondary && (
+                  <span
+                    css={{
+                      marginLeft: 6,
+                      color: color.textMuted,
+                      fontSize: fontSize.sm
+                    }}
+                  >
+                    {secondary}
+                  </span>
+                )}
+              </span>
+              <span
+                css={{
+                  flex: 'none',
+                  color: color.textMuted,
+                  fontSize: fontSize.sm
+                }}
+              >
                 {counts[signer]}
                 <span css={VISUALLY_HIDDEN}>
                   {counts[signer] === 1 ? ' field' : ' fields'}
