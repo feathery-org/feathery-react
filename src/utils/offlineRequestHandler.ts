@@ -1,3 +1,4 @@
+import { neverSettles, sessionGeneration } from './sessionGeneration';
 import { useEffect } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { featheryWindow, runningInClient } from './browser';
@@ -283,7 +284,7 @@ const trackUnload = () => {
 };
 
 export const untrackUnload = (force = false) => {
-  unloadCounter = force ? 0 : unloadCounter - 1;
+  unloadCounter = force ? 0 : Math.max(0, unloadCounter - 1);
   if (unloadCounter === 0)
     featheryWindow().removeEventListener(
       'beforeunload',
@@ -379,7 +380,12 @@ export class OfflineRequestHandler {
   // most once per row per page, while rows arriving from other tabs are adopted too.
   private legacyUserIds = new Map<IDBValidKey, string | undefined>();
 
-  constructor(formKey: string, errorCallback?: (error: string) => void) {
+  constructor(
+    formKey: string,
+    errorCallback?: (error: string) => void,
+    isRetired: () => boolean = () => false
+  ) {
+    this.isRetired = isRetired;
     this.isReplayingRequests = new Map();
     this.formKey = formKey;
     this.dbName = DB_NAME;
@@ -391,6 +397,8 @@ export class OfflineRequestHandler {
     this.indexedDBSupported = typeof indexedDB !== 'undefined';
     this.errorCallback = errorCallback;
   }
+
+  private isRetired: () => boolean;
 
   // Check if any requests are stored in indexedDB
   public async dbHasRequest(type?: string): Promise<boolean> {
@@ -528,7 +536,11 @@ export class OfflineRequestHandler {
     metadata?: RequestMetadata,
     onQueued?: () => void
   ): Promise<any> {
+    if (this.isRetired()) return neverSettles();
+    const startedIn = sessionGeneration();
+    const isStale = () => startedIn !== sessionGeneration();
     if (await verifyConnectivity()) {
+      if (isStale()) return neverSettles();
       // Prevent page unload while processing requests to avoid data loss
       trackUnload();
       try {
@@ -557,13 +569,17 @@ export class OfflineRequestHandler {
             // A terminal event needs every answer acknowledged first. It is
             // refused rather than queued so its side effects cannot fire twice.
             if (isCompletion) {
+              // A retired completion must not prompt or refuse on the new form
+              if (isStale()) return neverSettles();
               await this.confirmRejectedAnswers();
               if (await this.hasQueuedAnswerWrite()) {
                 throw new AnswersPendingError();
               }
             } else if (
               stepKey &&
+              !isStale() &&
               (await this.hasQueuedAnswerWrite(stepKey)) &&
+              !isStale() &&
               (await this.saveRequest(url, options, type, stepKey, metadata))
             ) {
               // The step's answers are still queued, so its event follows them on
@@ -572,11 +588,15 @@ export class OfflineRequestHandler {
             }
           }
         } catch (error) {
-          if (isCompletion) throw error;
+          if (isCompletion) {
+            if (isStale()) return neverSettles();
+            throw error;
+          }
           // An unreadable queue cannot prevent this step's answers being sent.
           // Completion still requires a successful read of every pending answer.
           console.warn('Error preparing saved requests', error);
         }
+        if (isStale()) return neverSettles();
         if (queuedEvent) {
           onQueued?.();
           return;
@@ -622,6 +642,7 @@ export class OfflineRequestHandler {
             (this.liveWriteSlots.get(writeSlot) ?? 0) + 1
           );
         try {
+          if (isStale()) return neverSettles();
           response = await run();
         } catch (e) {
           const errorToThrow = e;
@@ -699,9 +720,11 @@ export class OfflineRequestHandler {
         }
         return response;
       } finally {
-        untrackUnload();
+        // A restart already released this guard; the new session may hold it now
+        if (!isStale()) untrackUnload();
       }
     } else {
+      if (isStale()) return neverSettles();
       if (metadata?.requireAcknowledgement) throw new AnswersPendingError();
       await this.saveRequest(url, options, type, stepKey, metadata);
       onQueued?.();
@@ -718,6 +741,7 @@ export class OfflineRequestHandler {
     metadata?: RequestMetadata,
     writeOrder?: number
   ): Promise<boolean> {
+    if (this.isRetired()) return false;
     const { sdkKey, userId } = initInfo();
     options.headers = { ...options.headers, Authorization: `Token ${sdkKey}` };
     const request = new Request(url, options);
@@ -851,6 +875,7 @@ export class OfflineRequestHandler {
   public async replayRequests({
     isUserWaiting = false
   }: { isUserWaiting?: boolean } = {}) {
+    if (this.isRetired()) return;
     if (!this.indexedDBSupported && !this.memoryRequests.size) {
       return;
     }
@@ -868,6 +893,8 @@ export class OfflineRequestHandler {
       return;
     }
 
+    // A replay a restart overtook must not take the new session's unload guard
+    if (this.isRetired()) return;
     this.isReplayingRequests.set(this.formKey, true);
     trackUnload();
     // Declared outside the try block: Babel's block scoping fails to compile
@@ -876,7 +903,9 @@ export class OfflineRequestHandler {
     const acknowledgedBeforeReplay = new Map(this.acknowledgedWriteOrder);
     try {
       await this.reconcileLiveWriteCleanups();
+      if (this.isRetired()) return;
       const queuedRequests = await this.readQueuedRequests();
+      if (this.isRetired()) return;
 
       // Two offline step snapshots may contain different values for the same
       // field; allowing the older request to finish last would restore stale
@@ -900,6 +929,7 @@ export class OfflineRequestHandler {
           heldWrites.push(write);
           continue;
         }
+        if (this.isRetired()) return;
         const wasRejected = write.rejected;
         const outcome = await this.replayRequest(write, {
           isUserWaiting,
@@ -919,6 +949,7 @@ export class OfflineRequestHandler {
       const pendingWrites = (await this.readQueuedRequests()).filter(
         (request) => request.type === 'submit'
       );
+      if (this.isRetired()) return;
       const rejectedWrite = pendingWrites.find(
         (request) => request.rejected && this.isCurrentUsersRequest(request)
       );
@@ -943,6 +974,7 @@ export class OfflineRequestHandler {
       );
 
       for (const stepKey of stepKeys) {
+        if (this.isRetired()) return;
         const requestsForStep = registerEventRequests.filter(
           (req) => req.stepKey === stepKey
         );
@@ -953,6 +985,7 @@ export class OfflineRequestHandler {
         );
       }
 
+      if (this.isRetired()) return;
       // A connector call is not an answer. It replays in the background, so a
       // failing third-party request cannot hold back writes, events or completion.
       this.replayConnectorRequests(
@@ -962,7 +995,8 @@ export class OfflineRequestHandler {
       );
     } finally {
       this.isReplayingRequests.set(this.formKey, false);
-      untrackUnload();
+      // A restart already released this guard; the new session may hold it now
+      if (!this.isRetired()) untrackUnload();
       // Release all waiting promises that were blocked on onlineAndReplayed()
       // This allows queued requests in runOrSaveRequest to proceed. They are
       // released before any follow-up replay, which they do not wait on.
@@ -976,6 +1010,7 @@ export class OfflineRequestHandler {
     // failing write cannot spin here. A user waiting to complete is not held
     // for that.
     if (
+      !this.isRetired() &&
       !isUserWaiting &&
       (await this.hasReplayableRequest()) &&
       !(await this.dbHasRequest('submit'))
@@ -998,7 +1033,12 @@ export class OfflineRequestHandler {
   ): Promise<void> {
     // A connector replay still in flight owns these rows. Sending them again
     // would call the third party twice.
-    if (this.isReplayingConnectorRequests || !connectorRequests.length) return;
+    if (
+      this.isRetired() ||
+      this.isReplayingConnectorRequests ||
+      !connectorRequests.length
+    )
+      return;
     this.isReplayingConnectorRequests = true;
     try {
       await Promise.all(
@@ -1039,6 +1079,8 @@ export class OfflineRequestHandler {
       reportError?: (message: string) => void;
     } = {}
   ): Promise<ReplayOutcome> {
+    // A replay from before a restart leaves its rows for the session that owns them
+    if (this.isRetired()) return 'queued';
     const { url, method, headers, body, bodyType, keepalive, key } = request;
     const report =
       reportError ?? ((message: string) => this.errorCallback?.(message));
@@ -1083,6 +1125,7 @@ export class OfflineRequestHandler {
       startUpload(this.formKey, fieldKey);
 
     while (attempts < this.maxRetryAttempts || request.snapshot) {
+      if (this.isRetired()) return 'queued';
       let response: Response | undefined;
       try {
         if (request.snapshot) {
@@ -1095,6 +1138,8 @@ export class OfflineRequestHandler {
         response = await fetch(url, withLinkRequestHeaders(url, fetchOptions));
         await checkResponseSuccess(response);
       } catch (error: any) {
+        // Its conflict, auth or alert would land on the new session's form
+        if (this.isRetired()) return 'queued';
         if (error instanceof FormConflictError) {
           // The page reloads onto the new form version. This payload carries
           // the old version and would conflict again after every reload.
@@ -1161,7 +1206,8 @@ export class OfflineRequestHandler {
         }
         continue;
       }
-      markFileUploadRetrySuccess(fieldKey, this.formKey);
+      // The server took the row, so it leaves the queue even after a restart
+      if (!this.isRetired()) markFileUploadRetrySuccess(fieldKey, this.formKey);
       if (
         request.type === 'submit' &&
         request.pageId === this.pageId &&

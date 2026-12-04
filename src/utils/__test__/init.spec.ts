@@ -1,13 +1,29 @@
 import {
+  defaultClient,
+  getFieldValues,
   init,
   initInfo,
   initState,
   registerTextVariableFields,
   restoredFileKeys,
+  setFieldValues,
   updateUserId
 } from '../init';
 import { processFileValues } from '../formHelperFunctions';
 import { clearOptionLabels, getOptionLabel } from '../optionLabels';
+import {
+  FEATHERY_INTERACTION_EVENT,
+  isInteractionDetected,
+  setInteractionDetected
+} from '../interactionState';
+import FeatheryClient from '../featheryClient';
+import * as featheryClientModule from '../featheryClient';
+import { featheryWindow } from '../browser';
+import {
+  getUploadsSnapshot,
+  setUploadIndicatorEnabled,
+  startUpload
+} from '../fileUploadProgress';
 
 describe('init', () => {
   describe('init', () => {
@@ -23,6 +39,219 @@ describe('init', () => {
 
       // Assert
       expect(actual).toMatchObject(expected);
+    });
+
+    it('keeps the first session unless the host restarts', async () => {
+      // The suite's earlier init holds otherwise
+      await init('first-key', { userId: 'first-user', _restart: true });
+      initState.formSessions.form = { form_completed: false };
+      setFieldValues({ answer: 'kept' }, false, true);
+      const remount = jest.fn();
+      initState.remountCallbacks.mounted = remount;
+
+      await init('second-key', { userId: 'ignored' });
+      expect(initInfo()).toMatchObject({
+        sdkKey: 'first-key',
+        userId: 'first-user'
+      });
+      expect(remount).not.toHaveBeenCalled();
+
+      await init('second-key', {
+        userId: 'second-user',
+        collaboratorId: 'collab',
+        _restart: true
+      });
+      expect(initInfo()).toMatchObject({
+        sdkKey: 'second-key',
+        userId: 'second-user',
+        collaboratorId: 'collab',
+        formSessions: {},
+        authenticationError: undefined
+      });
+      expect(getFieldValues()).toEqual({});
+      expect(remount).toHaveBeenCalledTimes(1);
+
+      await init('third-key', { _restart: true });
+      expect(initInfo().collaboratorId).toBe('');
+      expect(initInfo().userId).not.toBe('second-user');
+      delete initState.remountCallbacks.mounted;
+    });
+
+    it('drops buffered custom submits, interaction state, and upload progress on restart', async () => {
+      jest.useFakeTimers();
+      try {
+        await init('first-key', { userId: 'first-user', _restart: true });
+        setInteractionDetected();
+        setUploadIndicatorEnabled('form-a', true);
+        startUpload('form-a', 'doc', ['a.pdf']);
+        expect(isInteractionDetected()).toBe(true);
+        expect(getUploadsSnapshot()).toHaveLength(1);
+
+        const fetchSpy = jest
+          .spyOn(defaultClient, '_fetch')
+          .mockResolvedValue({});
+        setFieldValues({ secret: 'from-first-org' }, false, false);
+        expect(defaultClient.pendingCustomFieldUpdates).toEqual({
+          secret: 'from-first-org'
+        });
+
+        await init('second-key', { userId: 'second-user', _restart: true });
+        jest.advanceTimersByTime(2000);
+
+        expect(defaultClient.pendingCustomFieldUpdates).toEqual({});
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(isInteractionDetected()).toBe(false);
+        expect(getUploadsSnapshot()).toEqual([]);
+        fetchSpy.mockRestore();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  });
+
+  describe('restart retires the previous session', () => {
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const originalFetch = global.fetch;
+    afterEach(() => {
+      global.fetch = originalFetch;
+    });
+
+    it('sends nothing from a form client left over from before the restart', async () => {
+      await init('first-key', { userId: 'first-user', _restart: true });
+      const leftover = new FeatheryClient('form-a');
+      const fetchMock = jest.fn().mockResolvedValue({ status: 200, ok: true });
+      global.fetch = fetchMock as any;
+      leftover.submitCustom({ secret: 'first-user-answer' });
+      leftover.registerEvent({ step_key: 'step', event: 'load' });
+
+      await init('second-key', { userId: 'second-user', _restart: true });
+      expect(leftover.isRetired()).toBe(true);
+      setInteractionDetected();
+      featheryWindow().dispatchEvent(
+        new CustomEvent(FEATHERY_INTERACTION_EVENT)
+      );
+      await flush();
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(leftover.pendingCustomFieldUpdates).toEqual({});
+    });
+
+    it('never delivers a response that was in flight when the host restarted', async () => {
+      await init('first-key', { userId: 'first-user', _restart: true });
+      const client = new FeatheryClient('form-a');
+      let respond: (response: any) => void = () => {};
+      global.fetch = jest.fn(
+        () => new Promise((resolve) => (respond = resolve))
+      ) as any;
+      const delivered = jest.fn();
+      client
+        ._fetch('https://api.feathery.io/api/panel/session/v3/')
+        .then(delivered, delivered);
+      await flush();
+
+      await init('second-key', { userId: 'second-user', _restart: true });
+      respond({ status: 200, ok: true });
+      await flush();
+
+      expect(delivered).not.toHaveBeenCalled();
+      expect(initInfo().userId).toBe('second-user');
+    });
+
+    it('keeps the default client working after a restart', async () => {
+      await init('first-key', { userId: 'first-user', _restart: true });
+      await init('second-key', { userId: 'second-user', _restart: true });
+      const response = { status: 200, ok: true };
+      global.fetch = jest.fn().mockResolvedValue(response) as any;
+
+      expect(defaultClient.isRetired()).toBe(false);
+      await expect(
+        defaultClient._fetch('https://api.feathery.io/api/x/', {}, false)
+      ).resolves.toBe(response);
+    });
+
+    it('returns to the SDK API host when a restart names no region', async () => {
+      await init('org-key', {
+        userId: 'first-user',
+        _enterpriseRegion: 'eu',
+        _restart: true
+      });
+      expect(featheryClientModule.API_URL).toBe(
+        'https://api-eu.feathery.io/api/'
+      );
+
+      await init('sales-key', { userId: 'second-user', _restart: true });
+      expect(initState.region).toBe('');
+      expect(featheryClientModule.API_URL).toBe('https://api.feathery.io/api/');
+    });
+
+    it('talks to the backend a session names and returns to its own on the next restart', async () => {
+      await init('org-key', {
+        userId: 'first-user',
+        _environment: 'staging2',
+        _restart: true
+      });
+      expect(featheryClientModule.API_URL).toBe(
+        'https://staging-api-2.feathery.io/api/'
+      );
+
+      await init('sales-key', { userId: 'second-user', _restart: true });
+      expect(featheryClientModule.API_URL).toBe('https://api.feathery.io/api/');
+    });
+
+    it('does not send custom fields the default client was resolving when the host restarted', async () => {
+      await init('first-key', { userId: 'first-user', _restart: true });
+      setInteractionDetected();
+      const fetchMock = jest
+        .fn()
+        .mockResolvedValue({ status: 200, ok: true, json: async () => ({}) });
+      global.fetch = fetchMock as any;
+      let resolveAnswer: (value: string) => void = () => {};
+      defaultClient.submitCustom(
+        { secret: new Promise<string>((resolve) => (resolveAnswer = resolve)) },
+        { shouldFlush: true }
+      );
+      await flush();
+
+      await init('second-key', { userId: 'second-user', _restart: true });
+      resolveAnswer('first-user-answer');
+      await flush();
+      await flush();
+
+      expect(fetchMock).not.toHaveBeenCalledWith(
+        expect.stringContaining('panel/custom/submit/v3/'),
+        expect.anything()
+      );
+    });
+
+    it('saves custom fields in the new session while a step submit from before it never answers', async () => {
+      await init('first-key', { userId: 'first-user', _restart: true });
+      global.fetch = jest.fn(() => new Promise(() => {})) as any;
+      new FeatheryClient('form-a').submitStep(
+        [{ key: 'name', text_field: 'Ana' }],
+        { buttons: [], subgrids: [] },
+        true
+      );
+      await flush();
+
+      await init('second-key', { userId: 'second-user', _restart: true });
+      const fetchMock = jest
+        .fn()
+        .mockResolvedValue({ status: 200, ok: true, json: async () => ({}) });
+      global.fetch = fetchMock as any;
+      setInteractionDetected();
+      const saved = new FeatheryClient('form-b').submitCustom(
+        { note: 'second-user-answer' },
+        { shouldFlush: true }
+      );
+      await Promise.race([
+        saved,
+        new Promise((resolve) => setTimeout(resolve, 1000))
+      ]);
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('panel/custom/submit/v3/'),
+        expect.anything()
+      );
     });
   });
 

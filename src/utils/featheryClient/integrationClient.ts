@@ -3,6 +3,7 @@ import { fieldValues, initFormsPromise, initInfo, initState } from '../init';
 import { encodeGetParams } from '../primitives';
 import { API_URL, STATIC_URL } from '.';
 import { OfflineRequestHandler } from '../offlineRequestHandler';
+import { neverSettles, sessionGeneration } from '../sessionGeneration';
 import {
   AlloyEntities,
   CreateEgnyteFolderParams,
@@ -244,6 +245,7 @@ export default class IntegrationClient {
   submitQueue: Promise<any>;
   eventQueue: Promise<any>;
   offlineRequestHandler: OfflineRequestHandler;
+  generation: number;
 
   constructor(
     formKey = '',
@@ -257,9 +259,23 @@ export default class IntegrationClient {
     this.bypassCDN = bypassCDN;
     this.submitQueue = Promise.resolve();
     this.eventQueue = Promise.resolve();
-    this.offlineRequestHandler = new OfflineRequestHandler(formKey, (message) =>
-      this.errorCallback(message)
+    this.generation = sessionGeneration();
+    this.offlineRequestHandler = this.createOfflineRequestHandler();
+  }
+
+  // A handler serves the session it was created in, even on a client that a
+  // restart resets rather than retires
+  protected createOfflineRequestHandler() {
+    const createdIn = sessionGeneration();
+    return new OfflineRequestHandler(
+      this.formKey,
+      (message) => this.errorCallback(message),
+      () => createdIn !== sessionGeneration()
     );
+  }
+
+  isRetired() {
+    return this.generation !== sessionGeneration();
   }
 
   // Alerts a failure the offline queue reports. The queue reports each
@@ -274,30 +290,41 @@ export default class IntegrationClient {
     parseResponse = true,
     propagateNetworkErrors = false
   ) {
+    if (this.isRetired()) return neverSettles<any>();
+    const sentIn = sessionGeneration();
     const { sdkKey } = initInfo();
     // Stop making requests if authentication error has occurred
     if (initState.authenticationError) {
       return Promise.resolve(undefined);
     }
     const requestOptions = withLinkRequestHeaders(url, options);
-    return apiFetch(sdkKey, url, requestOptions, parseResponse).catch((e) => {
-      if (e instanceof FormConflictError) {
-        handleFormConflict();
-        return;
-      }
+    return apiFetch(sdkKey, url, requestOptions, parseResponse)
+      .then(
+        (response) =>
+          sentIn === sessionGeneration() ? response : neverSettles<any>(),
+        (e) => {
+          if (sentIn !== sessionGeneration()) return neverSettles<any>();
+          throw e;
+        }
+      )
+      .catch((e) => {
+        if (e instanceof FormConflictError) {
+          handleFormConflict();
+          return;
+        }
 
-      if (e instanceof FormAuthenticationError) {
-        handleFormAuthenticationError(e.message);
-        return;
-      }
+        if (e instanceof FormAuthenticationError) {
+          handleFormAuthenticationError(e.message);
+          return;
+        }
 
-      // Ignore TypeErrors if form has redirected because `fetch` in
-      // Safari will error after redirect
-      const ignore =
-        this.ignoreNetworkErrors?.current || isFetchNetworkError(e);
-      if (ignore && !propagateNetworkErrors && e instanceof TypeError) return;
-      throw e;
-    });
+        // Ignore TypeErrors if form has redirected because `fetch` in
+        // Safari will error after redirect
+        const ignore =
+          this.ignoreNetworkErrors?.current || isFetchNetworkError(e);
+        if (ignore && !propagateNetworkErrors && e instanceof TypeError) return;
+        throw e;
+      });
   }
 
   async fetchPlaidLinkToken(kwargs: Record<string, any>) {
