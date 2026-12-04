@@ -50,11 +50,7 @@ import {
   parseEnvelopeDocument,
   parseVersionList
 } from '../../elements/components/DocxEditor/history/validation';
-import {
-  editorContainerId,
-  isDocusignSignAction,
-  signsViaDocusign
-} from '../document';
+import { isDocusignSignAction, signsViaDocusign } from '../document';
 import { withLinkRequestHeaders } from '../accessLinkRequest';
 
 export type ReviewSignerExclusion = {
@@ -789,11 +785,9 @@ export default class IntegrationClient {
     }
     const { userId, sdkKey } = initInfo();
     const openInEditor = action.envelope_action === 'open_in_editor';
-    // The server resolves container eligibility before suppressing signers;
-    // mixed selections need them when falling back to the PDF overlay.
-    const isDraftView =
-      !openInEditor &&
-      (!!editorContainerId(action) || !!action.view_draft_container);
+    // Only the legacy draft-view key blanks signers. Open in Editor keeps them,
+    // because the server can fall back from a container to the PDF overlay.
+    const isDraftView = !openInEditor && !!action.view_draft_container;
     // The configured field names whoever signs inline, in the form. Nobody does
     // on a DocuSign action - every recipient is mailed by DocuSign, and the
     // per-role mappings are what name them - so the field is ignored there
@@ -894,47 +888,11 @@ export default class IntegrationClient {
     );
 
     if (
-      !openInEditor &&
-      editorContainerId(action) &&
-      templateIdOrNull.includes(null)
-    ) {
-      return {
-        status: 'error',
-        message:
-          'A document editor container can only open template documents. ' +
-          'Remove the Quik or file upload sources from this action.'
-      };
-    }
-
-    // The usual container action (open_in_editor) is handled above via
-    // generateEnvelopesForEditor, which forwards these. This catches the
-    // leftover case — a container with a non-overlay editor_mode that isn't
-    // open_in_editor — which falls through to client-utils and would silently
-    // drop them; error rather than deliver unmerged/unchunked copies.
-    if (
-      editorContainerId(action) &&
-      (action.merge_groups?.length ||
-        documentIds.some(
-          (doc: GenerateDocumentRef) =>
-            typeof doc !== 'string' &&
-            (doc as Record<string, any>).repeat_start !== undefined
-        ))
-    ) {
-      return {
-        status: 'error',
-        message:
-          'Merge groups and repeat_start are not supported with a document ' +
-          'editor container action.'
-      };
-    }
-
-    if (
       openInEditor ||
-      ((isDocusignSignAction(action) ||
-        hasPolymorphicDocument ||
-        // client-utils can't forward merge_groups either.
-        action.merge_groups?.length) &&
-        !editorContainerId(action))
+      isDocusignSignAction(action) ||
+      hasPolymorphicDocument ||
+      // client-utils can't forward merge_groups either.
+      action.merge_groups?.length
     ) {
       return await this.generateEnvelopesForEditor({
         documentIds,
@@ -961,12 +919,11 @@ export default class IntegrationClient {
       });
     }
 
-    // client-utils interpolates ids into its poll URL, so template objects
-    // are sent as their plain ids.
+    // Only plain ids reach client-utils; any object entry took the direct call.
     return await apiGenerateFormDocuments({
       sdkKey,
       formId: this.formKey,
-      documentIds: templateIdOrNull as string[],
+      documentIds: documentIds as string[],
       userId,
       signers: signers.map((signer) => {
         const legacySigner = { ...signer };
