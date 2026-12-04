@@ -12,7 +12,6 @@ import {
   CellPatch,
   CellValue,
   FillPreview,
-  formatCellValue,
   GridBounds,
   parseInputValue,
   parseTsv,
@@ -82,6 +81,8 @@ type GridInteractionOptions = {
    * through a menu the grid drives from the keyboard, so focus never leaves.
    */
   choicesFor?: (fieldKey: string) => string[] | null;
+  /** A stored value as the editor shows it, so it matches the column's choices. */
+  formatValue: (fieldKey: string, value: CellValue) => string;
 };
 
 export function useGridInteractions(options: GridInteractionOptions) {
@@ -99,7 +100,8 @@ export function useGridInteractions(options: GridInteractionOptions) {
     seedAction,
     isReadOnly,
     parseValue,
-    choicesFor
+    choicesFor,
+    formatValue
   } = options;
   const [editing, setEditing] = React.useState<EditingCell | null>(null);
   const pendingRowFocus = React.useRef<{
@@ -256,7 +258,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
       // String() form would commit that form back over the real value.
       if (!canEdit || isReadOnly?.(columnId)) return;
       table.setFocusedCell(rowId, columnId);
-      const stored = formatCellValue(valueByIds(rowId, columnId));
+      const stored = formatValue(columnId, valueByIds(rowId, columnId));
       setEditing({
         rowId,
         columnId,
@@ -266,7 +268,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
       });
       scrollToCell(rowId, columnId);
     },
-    [canEdit, isReadOnly, scrollToCell, table, valueByIds]
+    [canEdit, formatValue, isReadOnly, scrollToCell, table, valueByIds]
   );
 
   const startEditingActive = React.useCallback(() => {
@@ -292,9 +294,13 @@ export function useGridInteractions(options: GridInteractionOptions) {
       const rowIndex = rowIndexById.get(rowId);
       const before = valueByIds(rowId, columnId);
       const after = parse(columnId, draft, before);
+      // Leaving the text the editor opened on is no edit, even when parsing
+      // it would retype the value ("false" stored, "No" shown, false parsed)
+      const untouched = draft === formatValue(columnId, before);
       if (
         rowIndex !== undefined &&
         !isReadOnly?.(columnId) &&
+        !untouched &&
         !cellValuesEqual(before, after)
       ) {
         execute('Edit cell', [{ rowIndex, fieldKey: columnId, before, after }]);
@@ -318,6 +324,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
     [
       appendAfterLastRow,
       execute,
+      formatValue,
       isReadOnly,
       moveTab,
       parse,

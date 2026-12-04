@@ -1,5 +1,5 @@
 import { CellValue, formatCellValue, parseInputValue } from './model';
-import { CellRule } from './validation';
+import { CellRule, booleanLabelsFor, parseBooleanText } from './validation';
 
 /**
  * How one column is edited and displayed.
@@ -44,8 +44,24 @@ export function editorKindFor(rule?: CellRule): EditorKind {
 /** The choices a `select` column offers, in the order they are shown. */
 export function choicesFor(rule?: CellRule): string[] | null {
   if (rule?.options?.length) return rule.options;
-  if (rule?.type === 'boolean') return ['true', 'false'];
+  if (rule?.type === 'boolean') return booleanLabelsFor(rule);
   return null;
+}
+
+/** A stored value as an editor opens on it: a boolean as its column's label. */
+export function formatCellEditorValue(
+  value: CellValue,
+  rule?: CellRule
+): string {
+  if (rule?.type === 'boolean') {
+    const flag =
+      typeof value === 'string' ? parseBooleanText(value, rule) : value;
+    if (typeof flag === 'boolean') {
+      const [trueLabel, falseLabel] = booleanLabelsFor(rule);
+      return flag ? trueLabel : falseLabel;
+    }
+  }
+  return formatCellValue(value);
 }
 
 /**
@@ -192,6 +208,7 @@ export function parseCellInput(
   before: CellValue = null
 ): CellValue {
   if (!text.trim()) return null;
+  if (rule?.type === 'boolean') return parseBooleanText(text, rule) ?? text;
   const type =
     rule?.type ??
     (typeof before === 'number' || typeof before === 'boolean'
@@ -224,6 +241,8 @@ export function formatCellDisplay(value: CellValue, rule?: CellRule): string {
   }
 
   if (rule?.type === 'file') return formatFileValue(value);
+
+  if (rule?.type === 'boolean') return formatCellEditorValue(value, rule);
 
   if (rule?.type === 'date' || rule?.type === 'datetime') {
     return formatDateValue(String(value), rule.type);

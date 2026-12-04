@@ -10,7 +10,12 @@ export type Column = {
   // Set when the table's data_source is 'hub': the Data Hub field this column maps to.
   hub_field_id?: string;
   hub_field_key?: string;
+  // Builder-set editor type for a field-backed spreadsheet column.
+  value_type?: 'boolean';
+  boolean_labels?: BooleanLabels;
 };
+
+export type BooleanLabels = 'true_false' | 'yes_no';
 
 /**
  * A builder-configured value for one column of each row the form user adds

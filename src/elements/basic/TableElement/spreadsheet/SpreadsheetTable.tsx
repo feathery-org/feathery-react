@@ -17,6 +17,7 @@ import {
   choicesFor,
   editorKindFor,
   formatCellDisplay,
+  formatCellEditorValue,
   parseCellInput,
   seedActionFor
 } from './fieldEditors';
@@ -336,6 +337,11 @@ export const SpreadsheetTable = forwardRef<
     (fieldKey: string) => choicesFor(cellRules?.[fieldKey]),
     [cellRules]
   );
+  const editorValue = useCallback(
+    (fieldKey: string, value: CellValue) =>
+      formatCellEditorValue(value, cellRules?.[fieldKey]),
+    [cellRules]
+  );
 
   // Failing cells in reading order — down the rows, left to right — grouped
   // by how much they matter: what holds the save back first, then the other
@@ -390,7 +396,8 @@ export const SpreadsheetTable = forwardRef<
     seedAction,
     isReadOnly,
     parseValue,
-    choicesFor: columnChoices
+    choicesFor: columnChoices,
+    formatValue: editorValue
   });
 
   const visibleRowIds = useMemo(

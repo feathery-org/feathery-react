@@ -3,11 +3,13 @@ import {
   choicesFor,
   editorKindFor,
   formatCellDisplay,
+  formatCellEditorValue,
   fromEditorValue,
   parseCellInput,
   seedActionFor,
   toEditorValue
 } from '../spreadsheet/fieldEditors';
+import { fieldCellRules, validateCellValue } from '../spreadsheet/validation';
 
 // What a `datetime-local` input shows for an instant: local wall-clock time.
 // Derived from Date rather than written out so the test holds in any zone.
@@ -46,8 +48,8 @@ describe('editorKindFor', () => {
 
   test('booleans offer true and false as choices', () => {
     expect(choicesFor({ label: 'x', type: 'boolean' })).toEqual([
-      'true',
-      'false'
+      'TRUE',
+      'FALSE'
     ]);
     expect(choicesFor({ label: 'x', type: 'text' })).toBeNull();
   });
@@ -267,5 +269,58 @@ describe('seedActionFor', () => {
       seedActionFor({ label: 'Tier', type: 'text', options: ['Gold'] }, 'G')
     ).toBe('seed');
     expect(seedActionFor(undefined, 'A')).toBe('seed');
+  });
+});
+
+describe('boolean columns', () => {
+  const rules = fieldCellRules([
+    {
+      field_key: 'referral',
+      name: 'Referral',
+      field_type: 'hidden',
+      value_type: 'boolean',
+      boolean_labels: 'yes_no'
+    }
+  ]);
+  const yesNo = rules.referral;
+
+  test('only a hidden field column takes the setting', () => {
+    const visible = fieldCellRules([
+      {
+        field_key: 'notes',
+        name: 'Notes',
+        field_type: 'servar',
+        value_type: 'boolean'
+      }
+    ]);
+    expect(visible.notes).toBeUndefined();
+  });
+
+  test('a builder-typed column picks from its labels', () => {
+    expect(editorKindFor(yesNo)).toBe('select');
+    expect(choicesFor(yesNo)).toEqual(['Yes', 'No']);
+  });
+
+  test('a pick, a paste or typed text is stored as a real boolean', () => {
+    for (const text of ['Yes', 'TRUE', 'true', ' yes ']) {
+      expect(parseCellInput(text, yesNo, false)).toBe(true);
+    }
+    for (const text of ['No', 'FALSE', 'false']) {
+      expect(parseCellInput(text, yesNo, true)).toBe(false);
+    }
+    // Left as typed, so validation flags it instead of guessing
+    expect(parseCellInput('maybe', yesNo, true)).toBe('maybe');
+    expect(parseCellInput('', yesNo, true)).toBeNull();
+  });
+
+  test('display and validation agree on boolean strings', () => {
+    expect(formatCellDisplay('no', yesNo)).toBe('No');
+    expect(validateCellValue('no', yesNo)).toBeNull();
+    expect(formatCellEditorValue('true', yesNo)).toBe('Yes');
+    expect(validateCellValue('maybe', yesNo)).toBe('Must be Yes or No');
+    // A hub boolean stays strict: only true and false
+    const hub = { label: 'x', type: 'boolean' as const };
+    expect(formatCellEditorValue(true, hub)).toBe('TRUE');
+    expect(validateCellValue('yes', hub)).toBe('Must be true or false');
   });
 });

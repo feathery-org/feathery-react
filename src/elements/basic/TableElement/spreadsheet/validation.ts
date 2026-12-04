@@ -1,4 +1,5 @@
 import { validators } from '../../../../utils/validation';
+import { Column } from '../types';
 import { CellValue } from './model';
 import {
   CellConstraint,
@@ -41,6 +42,8 @@ export type CellRule = {
   /** Checked against the other loaded rows only; the hub owns the real check. */
   unique?: boolean;
   options?: string[];
+  /** A boolean column's choices, true first. Defaults to TRUE / FALSE. */
+  booleanLabels?: [string, string];
   minLength?: number;
   maxLength?: number;
   minValue?: number;
@@ -149,6 +152,21 @@ function listChoices(options: string[]): string {
   }`;
 }
 
+export const booleanLabelsFor = (rule: CellRule): [string, string] =>
+  rule.booleanLabels ?? ['TRUE', 'FALSE'];
+
+/** Text a boolean column reads as true or false: true/false or its own labels. */
+export function parseBooleanText(
+  text: string,
+  rule: CellRule
+): boolean | undefined {
+  const lowered = text.trim().toLowerCase();
+  const [trueLabel, falseLabel] = booleanLabelsFor(rule);
+  if (lowered === 'true' || lowered === trueLabel.toLowerCase()) return true;
+  if (lowered === 'false' || lowered === falseLabel.toLowerCase()) return false;
+  return undefined;
+}
+
 export function validateCellValue(
   value: CellValue,
   rule: CellRule
@@ -183,9 +201,13 @@ export function validateCellValue(
   }
 
   if (rule.type === 'boolean') {
-    const text = String(value).trim().toLowerCase();
-    if (typeof value !== 'boolean' && text !== 'true' && text !== 'false') {
-      return 'Must be true or false';
+    if (
+      typeof value !== 'boolean' &&
+      parseBooleanText(String(value), rule) === undefined
+    ) {
+      return rule.booleanLabels
+        ? `Must be ${rule.booleanLabels.join(' or ')}`
+        : 'Must be true or false';
     }
     return null;
   }
@@ -433,10 +455,26 @@ const FIELD_TYPES: Record<string, CellValueType> = {
  * settings live on the servar and are enforced when the step is submitted.
  */
 export function fieldCellRules(
-  columns: Array<{ field_key: string; name: string; field_type?: string }>
+  columns: Array<
+    Pick<
+      Column,
+      'field_key' | 'name' | 'field_type' | 'value_type' | 'boolean_labels'
+    >
+  >
 ): CellRules {
   const rules: CellRules = {};
   columns.forEach((column) => {
+    // Only a hidden field is untyped; a visible field keeps its own type
+    if (column.value_type === 'boolean' && column.field_type === 'hidden') {
+      rules[column.field_key] = {
+        label: column.name,
+        type: 'boolean',
+        ...(column.boolean_labels === 'yes_no'
+          ? { booleanLabels: ['Yes', 'No'] }
+          : {})
+      };
+      return;
+    }
     const type = FIELD_TYPES[column.field_type ?? ''];
     if (type) rules[column.field_key] = { label: column.name, type };
   });
