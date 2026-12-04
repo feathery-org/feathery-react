@@ -275,7 +275,8 @@ import {
   editorContainerId,
   getSignUrl,
   isDocusignSignAction,
-  buildDocumentReviewTrigger
+  buildDocumentReviewTrigger,
+  reviewViewerAction
 } from '../utils/document';
 import QuikFormViewer from '../elements/components/QuikFormViewer';
 import DataMappingModal from '../elements/components/dataMapping/DataMappingModal';
@@ -1640,6 +1641,7 @@ function Form({
                   envelopeAction,
                   draft,
                   print,
+                  unprintableFiles,
                   refreshDraft,
                   signerExclusions,
                   completes
@@ -1662,7 +1664,8 @@ function Form({
                   if (printer) {
                     const printError = await printFinalizedFiles(
                       printer,
-                      result.files
+                      result.files,
+                      unprintableFiles
                     );
                     if (printError) return printError;
                   } else await runEnvelopeAction(result, envelopeAction, draft);
@@ -3872,12 +3875,13 @@ function Form({
             // editing surface (and needs the plain generate response).
             setReviewViewerPayload({
               payload: data,
-              action: { ...action, editor_mode: 'overlay' },
+              action: reviewViewerAction(action),
               onFinalize: async ({
                 envelopes,
                 envelopeAction,
                 draft,
                 print,
+                unprintableFiles,
                 refreshDraft,
                 signerExclusions
               }: {
@@ -3885,6 +3889,7 @@ function Form({
                 envelopeAction: 'sign' | 'fill' | 'download' | 'save';
                 draft: boolean;
                 print: boolean;
+                unprintableFiles: string[];
                 refreshDraft: boolean;
                 signerExclusions?: import('../utils/featheryClient/integrationClient').ReviewSignerExclusion[];
               }) => {
@@ -3913,7 +3918,8 @@ function Form({
                 if (printer) {
                   const printError = await printFinalizedFiles(
                     printer,
-                    result.files
+                    result.files,
+                    unprintableFiles
                   );
                   if (printError) return printError;
                 } else await runEnvelopeAction(result, envelopeAction, draft);
@@ -4452,6 +4458,8 @@ function Form({
         {reviewViewerPayload && (
           <React.Suspense fallback={null}>
             <DocumentViewer
+              // A new packet starts a fresh viewer: its document list is state.
+              key={reviewViewerPayload.payload?.expires_at}
               payload={reviewViewerPayload.payload}
               action={reviewViewerPayload.action}
               setShow={(show: boolean) => {
@@ -4465,6 +4473,12 @@ function Form({
               }}
               onComplete={reviewViewerPayload.onComplete}
               onFinalize={reviewViewerPayload.onFinalize}
+              onUploadAttachment={(file: File) =>
+                clientRef.current.uploadReviewAttachment(file)
+              }
+              onRemoveAttachment={(envelopeId: string) =>
+                clientRef.current.removeReviewAttachment(envelopeId)
+              }
               // Persists PDFs whose fields the filler edited in the viewer.
               // The generic envelope file endpoint validates the extension
               // against the envelope type, so name the upload as a pdf.
