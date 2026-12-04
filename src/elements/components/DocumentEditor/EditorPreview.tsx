@@ -2,12 +2,22 @@ import React from 'react';
 import { EDITOR_PLACEHOLDER_STYLE } from './placeholderStyle';
 
 // Designer-only illustration: never fetch a template or mount an editing engine.
-export default function EditorPreview({ type }: { type: 'pptx' | 'generic' }) {
+export default function EditorPreview({
+  type
+}: {
+  type: 'pptx' | 'pdf' | 'generic';
+}) {
   if (type === 'generic')
     return (
       <div css={EDITOR_PLACEHOLDER_STYLE}>
-        Document editor — link all Word or all PowerPoint documents to preview
-        their editor.
+        Document editor — link all Word, all PowerPoint or all PDF documents to
+        preview their editor.
+      </div>
+    );
+  if (type === 'pdf')
+    return (
+      <div css={EDITOR_PLACEHOLDER_STYLE}>
+        PDF viewer — the generated PDF opens here with its fields fillable.
       </div>
     );
 
