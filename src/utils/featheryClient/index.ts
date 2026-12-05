@@ -76,6 +76,7 @@ import {
   parseAPIError,
   pollForCompletion,
   setEnvironment,
+  setLocalBackendUrl,
   setRequestHeaderProvider,
   URL_ENUM
 } from '@feathery/client-utils';
@@ -93,6 +94,7 @@ declare const __PACKAGE_VERSION__: string;
 setEnvironment('production');
 try {
   setEnvironment((process.env.BACKEND_ENV || 'production') as URL_ENUM);
+  setLocalBackendUrl(process.env.NEXT_PUBLIC_BACKEND_URL);
 } catch (e) {} // process.env won't exist in production build
 
 // client-utils builds the requests behind its own API helpers, so the SDK hands
