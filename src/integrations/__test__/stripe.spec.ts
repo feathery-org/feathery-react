@@ -66,6 +66,7 @@ const mockPmNotFilledField = { servar: mockServarNotFilled };
 const mockCartSelections = { 'stripe-prod-1': 1, 'stripe-prod-2': 2 };
 
 jest.mock('../../utils/init', () => ({
+  withRelease: (url: string) => url,
   fieldValues: {
     'customer-name': 'customer name value',
     'customer-description-hidden': 'customer description',

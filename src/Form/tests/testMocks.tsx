@@ -111,6 +111,7 @@ jest.mock('../../utils/init', () => {
     linkSecret: ''
   };
   return {
+    withRelease: (url: string) => url,
     defaultClient: { flushCustomFields: jest.fn() },
     FieldValues: {} as any,
     fieldValues: {} as any,
