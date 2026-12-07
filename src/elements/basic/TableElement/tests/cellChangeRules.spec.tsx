@@ -4,6 +4,7 @@ import TableElement from '../index';
 import { fieldValues } from '../../../../utils/init';
 import {
   editedRowsByColumn,
+  allSaved,
   tableChangeTriggers,
   writesAfterRowDeletes
 } from '../utils';
@@ -199,5 +200,28 @@ describe('writesAfterRowDeletes', () => {
     expect(
       writesAfterRowDeletes([{ fieldKey: 'a', rowIndex: 1 }], [1])
     ).toEqual([]);
+  });
+});
+
+describe('allSaved', () => {
+  test('is true only when every save went through', async () => {
+    expect(await allSaved([Promise.resolve(), Promise.resolve()])).toBe(true);
+  });
+
+  test('waits for a pending save even after another one failed', async () => {
+    let finish = () => {};
+    const pending = new Promise<void>((resolve) => (finish = resolve));
+    let settled = false;
+    const result = allSaved([Promise.reject(new Error('x')), pending]).then(
+      (ok) => {
+        settled = true;
+        return ok;
+      }
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    finish();
+    expect(await result).toBe(false);
   });
 });

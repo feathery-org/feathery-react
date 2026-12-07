@@ -205,3 +205,10 @@ export function getNextEditableCell(
 
   return { rowIndex: rowIndices[pos], colIndex };
 }
+
+// Waits for every save to settle, so nothing reads answers while one is still
+// in flight, and reports whether all of them went through.
+export const allSaved = (saves: Promise<unknown>[]) =>
+  Promise.allSettled(saves).then((results) =>
+    results.every((result) => result.status === 'fulfilled')
+  );
