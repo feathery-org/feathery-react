@@ -139,8 +139,130 @@ export function setShapeGeometry(
 }
 
 export interface PictureCrop {
-  clipGeometry: 'rect' | 'ellipse';
+  clipGeometry: 'rect' | 'ellipse' | 'roundRect';
   cropPct: { left: number; top: number; right: number; bottom: number };
+}
+
+export type PictureFitMode = 'fill' | 'fit';
+export type PictureCornerRadiusPreset =
+  | 'none'
+  | 'sm'
+  | 'md'
+  | 'lg'
+  | 'pill'
+  | 'circle';
+
+export interface ImageDimensions {
+  width: number;
+  height: number;
+}
+
+export interface ReplaceImageOptions {
+  fitMode?: PictureFitMode;
+  naturalSize?: ImageDimensions;
+  altText?: string;
+}
+
+const CORNER_RADIUS_ADJ: Record<
+  Exclude<PictureCornerRadiusPreset, 'none' | 'circle'>,
+  number
+> = {
+  sm: 6000,
+  md: 12000,
+  lg: 22000,
+  pill: 50000
+};
+
+function imageMimeAndExt(ext: string): { ext: string; mime: string } {
+  const normalized = ext
+    .toLowerCase()
+    .replace(/^\./, '')
+    .replace('jpeg', 'jpg');
+  if (normalized === 'jpg') return { ext: 'jpg', mime: 'image/jpeg' };
+  if (normalized === 'gif') return { ext: 'gif', mime: 'image/gif' };
+  if (normalized === 'webp') return { ext: 'webp', mime: 'image/webp' };
+  if (normalized === 'svg') return { ext: 'svg', mime: 'image/svg+xml' };
+  return { ext: 'png', mime: 'image/png' };
+}
+
+/** Place `a:prstGeom` directly after `a:xfrm` in `p:spPr` (ECMA-376 order) and drop any `a:custGeom`. */
+function ensurePresetGeometry(spPr: ONode, prst: string): ONode {
+  const kids = childrenOf(spPr);
+  for (let i = kids.length - 1; i >= 0; i--) {
+    if (tagOf(kids[i]) === 'a:custGeom') kids.splice(i, 1);
+  }
+  let geometry = child(spPr, 'a:prstGeom');
+  if (!geometry) {
+    geometry = el('a:prstGeom', { prst }, [el('a:avLst')]);
+    const xfrmIdx = kids.findIndex((node) => tagOf(node) === 'a:xfrm');
+    kids.splice(xfrmIdx < 0 ? 0 : xfrmIdx + 1, 0, geometry);
+  } else {
+    setAttr(geometry, 'prst', prst);
+  }
+  return geometry;
+}
+
+function setGeometryAdjustments(
+  geometry: ONode,
+  geomAdj?: Record<string, number>
+): void {
+  const kids = childrenOf(geometry);
+  let avLst = child(geometry, 'a:avLst');
+  if (!avLst) {
+    avLst = el('a:avLst');
+    kids.push(avLst);
+  }
+  const guides = geomAdj
+    ? Object.entries(geomAdj).map(([name, val]) =>
+        el('a:gd', { name, fmla: `val ${Math.round(val)}` })
+      )
+    : [];
+  childrenOf(avLst).splice(0, childrenOf(avLst).length, ...guides);
+}
+
+/** Compute centered cover-crop `a:srcRect` (1/100000 fractions) so an image fills `box` without distortion. */
+export function computeCoverSrcRect(
+  naturalSize: ImageDimensions,
+  box: { cx: number; cy: number }
+): { l: number; t: number; r: number; b: number } {
+  if (
+    naturalSize.width <= 0 ||
+    naturalSize.height <= 0 ||
+    box.cx <= 0 ||
+    box.cy <= 0
+  ) {
+    return { l: 0, t: 0, r: 0, b: 0 };
+  }
+  const imgAr = naturalSize.width / naturalSize.height;
+  const boxAr = box.cx / box.cy;
+  if (Math.abs(imgAr - boxAr) / Math.max(imgAr, boxAr) < 0.002) {
+    return { l: 0, t: 0, r: 0, b: 0 };
+  }
+  if (imgAr > boxAr) {
+    const cropEach = Math.min(0.495, Math.max(0, (1 - boxAr / imgAr) / 2));
+    const val = Math.round(cropEach * 100000);
+    return { l: val, t: 0, r: val, b: 0 };
+  }
+  const cropEach = Math.min(0.495, Math.max(0, (1 - imgAr / boxAr) / 2));
+  const val = Math.round(cropEach * 100000);
+  return { l: 0, t: val, r: 0, b: val };
+}
+
+function writePictureSrcRect(
+  blipFill: ONode,
+  rect: { l: number; t: number; r: number; b: number }
+): void {
+  let srcRect = child(blipFill, 'a:srcRect');
+  if (!srcRect) {
+    srcRect = el('a:srcRect');
+    const kids = childrenOf(blipFill);
+    const blipIndex = kids.findIndex((node) => tagOf(node) === 'a:blip');
+    kids.splice(blipIndex < 0 ? 0 : blipIndex + 1, 0, srcRect);
+  }
+  setAttr(srcRect, 'l', String(Math.max(0, Math.round(rect.l))));
+  setAttr(srcRect, 't', String(Math.max(0, Math.round(rect.t))));
+  setAttr(srcRect, 'r', String(Math.max(0, Math.round(rect.r))));
+  setAttr(srcRect, 'b', String(Math.max(0, Math.round(rect.b))));
 }
 
 export function readPictureCrop(shape: Shape): PictureCrop {
@@ -149,7 +271,12 @@ export function readPictureCrop(shape: Shape): PictureCrop {
   const pct = (name: string) =>
     Number(srcRect && getAttr(srcRect, name)) / 1000 || 0;
   return {
-    clipGeometry: shape.geom === 'ellipse' ? 'ellipse' : 'rect',
+    clipGeometry:
+      shape.geom === 'ellipse'
+        ? 'ellipse'
+        : shape.geom === 'roundRect'
+        ? 'roundRect'
+        : 'rect',
     cropPct: {
       left: pct('l'),
       top: pct('t'),
@@ -159,7 +286,7 @@ export function readPictureCrop(shape: Shape): PictureCrop {
   };
 }
 
-/** Update a picture's OOXML source crop and rectangular/ellipse clipping geometry. */
+/** Update a picture's OOXML source crop and clipping geometry. */
 export function setPictureCrop(
   deck: Deck,
   slide: Slide,
@@ -186,25 +313,220 @@ export function setPictureCrop(
 
   const spPr = shape.spPr || ensureChild(shape.node, 'p:spPr');
   shape.spPr = spPr;
-  let geometry = child(spPr, 'a:prstGeom');
-  if (!geometry) {
-    geometry = el('a:prstGeom', { prst: crop.clipGeometry }, [el('a:avLst')]);
-    childrenOf(spPr).push(geometry);
+  const geometry = ensurePresetGeometry(spPr, crop.clipGeometry);
+  if (crop.clipGeometry !== 'roundRect') {
+    setGeometryAdjustments(geometry, undefined);
+    shape.geomAdj = undefined;
   }
-  setAttr(geometry, 'prst', crop.clipGeometry);
   shape.geom = crop.clipGeometry;
 
   const blipFill = ensureChild(shape.node, 'p:blipFill');
-  let srcRect = child(blipFill, 'a:srcRect');
-  if (!srcRect) {
-    srcRect = el('a:srcRect');
-    const kids = childrenOf(blipFill);
-    const blipIndex = kids.findIndex((node) => tagOf(node) === 'a:blip');
-    kids.splice(blipIndex < 0 ? 0 : blipIndex + 1, 0, srcRect);
+  writePictureSrcRect(blipFill, {
+    l: left * 1000,
+    t: top * 1000,
+    r: right * 1000,
+    b: bottom * 1000
+  });
+  markDirty(deck, slide);
+}
+
+export function readPictureFitMode(shape: Shape): PictureFitMode {
+  const { left, top, right, bottom } = readPictureCrop(shape).cropPct;
+  return left > 0 || top > 0 || right > 0 || bottom > 0 ? 'fill' : 'fit';
+}
+
+export function setPictureFitMode(
+  deck: Deck,
+  slide: Slide,
+  shape: Shape,
+  mode: PictureFitMode,
+  naturalSize?: ImageDimensions
+): void {
+  if (shape.type !== 'pic' || !shape.xfrm) return;
+  const blipFill = ensureChild(shape.node, 'p:blipFill');
+  if (mode === 'fill') {
+    const rect = naturalSize
+      ? computeCoverSrcRect(naturalSize, shape.xfrm)
+      : { l: 0, t: 0, r: 0, b: 0 };
+    writePictureSrcRect(blipFill, rect);
+    markDirty(deck, slide);
+    return;
   }
-  const values = { l: left, t: top, r: right, b: bottom };
-  for (const [name, value] of Object.entries(values))
-    setAttr(srcRect, name, String(Math.round(value * 1000)));
+  // Fit mode: clear source crop so the entire image is visible and fit cx/cy
+  // centered inside the current frame to match the natural aspect ratio with
+  // zero distortion in PowerPoint.
+  writePictureSrcRect(blipFill, { l: 0, t: 0, r: 0, b: 0 });
+  if (
+    naturalSize &&
+    naturalSize.width > 0 &&
+    naturalSize.height > 0 &&
+    shape.xfrm.cx > 0 &&
+    shape.xfrm.cy > 0
+  ) {
+    const imgAr = naturalSize.width / naturalSize.height;
+    const boxAr = shape.xfrm.cx / shape.xfrm.cy;
+    if (Math.abs(imgAr - boxAr) / Math.max(imgAr, boxAr) >= 0.002) {
+      let nextCx = shape.xfrm.cx;
+      let nextCy = shape.xfrm.cy;
+      if (imgAr > boxAr) {
+        nextCy = Math.max(1, Math.round(shape.xfrm.cx / imgAr));
+      } else {
+        nextCx = Math.max(1, Math.round(shape.xfrm.cy * imgAr));
+      }
+      const nextX = Math.round(shape.xfrm.x + (shape.xfrm.cx - nextCx) / 2);
+      const nextY = Math.round(shape.xfrm.y + (shape.xfrm.cy - nextCy) / 2);
+      setShapeGeometry(deck, slide, shape, {
+        x: nextX,
+        y: nextY,
+        cx: nextCx,
+        cy: nextCy
+      });
+      return;
+    }
+  }
+  markDirty(deck, slide);
+}
+
+export function readPictureCornerRadius(
+  shape: Shape
+): PictureCornerRadiusPreset {
+  if (shape.geom === 'ellipse' || shape.geom === 'circle') return 'circle';
+  if (shape.geom === 'roundRect') {
+    const adj = shape.geomAdj?.adj ?? 16667;
+    if (adj <= 0) return 'none';
+    if (adj <= 8000) return 'sm';
+    if (adj <= 17000) return 'md';
+    if (adj <= 35000) return 'lg';
+    return 'pill';
+  }
+  return 'none';
+}
+
+export function setPictureCornerRadius(
+  deck: Deck,
+  slide: Slide,
+  shape: Shape,
+  preset: PictureCornerRadiusPreset
+): void {
+  if (shape.type !== 'pic') return;
+  const spPr = shape.spPr || ensureChild(shape.node, 'p:spPr');
+  shape.spPr = spPr;
+  if (preset === 'none') {
+    const geometry = ensurePresetGeometry(spPr, 'rect');
+    setGeometryAdjustments(geometry, undefined);
+    shape.geom = 'rect';
+    shape.geomAdj = undefined;
+  } else if (preset === 'circle') {
+    const geometry = ensurePresetGeometry(spPr, 'ellipse');
+    setGeometryAdjustments(geometry, undefined);
+    shape.geom = 'ellipse';
+    shape.geomAdj = undefined;
+  } else {
+    const adj = CORNER_RADIUS_ADJ[preset];
+    const geometry = ensurePresetGeometry(spPr, 'roundRect');
+    setGeometryAdjustments(geometry, { adj });
+    shape.geom = 'roundRect';
+    shape.geomAdj = { adj };
+  }
+  markDirty(deck, slide);
+}
+
+export function readPictureAltText(shape: Shape): string {
+  const cNvPr = descendant(shape.node, 'p:cNvPr');
+  return (cNvPr && getAttr(cNvPr, 'descr')) || '';
+}
+
+export function setPictureAltText(
+  deck: Deck,
+  slide: Slide,
+  shape: Shape,
+  altText: string
+): void {
+  if (shape.type !== 'pic') return;
+  const cNvPr = descendant(shape.node, 'p:cNvPr');
+  if (!cNvPr) return;
+  const trimmed = altText.trim();
+  if (trimmed) setAttr(cNvPr, 'descr', trimmed);
+  else removeAttr(cNvPr, 'descr');
+  markDirty(deck, slide);
+}
+
+/**
+ * Replace an existing picture's embedded media part & relationship while
+ * preserving its exact frame (x/y/cx/cy/rot) and corner mask. Defaults to
+ * `fitMode: 'fill'` (centered cover crop) so replaced images never stretch.
+ */
+export function replaceImage(
+  deck: Deck,
+  slide: Slide,
+  shape: Shape,
+  bytes: Uint8Array,
+  ext: string,
+  options: ReplaceImageOptions = {}
+): void {
+  if (shape.type !== 'pic') return;
+  const pkg = deck.pkg;
+  const { ext: e, mime: ct } = imageMimeAndExt(ext);
+  const mediaPath = pkg.nextMediaPath(e);
+  pkg.setBinaryPart(mediaPath, bytes);
+  pkg.ensureDefaultContentType(e, ct);
+  const rid = pkg.addRelationship(
+    slide.path,
+    IMAGE_REL,
+    `../media/${mediaPath.split('/').pop()}`
+  );
+
+  const blipFill = ensureChild(shape.node, 'p:blipFill');
+  const bfKids = childrenOf(blipFill);
+  let blip = child(blipFill, 'a:blip');
+  if (!blip) {
+    blip = el('a:blip', { 'r:embed': rid });
+    bfKids.unshift(blip);
+  } else {
+    setAttr(blip, 'r:embed', rid);
+    removeAttr(blip, 'r:link');
+    // Remove any embedded SVG blip extension so the replacement raster/image displays.
+    const blipKids = childrenOf(blip);
+    for (let i = blipKids.length - 1; i >= 0; i--) {
+      if (
+        tagOf(blipKids[i]) === 'a:extLst' &&
+        descendant(blipKids[i], 'asvg:svgBlip')
+      ) {
+        blipKids.splice(i, 1);
+      }
+    }
+  }
+  // Ensure stretch fill (and drop tile if present) in strict OOXML order.
+  for (let i = bfKids.length - 1; i >= 0; i--) {
+    if (tagOf(bfKids[i]) === 'a:tile') bfKids.splice(i, 1);
+  }
+  if (!child(blipFill, 'a:stretch')) {
+    bfKids.push(el('a:stretch', undefined, [el('a:fillRect')]));
+  }
+
+  const fitMode = options.fitMode ?? 'fill';
+  if (fitMode === 'fit') {
+    setPictureFitMode(deck, slide, shape, 'fit', options.naturalSize);
+  } else {
+    const rect =
+      options.naturalSize && shape.xfrm
+        ? computeCoverSrcRect(options.naturalSize, shape.xfrm)
+        : { l: 0, t: 0, r: 0, b: 0 };
+    writePictureSrcRect(blipFill, rect);
+  }
+
+  if (options.altText !== undefined) {
+    setPictureAltText(deck, slide, shape, options.altText);
+  }
+
+  const url =
+    typeof URL !== 'undefined' && URL.createObjectURL
+      ? trackObjectUrl(
+          deck.pkg,
+          URL.createObjectURL(new Blob([bytes as BlobPart], { type: ct }))
+        )
+      : undefined;
+  shape.imageSrc = url;
   markDirty(deck, slide);
 }
 
@@ -1034,21 +1356,13 @@ export function insertImage(
   cy: number
 ): Shape {
   const pkg = deck.pkg;
-  const e = ext.toLowerCase().replace('jpeg', 'jpg');
-  const ct =
-    e === 'jpg'
-      ? 'image/jpeg'
-      : e === 'gif'
-      ? 'image/gif'
-      : e === 'svg'
-      ? 'image/svg+xml'
-      : 'image/png';
+  const { ext: e, mime: ct } = imageMimeAndExt(ext);
   const mediaPath = pkg.nextMediaPath(e);
   pkg.setBinaryPart(mediaPath, bytes);
   pkg.ensureDefaultContentType(e, ct);
   const rid = pkg.addRelationship(
     slide.path,
-    'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image',
+    IMAGE_REL,
     `../media/${mediaPath.split('/').pop()}`
   );
   const id = nextShapeId(slide);

@@ -117,6 +117,9 @@ export interface ShapeJSON {
   picture?: {
     cropPct: { left: number; top: number; right: number; bottom: number };
     clipGeometry: string;
+    geomAdj?: Record<string, number>;
+    relId?: string;
+    altText?: string;
     opacityPct?: number;
   };
   table?: TableJSON;
@@ -428,7 +431,9 @@ function shapeJSON(s: Shape, deck: Deck): ShapeJSON {
       s.type === 'pic'
         ? (() => {
             const blipFill = child(s.node, 'p:blipFill');
+            const blip = blipFill && child(blipFill, 'a:blip');
             const crop = blipFill && child(blipFill, 'a:srcRect');
+            const cNvPr = descendant(s.node, 'p:cNvPr');
             const pct = (name: string) =>
               Number(crop && getAttr(crop, name)) / 1000 || 0;
             const alphaMod = blipFill && descendant(blipFill, 'a:alphaModFix');
@@ -440,6 +445,9 @@ function shapeJSON(s: Shape, deck: Deck): ShapeJSON {
                 bottom: pct('b')
               },
               clipGeometry: s.geom || 'rect',
+              geomAdj: s.geomAdj,
+              relId: blip ? getAttr(blip, 'r:embed') : undefined,
+              altText: cNvPr ? getAttr(cNvPr, 'descr') : undefined,
               opacityPct: alphaMod
                 ? Number(getAttr(alphaMod, 'amt')) / 1000
                 : undefined
