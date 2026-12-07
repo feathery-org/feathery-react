@@ -4201,8 +4201,8 @@ function Form({
       // would act on the previous answers.
       if (waits)
         saved ??= allSaved([
-          client.flushCustomFields(),
-          defaultClient.flushCustomFields()
+          client.flushCustomFields(true, true),
+          defaultClient.flushCustomFields(true, true)
         ]).then((ok) => ok || TABLE_SAVE_FAILED);
       const logic = runUserLogic(
         'change',
