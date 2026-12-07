@@ -304,6 +304,24 @@ describe('fieldCellRules with the form fields', () => {
     ['notes', { type: 'text_field', metadata: {} }]
   ]);
 
+  test("borrowed options do not replace a typed column's own rule", () => {
+    const borrowing = (field_key: string, field_type = 'servar') => ({
+      field_key,
+      name: field_key,
+      field_type,
+      options_field_key: 'tier'
+    });
+    const rules = fieldCellRules(
+      [borrowing('age'), borrowing('notes'), borrowing('plan', 'hidden')],
+      servars
+    );
+    // A number column keeps its number check: the server rejects "Gold".
+    expect(rules.age).toEqual({ label: 'age', type: 'number' });
+    // Free text and hidden-field columns take the borrowed list.
+    expect(rules.notes.options).toEqual(['Gold', 'Silver']);
+    expect(rules.plan.options).toEqual(['Gold', 'Silver']);
+  });
+
   test('single-choice fields give their column the option list', () => {
     const rules = fieldCellRules(
       [column('status', 'Status'), column('tier', 'Tier')],

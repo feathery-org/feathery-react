@@ -5,6 +5,11 @@ import { fieldRowDefaults } from './rowDefaults';
 
 export type CellsEditOptions = {
   /**
+   * False when the caller reports the written cells itself, once other
+   * pending work (row deletions) has settled their final rows.
+   */
+  notify?: boolean;
+  /**
    * Submit every column's array, not just the edited ones. Set when the edit
    * commits a provisional row: its default cells sit only in local field
    * values until then, and a partial submit would leave them unsaved (and
@@ -188,7 +193,7 @@ export function useTableMutations({
       onMutate();
       // Only the cells the user wrote: the untouched columns a provisional
       // row submits alongside them did not change.
-      if (!editMode) onCellsChange?.(writes);
+      if (!editMode && options?.notify !== false) onCellsChange?.(writes);
     },
     [
       columns,

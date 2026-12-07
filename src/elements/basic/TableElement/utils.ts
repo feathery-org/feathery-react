@@ -132,6 +132,26 @@ export function editedRowsByColumn(
 }
 
 /**
+ * Cell writes as they sit once `deletedRows` are gone: a write to a deleted
+ * row is dropped, and each remaining write moves up by the deleted rows above
+ * it. Both use the stored row indices from before the deletions.
+ */
+export function writesAfterRowDeletes<T extends { rowIndex: number }>(
+  writes: T[],
+  deletedRows: number[]
+): T[] {
+  const deleted = new Set(deletedRows);
+  return writes
+    .filter(({ rowIndex }) => !deleted.has(rowIndex))
+    .map((write) => ({
+      ...write,
+      rowIndex:
+        write.rowIndex -
+        deletedRows.filter((row) => row < write.rowIndex).length
+    }));
+}
+
+/**
  * The change-rule triggers for a set of cell writes: one per edited column,
  * carrying the field, the table and every stored row that changed.
  */

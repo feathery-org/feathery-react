@@ -4175,12 +4175,28 @@ function Form({
     writes: Array<{ fieldKey: string; rowIndex: number }>
   ) => {
     if (!eventHasUserLogic('change')) return;
+    // The table saves its cells through the debounced custom submit. A
+    // server-side rule reads saved answers, so it waits for that save;
+    // client-side rules read the values already in place and run at once.
+    const saved = (logicRules ?? []).some(
+      (rule: any) => rule.trigger_event === 'change' && rule.server_side
+    )
+      ? Promise.all([
+          client.flushCustomFields(),
+          defaultClient.flushCustomFields()
+        ])
+      : undefined;
     tableChangeTriggers(table.id, writes, servarByKey).forEach((trigger) => {
-      const logic = runUserLogic('change', () => ({
-        trigger,
-        integrationData: {},
-        valueRepeatIndex: null
-      }));
+      const logic = runUserLogic(
+        'change',
+        () => ({
+          trigger,
+          integrationData: {},
+          valueRepeatIndex: null
+        }),
+        undefined,
+        saved
+      );
       callbackRef.current.addCallback(logic);
     });
   };

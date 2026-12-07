@@ -25,7 +25,7 @@ import { Pagination } from './Pagination';
 import { ActionButtons, UnverifyIcon } from './Actions';
 import { EmptyState } from './EmptyState';
 import { EditableCell } from './EditableCell';
-import { getNextEditableCell } from './utils';
+import { getNextEditableCell, writesAfterRowDeletes } from './utils';
 import { DeleteConfirm } from './DeleteConfirm';
 import { useTableData } from './useTableData';
 import { useTableMutations } from './useTableMutations';
@@ -748,16 +748,29 @@ function TableElement({
     // deletion already submits every column.
     if (writes.length)
       handleCellsEdit(writes, {
-        submitAllColumns: pendingAddRowsRef.current.size > 0
+        submitAllColumns: pendingAddRowsRef.current.size > 0,
+        // With rows being deleted too, the change is reported below, by the
+        // rows the edits end up on.
+        notify: !deletedRows.length
       });
     if (deletedRows.length) {
       bumpRowIdentity();
       deletedRows.forEach((rowIndex) => handleDeleteRow(rowIndex));
+      const kept = writesAfterRowDeletes(writes, deletedRows);
+      if (kept.length && !isHub && !editMode) onCellsChangeStable(kept);
     }
     // Nothing is provisional any more (a Hub row still without an entry is
     // tracked by the Hub source itself).
     setPendingAddRows(new Set());
-  }, [pendingEdits, handleCellsEdit, handleDeleteRow, bumpRowIdentity]);
+  }, [
+    pendingEdits,
+    handleCellsEdit,
+    handleDeleteRow,
+    bumpRowIdentity,
+    onCellsChangeStable,
+    isHub,
+    editMode
+  ]);
 
   // Discarding also drops the undo history: its entries describe edits that
   // no longer exist, and undoing one would re-record the pre-edit value as a

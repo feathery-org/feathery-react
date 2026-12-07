@@ -221,6 +221,22 @@ describe('unsaved changes bar', () => {
     ]);
   });
 
+  test('Save with a deleted row reports edits by the rows they end up on', async () => {
+    const onCellsChange = jest.fn();
+    renderTable({}, { onCellsChange });
+    editCell('bob@test.com', 'robert@test.com');
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Select row 1' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete row 1' }));
+
+    fireEvent.click(saveButton());
+
+    // Bob was stored row 1 and is row 0 once Alice is gone.
+    await waitFor(() => expect(onCellsChange).toHaveBeenCalledTimes(1));
+    expect(onCellsChange).toHaveBeenCalledWith([
+      { fieldKey: 'email_key', rowIndex: 0, value: 'robert@test.com' }
+    ]);
+  });
+
   test('a rule rewriting another column keeps the unsaved edits', () => {
     const element = {
       id: 'table1',

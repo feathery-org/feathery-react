@@ -451,10 +451,14 @@ export function fieldCellRules(
     const servar = servarByKey?.get(column.field_key);
     const fieldType = servar?.type ?? column.field_type ?? '';
     const type = FIELD_TYPES[fieldType];
+    // Borrowed options replace the column's own check with a text choice, so
+    // they apply only where the column's field stores any text. A number or
+    // email column keeps its own rule: the server would reject "Gold" there.
+    const borrows =
+      !!column.options_field_key &&
+      (!servar || TEXT_OR_CHOICE_TYPES.has(servar.type));
     const options = choiceOptions(
-      column.options_field_key
-        ? servarByKey?.get(column.options_field_key)
-        : servar
+      borrows ? servarByKey?.get(column.options_field_key as string) : servar
     );
     if (options.length)
       rules[column.field_key] = { label: column.name, type: 'text', options };
@@ -468,6 +472,15 @@ export function fieldCellRules(
 // ponytail: cells show option values, not option_labels; map labels in the
 // menu if a form needs them to differ.
 const SINGLE_CHOICE_TYPES = new Set(['dropdown', 'select']);
+
+// Column fields that can take another field's options: free text, or a single
+// choice whose own list the borrowed one replaces.
+const TEXT_OR_CHOICE_TYPES = new Set([
+  'text_field',
+  'text_area',
+  'dropdown',
+  'select'
+]);
 
 // The menu adds its own blank row for clearing a cell, so a blank option the
 // field lists for the same purpose is dropped rather than shown twice.

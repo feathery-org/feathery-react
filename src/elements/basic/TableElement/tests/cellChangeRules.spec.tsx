@@ -2,7 +2,11 @@ import React from 'react';
 import { act, render, screen, fireEvent } from '@testing-library/react';
 import TableElement from '../index';
 import { fieldValues } from '../../../../utils/init';
-import { editedRowsByColumn, tableChangeTriggers } from '../utils';
+import {
+  editedRowsByColumn,
+  tableChangeTriggers,
+  writesAfterRowDeletes
+} from '../utils';
 
 const COLUMNS = [
   { name: 'Plan', field_id: 'f1', field_type: 'hidden', field_key: 'plans' },
@@ -170,5 +174,30 @@ describe('tableChangeTriggers', () => {
         type: 'table'
       }
     ]);
+  });
+});
+
+describe('writesAfterRowDeletes', () => {
+  test('moves each write up by the deleted rows above it', () => {
+    expect(
+      writesAfterRowDeletes(
+        [
+          { fieldKey: 'a', rowIndex: 0 },
+          { fieldKey: 'a', rowIndex: 2 },
+          { fieldKey: 'b', rowIndex: 5 }
+        ],
+        [4, 1]
+      )
+    ).toEqual([
+      { fieldKey: 'a', rowIndex: 0 },
+      { fieldKey: 'a', rowIndex: 1 },
+      { fieldKey: 'b', rowIndex: 3 }
+    ]);
+  });
+
+  test('drops a write to a row that was deleted', () => {
+    expect(
+      writesAfterRowDeletes([{ fieldKey: 'a', rowIndex: 1 }], [1])
+    ).toEqual([]);
   });
 });
