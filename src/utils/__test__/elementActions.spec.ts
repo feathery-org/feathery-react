@@ -119,6 +119,25 @@ describe('canRunAction', () => {
       ).toBe(true);
     });
 
+    it('matches a rule bound to the table whose cell was edited', () => {
+      const cellEdit = {
+        trigger: {
+          id: 'hidden_plan_types',
+          _servarId: undefined,
+          _elementId: 'table-1',
+          repeatIndex: 2,
+          rowIndices: [2],
+          type: 'table'
+        }
+      };
+      expect(
+        canRunAction(changeRule(['table-1']), STEP_ID, cellEdit, undefined)
+      ).toBe(true);
+      expect(
+        canRunAction(changeRule(['table-2']), STEP_ID, cellEdit, undefined)
+      ).toBe(false);
+    });
+
     it('does not match a servar that did not change', () => {
       expect(
         canRunAction(

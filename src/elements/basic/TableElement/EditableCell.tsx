@@ -3,6 +3,7 @@ import { featheryDoc } from '../../../utils/browser';
 import { stringifyWithNull } from '../../../utils/primitives';
 import {
   clickToEditStyle,
+  dropdownCellStyle,
   cellInputStyle,
   editableCellContentStyle,
   editableCellTextStyle,
@@ -10,6 +11,7 @@ import {
   editingCellInputStyle,
   editingCellSizerStyle
 } from './styles';
+import { cellChipChevronStyle } from './spreadsheet/styles';
 import { TABLE_CLASS } from './classNames';
 
 type EditableCellProps = {
@@ -21,6 +23,8 @@ type EditableCellProps = {
   onStartEdit: () => void;
   onStopEdit: () => void;
   onNavigate: (backward: boolean) => void;
+  /** When set, the cell is edited by picking one of these instead of typing. */
+  options?: string[];
 };
 
 export function EditableCell({
@@ -31,10 +35,12 @@ export function EditableCell({
   onEdit,
   onStartEdit,
   onStopEdit,
-  onNavigate
+  onNavigate,
+  options
 }: EditableCellProps) {
   const [editValue, setEditValue] = useState('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const selectRef = useRef<HTMLSelectElement>(null);
   const shouldSaveRef = useRef(true);
   // Suppresses the blur that fires when focus moves to the next cell during Tab
   // navigation, so it does not re-save or clear the freshly-set editing cell.
@@ -50,7 +56,19 @@ export function EditableCell({
   prevEditingRef.current = isEditing;
 
   useEffect(() => {
-    if (isEditing && inputRef.current) {
+    if (!isEditing) return;
+    if (selectRef.current) {
+      selectRef.current.focus();
+      // Open the list on the same click that started the edit. Older browsers
+      // lack showPicker, and it throws without a user gesture (keyboard entry);
+      // either way the focused select still opens on the next key or click.
+      try {
+        selectRef.current.showPicker?.();
+      } catch {
+        // focused and closed is a fine fallback
+      }
+    }
+    if (inputRef.current) {
       inputRef.current.focus();
       inputRef.current.select();
     }
@@ -60,7 +78,8 @@ export function EditableCell({
     // Force any other cell that is mid-edit to commit and close via its own
     // blur handler before opening this one. Clicking a cell's (non-focusable)
     const active = featheryDoc().activeElement as HTMLElement | null;
-    if (active && active !== inputRef.current) active.blur();
+    if (active && active !== inputRef.current && active !== selectRef.current)
+      active.blur();
     onStartEdit();
   };
 
@@ -96,6 +115,51 @@ export function EditableCell({
     }
   };
 
+  if (isEditing && options?.length) {
+    // A stored value that has since left the list still has to show.
+    const choices = options.includes(displayValue)
+      ? options
+      : [displayValue, ...options];
+    return (
+      <div className={TABLE_CLASS.editableCell} css={editingCellContentStyle}>
+        <select
+          ref={selectRef}
+          value={displayValue}
+          // A pick is the whole edit, so it commits at once.
+          onChange={(e) => {
+            if (e.target.value !== displayValue)
+              onEdit(fieldKey, rowIndex, e.target.value);
+            onStopEdit();
+          }}
+          onBlur={() => {
+            if (skipBlurRef.current) skipBlurRef.current = false;
+            else onStopEdit();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              onStopEdit();
+            } else if (e.key === 'Tab') {
+              e.preventDefault();
+              skipBlurRef.current = true;
+              onNavigate(e.shiftKey);
+            }
+          }}
+          className={TABLE_CLASS.cellInput}
+          css={cellInputStyle}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {!isEmpty && <option value='' />}
+          {choices.map((choice) => (
+            <option key={choice} value={choice}>
+              {choice}
+            </option>
+          ))}
+        </select>
+      </div>
+    );
+  }
+
   if (isEditing) {
     return (
       <div className={TABLE_CLASS.editableCell} css={editingCellContentStyle}>
@@ -110,6 +174,30 @@ export function EditableCell({
           css={{ ...cellInputStyle, ...editingCellInputStyle }}
           onClick={(e) => e.stopPropagation()}
         />
+      </div>
+    );
+  }
+
+  if (options?.length) {
+    // The same chevron a spreadsheet-mode dropdown cell carries, so a pick-list
+    // column reads as one before it is clicked.
+    return (
+      <div
+        role='button'
+        aria-haspopup='listbox'
+        className={`${TABLE_CLASS.editableCell} ${TABLE_CLASS.cellDropdown}`}
+        css={dropdownCellStyle}
+        onClick={startEditing}
+      >
+        <span
+          css={{
+            ...editableCellTextStyle,
+            ...(isEmpty ? clickToEditStyle : {})
+          }}
+        >
+          {isEmpty ? 'Select' : displayValue}
+        </span>
+        <span aria-hidden css={cellChipChevronStyle} />
       </div>
     );
   }

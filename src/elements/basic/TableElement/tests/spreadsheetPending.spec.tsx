@@ -205,6 +205,61 @@ describe('unsaved changes bar', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
+  test('Save tells the form which cells changed, and not before', async () => {
+    const onCellsChange = jest.fn();
+    renderTable({}, { onCellsChange });
+    editCell('Alice', 'Alicia');
+    editCell('bob@test.com', 'robert@test.com');
+    expect(onCellsChange).not.toHaveBeenCalled();
+
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(onCellsChange).toHaveBeenCalledTimes(1));
+    expect(onCellsChange).toHaveBeenCalledWith([
+      { fieldKey: 'name_key', rowIndex: 0, value: 'Alicia' },
+      { fieldKey: 'email_key', rowIndex: 1, value: 'robert@test.com' }
+    ]);
+  });
+
+  test('a rule rewriting another column keeps the unsaved edits', () => {
+    const element = {
+      id: 'table1',
+      styles: {},
+      properties: {
+        columns: COLUMNS,
+        actions: [],
+        search: false,
+        sort: false,
+        pagination: 0,
+        transpose: false,
+        display_mode: 'spreadsheet',
+        enable_editing: true,
+        add_delete_rows: true
+      }
+    };
+    const table = () => (
+      <TableElement
+        element={element}
+        responsiveStyles={mockStyles()}
+        updateFieldValues={jest.fn()}
+        submitCustom={jest.fn()}
+      />
+    );
+    const view = render(table());
+    editCell('Alice', 'Alicia');
+    expect(status()).toHaveTextContent('1 unsaved change');
+
+    // A rule replaces the other column's array and the form re-renders.
+    act(() => {
+      (fieldValues as any).email_key = ['new@test.com', 'bob@test.com'];
+    });
+    view.rerender(table());
+
+    expect(screen.getByText('new@test.com')).toBeInTheDocument();
+    expect(screen.getByText('Alicia')).toBeInTheDocument();
+    expect(status()).toHaveTextContent('1 unsaved change');
+  });
+
   test('Save submits every column when rows were added, so their defaults are kept', () => {
     const submitCustom = jest.fn();
     renderTable(

@@ -126,7 +126,9 @@ function TableElement({
   submitCustom = () => {},
   editMode = false,
   buttonLoaders = {},
-  client
+  client,
+  servarByKey,
+  onCellsChange
 }: any) {
   const styles = useMemo(
     () => applyTableStyles(responsiveStyles),
@@ -238,6 +240,15 @@ function TableElement({
     externalFieldValues: isHub ? hub.hubFieldValues : undefined
   });
 
+  // The form hands over a new callback every render; the edit handlers must
+  // not change identity with it.
+  const onCellsChangeRef = useRef(onCellsChange);
+  onCellsChangeRef.current = onCellsChange;
+  const onCellsChangeStable = useCallback(
+    (writes: CellWrite[]) => onCellsChangeRef.current?.(writes),
+    []
+  );
+
   const fieldMutations = useTableMutations({
     columns: baseColumns,
     rowDefaults: element.properties?.row_defaults,
@@ -249,7 +260,8 @@ function TableElement({
     setCurrentPage,
     setSearchQuery,
     searchQuery,
-    onMutate
+    onMutate,
+    onCellsChange: onCellsChangeStable
   });
 
   // In Hub mode the writes go to the Data Hub instead of form field values.
@@ -280,13 +292,16 @@ function TableElement({
   const tableId = element?.id;
 
   const isSpreadsheet = wantsSpreadsheet;
-  const canEdit = enableEditing && !isTransposed && !(isHub && hub.loading);
-  const canAddRows = canEdit && enableAddDeleteRows;
+  // A flipped field-backed table edits like an upright one: each cell is still
+  // one (field, row) pair. A flipped Hub table stays read-only, and no flipped
+  // table adds or deletes rows, which would be adding or deleting its columns.
+  const canEdit = enableEditing && !(isHub && (isTransposed || hub.loading));
+  const canAddRows = canEdit && enableAddDeleteRows && !isTransposed;
   // The spreadsheet has its own trailing "add row" strip and a row-header
   // context menu, so the toolbar button would be a second way to do the same
   // thing.
   const showAddRow = canAddRows && !isSpreadsheet;
-  const canDeleteRows = canEdit && enableAddDeleteRows;
+  const canDeleteRows = canAddRows;
   const hasOverflowMenu = actions.length > 1;
   const showStandaloneDeleteColumn = canDeleteRows && !hasOverflowMenu;
   // Sending a Hub row back for review lives where delete does: in the
@@ -359,11 +374,13 @@ function TableElement({
           paginatedRowIndices,
           columns.length,
           { rowIndex, colIndex },
-          backward
+          backward,
+          // A flipped table's first column holds the field names.
+          isTransposed ? 1 : 0
         )
       );
     },
-    [paginatedRowIndices, columns.length]
+    [paginatedRowIndices, columns.length, isTransposed]
   );
   const handleCancelDelete = useCallback(() => setDeleteRowIndex(null), []);
   const deleteIconRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
@@ -559,8 +576,9 @@ function TableElement({
    * those are enforced when the step is submitted.
    */
   const cellRules = useMemo(
-    () => (isHub ? hub.cellRules : fieldCellRules(columns)),
-    [isHub, hub.cellRules, columns]
+    // The table's own columns, not the stand-ins a flipped table renders.
+    () => (isHub ? hub.cellRules : fieldCellRules(baseColumns, servarByKey)),
+    [isHub, hub.cellRules, baseColumns, servarByKey]
   );
 
   /**
@@ -883,7 +901,9 @@ function TableElement({
         ...(isColumnReadOnly(column.field_key) ? { readOnly: true } : {})
       })),
       rowCount: baseNumRows,
-      canEditCells: canEdit,
+      // Host and assistant writes go through the grid's (row, column) paths,
+      // which a flipped table does not have.
+      canEditCells: canEdit && !isTransposed,
       canAddRows,
       canDeleteRows,
       showsActions: !isSpreadsheet && actions.length > 0,
@@ -1455,7 +1475,8 @@ function TableElement({
                           handleTransposedSort(rowIndex);
                         } else if (
                           isTransposed &&
-                          originalRowIndex !== undefined
+                          originalRowIndex !== undefined &&
+                          !canEdit
                         ) {
                           e.stopPropagation();
                           const originalRowData: Record<string, any> = {};
@@ -1522,13 +1543,15 @@ function TableElement({
                               </span>
                             </div>
                           ) : canEdit &&
+                            !isFirstColInTranspose &&
                             !(
                               isHub && hub.readOnlyKeys.has(column.field_key)
                             ) ? (
                             <EditableCell
                               value={cellValue}
-                              fieldKey={column.field_key}
-                              rowIndex={rowIndex}
+                              fieldKey={cellFieldKey}
+                              rowIndex={originalRowIndex ?? rowIndex}
+                              options={cellRules[cellFieldKey]?.options}
                               isEditing={
                                 editingCell?.rowIndex === rowIndex &&
                                 editingCell?.colIndex === colIndex

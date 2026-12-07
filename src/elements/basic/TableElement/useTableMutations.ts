@@ -25,6 +25,8 @@ type UseTableMutationsProps = {
   setSearchQuery: (query: string) => void;
   searchQuery: string;
   onMutate: () => void;
+  /** Told which cells an edit wrote, after the values are in place. */
+  onCellsChange?: (writes: CellWrite[]) => void;
 };
 
 type UseTableMutationsReturn = {
@@ -47,7 +49,8 @@ export function useTableMutations({
   setCurrentPage,
   setSearchQuery,
   searchQuery,
-  onMutate
+  onMutate,
+  onCellsChange
 }: UseTableMutationsProps): UseTableMutationsReturn {
   const editModeFieldValuesRef = useRef(editModeFieldValues);
   editModeFieldValuesRef.current = editModeFieldValues;
@@ -183,6 +186,9 @@ export function useTableMutations({
       updateFieldValues(updates);
       if (!editMode) submitCustom(updates);
       onMutate();
+      // Only the cells the user wrote: the untouched columns a provisional
+      // row submits alongside them did not change.
+      if (!editMode) onCellsChange?.(writes);
     },
     [
       columns,
@@ -190,7 +196,8 @@ export function useTableMutations({
       updateFieldValues,
       submitCustom,
       editMode,
-      onMutate
+      onMutate,
+      onCellsChange
     ]
   );
 

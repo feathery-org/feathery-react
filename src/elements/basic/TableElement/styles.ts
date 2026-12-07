@@ -430,6 +430,20 @@ export const editableCellContentStyle = {
   gap: '8px'
 } as const;
 
+// A pick-list cell at rest: outlined like the select it opens into, and with
+// that select's padding, so starting an edit does not shift the cell.
+export const dropdownCellStyle = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: '8px',
+  padding: '4px 8px',
+  border: `1px solid ${colors.gray300}`,
+  borderRadius: '4px',
+  boxSizing: 'border-box' as const,
+  cursor: 'pointer',
+  '&:hover': { borderColor: colors.gray400 }
+} as const;
+
 export const editableCellTextStyle = {
   flex: 1,
   minWidth: 0,

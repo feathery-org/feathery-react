@@ -113,6 +113,8 @@ export function canRunAction(
     // on every servar the event reports as changed, not just the primary one.
     const changedServarIds = [
       trigger._servarId ?? '',
+      // A table cell edit also matches rules bound to the table itself.
+      trigger._elementId ?? '',
       ...(trigger._relatedServarIds ?? [])
     ];
     if (changedServarIds.some((id) => logicRule.elements.includes(id)))
