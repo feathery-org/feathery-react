@@ -548,6 +548,69 @@ export function fitSlideZoom(
   );
 }
 
+export interface PasteboardMargins {
+  leftRatio: number;
+  rightRatio: number;
+  topRatio: number;
+  bottomRatio: number;
+  hasOffSlide: boolean;
+}
+
+/**
+ * Compute extra pasteboard space needed around [0, slideW] x [0, slideH] so
+ * off-slide scratchpad shapes (notes, callouts, parked tables) stay visible
+ * and scrollable around the slide canvas, matching PowerPoint / Google Slides.
+ */
+export function computePasteboardMargins(
+  slide: Deck['slides'][number] | undefined,
+  slideSize: { cx: number; cy: number } | undefined
+): PasteboardMargins {
+  if (!slide || !slideSize || slideSize.cx <= 0 || slideSize.cy <= 0) {
+    return {
+      leftRatio: 0,
+      rightRatio: 0,
+      topRatio: 0,
+      bottomRatio: 0,
+      hasOffSlide: false
+    };
+  }
+  const { cx: slideW, cy: slideH } = slideSize;
+  let minX = 0;
+  let minY = 0;
+  let maxX = slideW;
+  let maxY = slideH;
+  for (const shape of slide.shapes) {
+    const xf = shape.xfrm;
+    if (!xf) continue;
+    minX = Math.min(minX, xf.x);
+    minY = Math.min(minY, xf.y);
+    maxX = Math.max(maxX, xf.x + xf.cx);
+    maxY = Math.max(maxY, xf.y + xf.cy);
+  }
+  const rawLeft = Math.max(0, -minX / slideW);
+  const rawRight = Math.max(0, (maxX - slideW) / slideW);
+  const rawTop = Math.max(0, -minY / slideH);
+  const rawBottom = Math.max(0, (maxY - slideH) / slideH);
+  // Ignore tiny ~2% edge bleeds from full-bleed decorative shapes.
+  const BLEED_THRESHOLD = 0.02;
+  const BREATHING = 0.06;
+  const MAX_RATIO = 2.5;
+  const pad = (raw: number) =>
+    raw > BLEED_THRESHOLD ? Math.min(MAX_RATIO, raw + BREATHING) : 0;
+  const leftRatio = pad(rawLeft);
+  const rightRatio = pad(rawRight);
+  const topRatio = pad(rawTop);
+  const bottomRatio = pad(rawBottom);
+  return {
+    leftRatio,
+    rightRatio,
+    topRatio,
+    bottomRatio,
+    hasOffSlide:
+      leftRatio > 0 || rightRatio > 0 || topRatio > 0 || bottomRatio > 0
+  };
+}
+
 export function SvgSlide({
   readOnly = false,
   zoom = 100,
@@ -773,6 +836,10 @@ export function SvgSlide({
       host.replaceChildren(svg);
       mountedSlideRef.current = { deck, slide, svg };
     }
+    // Keep the stage SVG unclipped so off-slide scratchpad shapes remain
+    // visible and interactive on the pasteboard while thumbnails/exports
+    // (which call renderSlideSvg directly) stay clipped to slide bounds.
+    svg.style.overflow = 'visible';
     store.setSvgRoot(svg);
   }, [deck, slide, structureRev, renderRev]);
 
@@ -2345,6 +2412,34 @@ export function SvgSlide({
       </div>
     );
 
+  const pasteboard = computePasteboardMargins(slide, slideSize);
+  const aspectRatio =
+    slideSize && slideSize.cx > 0 ? slideSize.cy / slideSize.cx : 0.75;
+  const frameStyle: React.CSSProperties = {
+    ...styles.frame,
+    width: `${zoom}%`,
+    ...(pasteboard.hasOffSlide
+      ? {
+          marginLeft:
+            pasteboard.leftRatio > 0
+              ? `${+(pasteboard.leftRatio * zoom).toFixed(2)}%`
+              : 'auto',
+          marginRight:
+            pasteboard.rightRatio > 0
+              ? `${+(pasteboard.rightRatio * zoom).toFixed(2)}%`
+              : 'auto',
+          marginTop:
+            pasteboard.topRatio > 0
+              ? `${+(pasteboard.topRatio * zoom * aspectRatio).toFixed(2)}%`
+              : 0,
+          marginBottom:
+            pasteboard.bottomRatio > 0
+              ? `${+(pasteboard.bottomRatio * zoom * aspectRatio).toFixed(2)}%`
+              : 0
+        }
+      : {})
+  };
+
   return (
     <div
       ref={hostRef}
@@ -2356,7 +2451,12 @@ export function SvgSlide({
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
     >
-      <div ref={svgHostRef} style={{ ...styles.frame, width: `${zoom}%` }} />
+      <div
+        ref={svgHostRef}
+        data-slide-canvas
+        data-has-offslide={pasteboard.hasOffSlide ? 'true' : undefined}
+        style={frameStyle}
+      />
       {tableMenu && (
         <div
           data-overlay
@@ -2742,7 +2842,10 @@ export function SvgSlide({
                             top: `${imageTop}%`,
                             width: `${imageWidth}%`,
                             height: `${imageHeight}%`,
-                            clipPath: `inset(${top}% ${right}% ${bottom}% ${left}%)`,
+                            clipPath: `inset(${Math.max(0, top)}% ${Math.max(
+                              0,
+                              right
+                            )}% ${Math.max(0, bottom)}% ${Math.max(0, left)}%)`,
                             pointerEvents: 'none'
                           }}
                         />
@@ -3163,7 +3266,7 @@ const styles: Record<string, React.CSSProperties> = {
     // and auto margins center it while keeping the left edge reachable.
     flexShrink: 0,
     margin: '0 auto',
-    boxShadow: '0 2px 16px rgba(0,0,0,0.18)',
+    boxShadow: '0 2px 16px rgba(0,0,0,0.18), 0 0 0 1px rgba(15,23,42,0.12)',
     background: '#fff'
   },
   empty: {

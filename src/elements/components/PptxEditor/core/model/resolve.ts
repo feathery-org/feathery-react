@@ -20,7 +20,12 @@ import {
 } from '../opc/xml';
 import { szToPt } from './units';
 import { readBulletSize, readXfrm } from './read';
-import { readParagraphPr, type Spacing } from './textLayout';
+import {
+  readBodyProps,
+  readParagraphPr,
+  type BodyProps,
+  type Spacing
+} from './textLayout';
 import type { Deck, Slide, Shape, Bullet, Xfrm } from './types';
 
 /** "No index" sentinel some exporters emit on <p:ph idx>; treat as unset. */
@@ -34,6 +39,7 @@ export interface ResolvedRunDefaults {
   font?: string;
   bold?: boolean;
   italic?: boolean;
+  charSpacingPt?: number;
 }
 
 export interface ResolvedListProps {
@@ -90,6 +96,7 @@ function readLvlPr(pPr: ONode | undefined): ResolvedListProps | null {
   const defRPr = child(pPr, 'a:defRPr');
   if (defRPr) {
     const sz = getAttr(defRPr, 'sz');
+    const spc = getAttr(defRPr, 'spc');
     const latin = child(defRPr, 'a:latin');
     const solid = child(defRPr, 'a:solidFill');
     const srgb = solid && child(solid, 'a:srgbClr');
@@ -106,7 +113,8 @@ function readLvlPr(pPr: ONode | undefined): ResolvedListProps | null {
       italic:
         getAttr(defRPr, 'i') === undefined
           ? undefined
-          : getAttr(defRPr, 'i') === '1'
+          : getAttr(defRPr, 'i') === '1',
+      charSpacingPt: spc !== undefined ? Number(spc) / 100 : undefined
     };
   }
   return Object.keys(out).length ? out : null;
@@ -189,6 +197,54 @@ function masterPhType(type: string): string {
   if (type === 'title' || type === 'ctrTitle') return 'title';
   if (['sldNum', 'dt', 'ftr', 'hdr'].includes(type)) return type;
   return 'body';
+}
+
+/** Resolve a placeholder's inherited bodyPr (insets, anchor, wrap, autofit)
+ *  through slide -> layout placeholder -> master placeholder. */
+export function resolveBodyProps(
+  deck: Deck,
+  slide: Slide,
+  shape: Pick<Shape, 'node' | 'text'>
+): BodyProps {
+  const merged: BodyProps = {};
+  const mergeBody = (next: BodyProps) => {
+    if (merged.wrap === undefined && next.wrap !== undefined)
+      merged.wrap = next.wrap;
+    if (merged.anchor === undefined && next.anchor !== undefined)
+      merged.anchor = next.anchor;
+    if (merged.vertical === undefined && next.vertical !== undefined)
+      merged.vertical = next.vertical;
+    if (
+      merged.verticalOverflow === undefined &&
+      next.verticalOverflow !== undefined
+    )
+      merged.verticalOverflow = next.verticalOverflow;
+    if (merged.autofit === undefined && next.autofit !== undefined)
+      merged.autofit = next.autofit;
+    if (next.insetsEMU) {
+      merged.insetsEMU = {
+        l: merged.insetsEMU?.l ?? next.insetsEMU.l,
+        t: merged.insetsEMU?.t ?? next.insetsEMU.t,
+        r: merged.insetsEMU?.r ?? next.insetsEMU.r,
+        b: merged.insetsEMU?.b ?? next.insetsEMU.b
+      };
+    }
+  };
+  mergeBody(readBodyProps(shape.text?.node || child(shape.node, 'p:txBody')));
+  const ph = placeholderOf(shape);
+  if (!ph) return merged;
+  const layout = deck.pkg.layoutFor(slide.path);
+  const master = layout && deck.pkg.masterFor(layout);
+  for (const [part, type, idx] of [
+    [layout, ph.type, ph.idx],
+    [master, masterPhType(ph.type), '']
+  ] as const) {
+    if (!part || !deck.pkg.hasPart(part)) continue;
+    const inherited = findPlaceholder(xmlRoot(deck.pkg.tree(part)), type, idx);
+    const txBody = inherited && child(inherited, 'p:txBody');
+    if (txBody) mergeBody(readBodyProps(txBody));
+  }
+  return merged;
 }
 
 /** A missing fill inherits as a unit; an explicit noFill stops the cascade. */

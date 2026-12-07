@@ -167,21 +167,35 @@ export function setPictureCrop(
   crop: PictureCrop
 ): void {
   if (shape.type !== 'pic') return;
-  const clamp = (value: number) =>
-    Math.max(0, Math.min(99, Number.isFinite(value) ? value : 0));
-  let left = clamp(crop.cropPct.left);
-  let right = clamp(crop.cropPct.right);
-  let top = clamp(crop.cropPct.top);
-  let bottom = clamp(crop.cropPct.bottom);
+  // ECMA-376 a:srcRect permits negative percentages (out-cropping/padding);
+  // keep finite values intact while ensuring the visible span stays > 0.1%.
+  const sanitize = (value: number) =>
+    Number.isFinite(value) ? Math.max(-1000, Math.min(1000, value)) : 0;
+  let left = sanitize(crop.cropPct.left);
+  let right = sanitize(crop.cropPct.right);
+  let top = sanitize(crop.cropPct.top);
+  let bottom = sanitize(crop.cropPct.bottom);
   if (left + right >= 99.9) {
-    const scale = 99.9 / (left + right);
-    left *= scale;
-    right *= scale;
+    if (left > 0 && right > 0) {
+      const scale = 99.9 / (left + right);
+      left *= scale;
+      right *= scale;
+    } else if (left >= right) {
+      left = 99.9 - right;
+    } else {
+      right = 99.9 - left;
+    }
   }
   if (top + bottom >= 99.9) {
-    const scale = 99.9 / (top + bottom);
-    top *= scale;
-    bottom *= scale;
+    if (top > 0 && bottom > 0) {
+      const scale = 99.9 / (top + bottom);
+      top *= scale;
+      bottom *= scale;
+    } else if (top >= bottom) {
+      top = 99.9 - bottom;
+    } else {
+      bottom = 99.9 - top;
+    }
   }
 
   const spPr = shape.spPr || ensureChild(shape.node, 'p:spPr');

@@ -30,11 +30,13 @@ import {
   cssFamilyList,
   ensureDeckFontsLoaded,
   excessTopLeadingRatio,
+  naturalLineHeightRatio,
   splitFontWeight
 } from './fonts';
 import { pictureRelationship, readSlide } from '../model/import';
 import {
   PH_NO_IDX,
+  resolveBodyProps,
   resolveListProps,
   type ResolvedListProps,
   resolveShapeFill,
@@ -622,14 +624,19 @@ function shapeFillOpacity(shape: Shape): number | undefined {
 
 function shapeStroke(shape: Shape, pkg: OPCPackage): ShapeStroke {
   const ln = shape.spPr && child(shape.spPr, 'a:ln');
-  if (!ln) return { width: 0 };
-  if (child(ln, 'a:noFill')) return { width: 0 };
-  const w = Number(getAttr(ln, 'w')) || 9525;
-  const solid = child(ln, 'a:solidFill');
-  const color = resolveColor(solid, pkg);
-  const dash = getAttr(child(ln, 'a:prstDash') || {}, 'val');
+  if (ln && child(ln, 'a:noFill')) return { width: 0 };
+  const style = child(shape.node, 'p:style');
+  const lnRef = style && child(style, 'a:lnRef');
+  const lnRefIdx = Number(lnRef && getAttr(lnRef, 'idx')) || 0;
+  if (!ln && !(shape.type === 'connector' && lnRefIdx > 0)) return { width: 0 };
+  const w = Number(ln && getAttr(ln, 'w')) || 9525;
+  const solid = ln && child(ln, 'a:solidFill');
+  const color =
+    resolveColor(solid, pkg) ||
+    (lnRef && lnRefIdx > 0 ? resolveColor(lnRef, pkg) : undefined);
+  const dash = getAttr((ln && child(ln, 'a:prstDash')) || {}, 'val');
   const end = (tag: string): LineEnd | undefined => {
-    const node = child(ln, tag);
+    const node = ln && child(ln, tag);
     return node
       ? {
           type: getAttr(node, 'type'),
@@ -643,9 +650,9 @@ function shapeStroke(shape: Shape, pkg: OPCPackage): ShapeStroke {
     width: w,
     opacity: colorOpacity(solid),
     dash,
-    cap: getAttr(ln, 'cap'),
-    compound: getAttr(ln, 'cmpd'),
-    alignment: getAttr(ln, 'algn'),
+    cap: ln && getAttr(ln, 'cap'),
+    compound: ln && getAttr(ln, 'cmpd'),
+    alignment: ln && getAttr(ln, 'algn'),
     head: end('a:headEnd'),
     tail: end('a:tailEnd')
   };
@@ -867,6 +874,11 @@ function runStyle(r: Run, def?: ParaDefault, fontScale = 1): string {
       'background-size:100% calc(1lh - 0.06em)'
     );
   if (r.baselinePct) parts.push(`vertical-align:${r.baselinePct}%`);
+  const rawSpc = r.rPr && getAttr(r.rPr, 'spc');
+  const spcPt =
+    rawSpc !== undefined ? Number(rawSpc) / 100 : def?.charSpacingPt;
+  if (spcPt !== undefined && Number.isFinite(spcPt) && spcPt !== 0)
+    parts.push(`letter-spacing:${ptToCssPx(spcPt) * fontScale}px`);
   return parts.join(';');
 }
 
@@ -1237,7 +1249,10 @@ export function autoNumberGlyph(
 
 function textForeign(shape: Shape, w: number, h: number): SVGGElement | null {
   if (!shape.text || !shape.text.paragraphs.length) return null;
-  const body = readBodyProps(shape.text.node);
+  const body =
+    curDeck && curSlide
+      ? resolveBodyProps(curDeck, curSlide, shape)
+      : readBodyProps(shape.text.node);
   const anchor = body.anchor || 't';
   const justify =
     anchor === 'ctr'
@@ -1378,9 +1393,17 @@ function paragraphDivs(
     const baseFontPx =
       ptToCssPx(p.runs[0]?.sizePt ?? endParaSzPt ?? paraDef?.sizePt ?? 18) *
       fontScale;
-    // PowerPoint percent/single spacing multiplies the font's line box (~1.2x
-    // the size), not the bare em, so 150% = 1.5 x 1.2 x size (rules expect this).
-    const NATURAL_LINE = 1.2;
+    const leadFont = splitFontWeight(
+      resolveFont(p.runs[0]?.font ?? paraDef?.font, svgThemeFonts)
+    );
+    const leadWeight = p.runs[0]?.bold ?? paraDef?.bold ? 700 : leadFont.weight;
+    // PowerPoint percent/single spacing multiplies the font's typographic line
+    // height (e.g. ~1.36x for Open Sans, ~1.22x for Calibri; 1.2 fallback in jsdom).
+    const NATURAL_LINE = naturalLineHeightRatio(
+      leadFont.family,
+      leadWeight,
+      curDeck ?? undefined
+    );
     const lineFactor =
       lineSpacing?.kind === 'percent'
         ? NATURAL_LINE *
@@ -1416,16 +1439,15 @@ function paragraphDivs(
         : numPx(
             spacingCss(paraProps.spaceAfter ?? inherited.spaceAfter, baseFontPx)
           )) + halfLeading;
-    const leadFont = splitFontWeight(
-      resolveFont(p.runs[0]?.font ?? paraDef?.font, svgThemeFonts)
-    );
     // Lift the first line of a top-anchored box by the web font's excess ascent
     // leading so it sits where PowerPoint (typographic ascent) does.
     if (paragraphIndex === 0 && topAnchored && !compressed) {
-      const wt = p.runs[0]?.bold ?? paraDef?.bold ? 700 : leadFont.weight;
       marginTopPx -=
-        excessTopLeadingRatio(leadFont.family, wt, curDeck ?? undefined) *
-        baseFontPx;
+        excessTopLeadingRatio(
+          leadFont.family,
+          leadWeight,
+          curDeck ?? undefined
+        ) * baseFontPx;
     }
     // Each line sizes from its own largest font, as PowerPoint does, unless spacing is in points
     const cssLineHeight =
@@ -1577,6 +1599,31 @@ function paragraphDivs(
   return divs;
 }
 
+function wrapChartLines(
+  value: string,
+  fontSizeEmu: number,
+  maxWidthEmu: number
+): string[] {
+  const words = value.trim().split(/\s+/);
+  if (words.length <= 1 || maxWidthEmu <= 0) return [value];
+  const avgCharW = fontSizeEmu * 0.56;
+  const maxChars = Math.max(4, Math.floor(maxWidthEmu / Math.max(1, avgCharW)));
+  if (value.length <= maxChars) return [value];
+  const lines: string[] = [];
+  let current = words[0];
+  for (let i = 1; i < words.length; i++) {
+    const next = `${current} ${words[i]}`;
+    if (next.length <= maxChars) {
+      current = next;
+    } else {
+      lines.push(current);
+      current = words[i];
+    }
+  }
+  lines.push(current);
+  return lines;
+}
+
 function chartText(
   parent: SVGElement,
   value: string,
@@ -1585,7 +1632,8 @@ function chartText(
   size: number,
   anchor: 'start' | 'middle' | 'end' = 'start',
   weight?: string,
-  style?: ChartTextStyle
+  style?: ChartTextStyle,
+  maxWidthEmu?: number
 ): SVGGElement {
   // Large EMU font sizes exceed Chromium's SVG font-size clamp before the
   // slide viewBox is scaled. Lay chart text out in ordinary CSS pixels inside
@@ -1599,7 +1647,8 @@ function chartText(
   text.setAttribute('x', '0');
   text.setAttribute('y', '0');
   const resolvedSize = style?.sizePt ? style.sizePt * 12700 : size;
-  text.setAttribute('font-size', String(resolvedSize / EMU_PER_PX));
+  const fontPx = resolvedSize / EMU_PER_PX;
+  text.setAttribute('font-size', String(fontPx));
   const chartFont = splitFontWeight(resolveFont(style?.font, svgThemeFonts));
   text.setAttribute(
     'font-family',
@@ -1619,7 +1668,21 @@ function chartText(
   if (style?.italic) text.setAttribute('font-style', 'italic');
   if (style?.underline && style.underline !== 'none')
     text.setAttribute('text-decoration', 'underline');
-  text.textContent = value;
+  const lines = maxWidthEmu
+    ? wrapChartLines(value, resolvedSize, maxWidthEmu)
+    : [value];
+  if (lines.length === 1) {
+    text.textContent = value;
+  } else {
+    const lineStepPx = fontPx * 1.15;
+    lines.forEach((line, idx) => {
+      const tspan = featheryDoc().createElementNS(SVGNS, 'tspan');
+      tspan.setAttribute('x', '0');
+      tspan.setAttribute('dy', idx === 0 ? '0' : String(lineStepPx));
+      tspan.textContent = line;
+      text.appendChild(tspan);
+    });
+  }
   wrapper.appendChild(text);
   parent.appendChild(wrapper);
   return wrapper;
@@ -1846,51 +1909,116 @@ function renderChartMarks(
     g.appendChild(group);
   };
 
+  const formatChartNum = (value: number, format?: string): string => {
+    if (!format) return Number(value.toFixed(2)).toString();
+    // Quoted literal percent (e.g. `0.0"%"`) appends '%' without multiplying by 100
+    if (/"%"/.test(format)) {
+      const decimals = (format.match(/\.([0#]+)/)?.[1] || '').length;
+      return `${value.toFixed(decimals)}%`;
+    }
+    if (format.includes('%')) {
+      const decimals = (format.match(/\.([0#]+)/)?.[1] || '').length;
+      return `${(value * 100).toFixed(decimals)}%`;
+    }
+    if (format.includes('0.0')) {
+      const decimals = (format.match(/\.([0#]+)/)?.[1] || '').length || 1;
+      return value.toFixed(decimals);
+    }
+    return Number(value.toFixed(2)).toString();
+  };
+
   if (chart.kind === 'pie' || chart.kind === 'doughnut') {
     const series = chart.series[0];
     if (!series) return;
     const total =
       series.values.reduce((sum, value) => sum + Math.max(0, value), 0) || 1;
     const radius = Math.max(1, Math.min(plot.width, plot.height) * 0.42);
+    const isDoughnut = chart.kind === 'doughnut';
+    const innerR = isDoughnut
+      ? radius * ((chart.doughnutHolePct ?? 50) / 100)
+      : 0;
     const cx = plot.left + plot.width / 2;
     const cy = plot.top + plot.height / 2;
     let angle = (((chart.firstSliceAngle ?? 0) - 90) * Math.PI) / 180;
+    const labelSpecs: { x: number; y: number; text: string }[] = [];
     series.values.forEach((raw, index) => {
-      const sweep = (Math.max(0, raw) / total) * Math.PI * 2;
+      const val = Math.max(0, raw);
+      const sweep = (val / total) * Math.PI * 2;
       const end = angle + sweep;
+      const mid = angle + sweep / 2;
       const x1 = cx + Math.cos(angle) * radius;
       const y1 = cy + Math.sin(angle) * radius;
       const x2 = cx + Math.cos(end) * radius;
       const y2 = cy + Math.sin(end) * radius;
       const large = sweep > Math.PI ? 1 : 0;
-      const d =
-        sweep >= Math.PI * 1.999
-          ? `M ${cx} ${cy} L ${cx} ${
-              cy - radius
-            } A ${radius} ${radius} 0 1 1 ${cx} ${
+      let d: string;
+      if (isDoughnut && innerR > 0) {
+        if (sweep >= Math.PI * 1.999) {
+          d =
+            `M ${cx} ${cy - radius} A ${radius} ${radius} 0 1 1 ${cx} ${
               cy + radius
-            } A ${radius} ${radius} 0 1 1 ${cx} ${cy - radius} Z`
-          : `M ${cx} ${cy} L ${x1} ${y1} A ${radius} ${radius} 0 ${large} 1 ${x2} ${y2} Z`;
+            } A ${radius} ${radius} 0 1 1 ${cx} ${cy - radius} Z ` +
+            `M ${cx} ${cy - innerR} A ${innerR} ${innerR} 0 1 0 ${cx} ${
+              cy + innerR
+            } A ${innerR} ${innerR} 0 1 0 ${cx} ${cy - innerR} Z`;
+        } else {
+          const ix1 = cx + Math.cos(angle) * innerR;
+          const iy1 = cy + Math.sin(angle) * innerR;
+          const ix2 = cx + Math.cos(end) * innerR;
+          const iy2 = cy + Math.sin(end) * innerR;
+          d = `M ${x1} ${y1} A ${radius} ${radius} 0 ${large} 1 ${x2} ${y2} L ${ix2} ${iy2} A ${innerR} ${innerR} 0 ${large} 0 ${ix1} ${iy1} Z`;
+        }
+      } else {
+        d =
+          sweep >= Math.PI * 1.999
+            ? `M ${cx} ${cy} L ${cx} ${
+                cy - radius
+              } A ${radius} ${radius} 0 1 1 ${cx} ${
+                cy + radius
+              } A ${radius} ${radius} 0 1 1 ${cx} ${cy - radius} Z`
+            : `M ${cx} ${cy} L ${x1} ${y1} A ${radius} ${radius} 0 ${large} 1 ${x2} ${y2} Z`;
+      }
       const pointColor =
         resolveChartColor(series.pointColors?.[index], pkg) ||
         palette[index % palette.length];
       const slice = chartPath(g, d, '#ffffff', 'slice', pointColor);
+      if (isDoughnut && innerR > 0) slice.setAttribute('fill-rule', 'evenodd');
       const opacity = series.pointOpacityPct?.[index] ?? series.fillOpacityPct;
       if (opacity !== undefined)
         slice.setAttribute('fill-opacity', String(opacity / 100));
       slice.setAttribute('stroke-width', '12000');
+
+      const dl = series.dataLabels;
+      if (dl && val > 0 && sweep > 0.14) {
+        const parts: string[] = [];
+        if (dl.showCategory && series.categories[index])
+          parts.push(series.categories[index]);
+        if (dl.showValue) parts.push(formatChartNum(raw, dl.numberFormat));
+        if (dl.showPercent && !dl.showValue)
+          parts.push(`${Math.round((val / total) * 100)}%`);
+        const text = parts.join(dl.separator || ' ');
+        if (text) {
+          const labelR = isDoughnut ? (radius + innerR) / 2 : radius * 0.65;
+          labelSpecs.push({
+            x: cx + Math.cos(mid) * labelR,
+            y: cy + Math.sin(mid) * labelR,
+            text
+          });
+        }
+      }
       angle = end;
     });
-    if (chart.kind === 'doughnut') {
-      const hole = featheryDoc().createElementNS(SVGNS, 'circle');
-      hole.setAttribute('cx', String(cx));
-      hole.setAttribute('cy', String(cy));
-      hole.setAttribute(
-        'r',
-        String(radius * ((chart.doughnutHolePct ?? 50) / 100))
+    for (const spec of labelSpecs) {
+      chartText(
+        g,
+        spec.text,
+        spec.x,
+        spec.y,
+        fontSize * 0.68,
+        'middle',
+        undefined,
+        series.dataLabels?.style
       );
-      hole.setAttribute('fill', '#ffffff');
-      g.appendChild(hole);
     }
     renderLegend(
       series.categories.map((label, index) => ({
@@ -2128,14 +2256,7 @@ function renderChartMarks(
     !columns.length &&
     !bars.length;
   const formatValue = (value: number, format?: string) =>
-    format?.includes('0.0')
-      ? value.toFixed(1)
-      : format?.includes('%')
-      ? `${
-          Math.round(value * (format.includes('0.0') ? 10 : 1)) /
-          (format.includes('0.0') ? 10 : 1)
-        }%`
-      : Number(value.toFixed(2)).toString();
+    formatChartNum(value, format);
   const labelValue = (series: ChartSeries, value: number, category: string) => {
     const labels = series.dataLabels;
     if (!labels) return '';
@@ -2213,6 +2334,9 @@ function renderChartMarks(
     primaryAxisGroup.appendChild(tooltip);
   }
   g.appendChild(primaryAxisGroup);
+  const showPrimaryLabels =
+    !primaryAxis?.deleted && primaryAxis?.tickLabelPosition !== 'none';
+  const showPrimaryGrid = primaryAxis?.hasMajorGridlines !== false;
   for (const value of primaryTicks) {
     const ratio = (value - primary.min) / (primary.max - primary.min);
     const line = featheryDoc().createElementNS(SVGNS, 'line');
@@ -2222,55 +2346,61 @@ function renderChartMarks(
       line.setAttribute('x2', String(x));
       line.setAttribute('y1', String(plot.top));
       line.setAttribute('y2', String(plot.top + plot.height));
-      const label = chartText(
-        primaryAxisGroup,
-        formatValue(value, primaryAxis?.numberFormat),
-        x,
-        plot.top + plot.height + fontSize,
-        fontSize * 0.72,
-        'middle',
-        undefined,
-        primaryAxis?.style
-      );
-      label.dataset.chartAxisLabel = 'primary';
-      label.dataset.chartAxisValue = String(value);
-      if (primaryAxis) label.dataset.chartAxisId = String(primaryAxis.id);
+      if (showPrimaryLabels) {
+        const label = chartText(
+          primaryAxisGroup,
+          formatValue(value, primaryAxis?.numberFormat),
+          x,
+          plot.top + plot.height + fontSize,
+          fontSize * 0.72,
+          'middle',
+          undefined,
+          primaryAxis?.style
+        );
+        label.dataset.chartAxisLabel = 'primary';
+        label.dataset.chartAxisValue = String(value);
+        if (primaryAxis) label.dataset.chartAxisId = String(primaryAxis.id);
+      }
     } else {
       const y = plot.top + plot.height - plot.height * ratio;
       line.setAttribute('x1', String(plot.left));
       line.setAttribute('x2', String(plot.left + plot.width));
       line.setAttribute('y1', String(y));
       line.setAttribute('y2', String(y));
-      const label = chartText(
-        primaryAxisGroup,
-        formatValue(value, primaryAxis?.numberFormat),
-        plot.left - fontSize * 0.35,
-        y,
-        fontSize * 0.72,
-        'end',
-        undefined,
-        primaryAxis?.style
-      );
-      label.dataset.chartAxisLabel = 'primary';
-      label.dataset.chartAxisValue = String(value);
-      if (primaryAxis) label.dataset.chartAxisId = String(primaryAxis.id);
+      if (showPrimaryLabels) {
+        const label = chartText(
+          primaryAxisGroup,
+          formatValue(value, primaryAxis?.numberFormat),
+          plot.left - fontSize * 0.35,
+          y,
+          fontSize * 0.72,
+          'end',
+          undefined,
+          primaryAxis?.style
+        );
+        label.dataset.chartAxisLabel = 'primary';
+        label.dataset.chartAxisValue = String(value);
+        if (primaryAxis) label.dataset.chartAxisId = String(primaryAxis.id);
+      }
     }
-    const gridWidth = primaryAxis?.gridlineWidthEMU || 9000;
-    line.setAttribute(
-      'stroke',
-      resolveChartColor(primaryAxis?.gridlineColor, pkg) || '#d9e2f5'
-    );
-    line.setAttribute('stroke-width', String(gridWidth));
-    const gridDash = chartDashArray(primaryAxis?.gridlineDash, gridWidth);
-    if (gridDash) line.setAttribute('stroke-dasharray', gridDash);
-    if (primaryAxis?.gridlineOpacityPct !== undefined)
+    if (showPrimaryGrid) {
+      const gridWidth = primaryAxis?.gridlineWidthEMU || 9000;
       line.setAttribute(
-        'stroke-opacity',
-        String(primaryAxis.gridlineOpacityPct / 100)
+        'stroke',
+        resolveChartColor(primaryAxis?.gridlineColor, pkg) || '#d9e2f5'
       );
-    line.dataset.chartGridline = '';
-    line.dataset.chartAxisValue = String(value);
-    primaryAxisGroup.appendChild(line);
+      line.setAttribute('stroke-width', String(gridWidth));
+      const gridDash = chartDashArray(primaryAxis?.gridlineDash, gridWidth);
+      if (gridDash) line.setAttribute('stroke-dasharray', gridDash);
+      if (primaryAxis?.gridlineOpacityPct !== undefined)
+        line.setAttribute(
+          'stroke-opacity',
+          String(primaryAxis.gridlineOpacityPct / 100)
+        );
+      line.dataset.chartGridline = '';
+      line.dataset.chartAxisValue = String(value);
+      primaryAxisGroup.appendChild(line);
+    }
   }
 
   if (pureScatter) {
@@ -2355,17 +2485,26 @@ function renderChartMarks(
         rect.dataset.chartMark = 'bar';
         g.appendChild(rect);
         const label = labelValue(series, value, categories[index] || '');
-        if (label)
+        if (label) {
+          const pos = series.dataLabels?.position;
+          const inside =
+            stacked || pos === 'ctr' || pos === 'inEnd' || pos === 'inBase';
+          const labelY = inside
+            ? y + height / 2
+            : value >= 0
+            ? y - fontSize * 0.45
+            : y + height + fontSize * 0.55;
           chartText(
             g,
             label,
             x + barWidth / 2,
-            y + height / 2,
+            labelY,
             fontSize * 0.68,
             'middle',
             '600',
             series.dataLabels?.style
           );
+        }
       })
     );
   }
@@ -2504,36 +2643,54 @@ function renderChartMarks(
   if (pureBar) {
     const groupHeight = plot.height / count;
     const categoryAxis = chart.axes.find((axis) => axis.type === 'category');
-    categories
-      .slice(0, count)
-      .forEach((category, index) =>
-        chartText(
-          g,
-          category,
-          plot.left - fontSize * 0.35,
-          plot.top + (count - index - 0.5) * groupHeight,
-          fontSize * 0.72,
-          'end',
-          undefined,
-          categoryAxis?.style
-        )
+    const tickPos = categoryAxis?.tickLabelPosition || 'nextTo';
+    if (!categoryAxis?.deleted && tickPos !== 'none') {
+      const axisCrossX = Math.max(
+        plot.left,
+        Math.min(plot.left + plot.width, xFor(bars[0].series, 0))
       );
+      const labelX =
+        tickPos === 'high'
+          ? plot.left + plot.width + fontSize * 0.35
+          : tickPos === 'low'
+          ? plot.left - fontSize * 0.35
+          : axisCrossX - fontSize * 0.35;
+      const anchor = tickPos === 'high' ? 'start' : 'end';
+      categories
+        .slice(0, count)
+        .forEach((category, index) =>
+          chartText(
+            g,
+            category,
+            labelX,
+            plot.top + (count - index - 0.5) * groupHeight,
+            fontSize * 0.72,
+            anchor,
+            undefined,
+            categoryAxis?.style
+          )
+        );
+    }
   } else if (!pureScatter) {
     const categoryAxis = chart.axes.find((axis) => axis.type === 'category');
-    categories
-      .slice(0, count)
-      .forEach((category, index) =>
-        chartText(
-          g,
-          category,
-          plot.left + ((index + 0.5) / count) * plot.width,
-          plot.top + plot.height + fontSize,
-          fontSize * 0.72,
-          'middle',
-          undefined,
-          categoryAxis?.style
-        )
-      );
+    const slotWidth = (plot.width / count) * 0.92;
+    if (!categoryAxis?.deleted && categoryAxis?.tickLabelPosition !== 'none') {
+      categories
+        .slice(0, count)
+        .forEach((category, index) =>
+          chartText(
+            g,
+            category,
+            plot.left + ((index + 0.5) / count) * plot.width,
+            plot.top + plot.height + fontSize,
+            fontSize * 0.72,
+            'middle',
+            undefined,
+            categoryAxis?.style,
+            slotWidth
+          )
+        );
+    }
   }
 
   // Secondary value axes (used by slide 10's line series).
@@ -2759,7 +2916,7 @@ function chartGroup(
     'fill',
     chartFill?.noFill
       ? 'none'
-      : resolveChartColor(chartFill?.fillColor, pkg) || '#ffffff'
+      : resolveChartColor(chartFill?.fillColor, pkg) || 'none'
   );
   if (chartFill?.fillOpacityPct !== undefined)
     background.setAttribute(
@@ -2838,6 +2995,52 @@ function embeddedImageUrl(
   return packageImageUrl(pkg, target, bytes);
 }
 
+function parseOoxmlFraction(node: ONode | undefined, name: string): number {
+  const raw = node && getAttr(node, name);
+  if (!raw) return 0;
+  const num = raw.endsWith('%')
+    ? Number(raw.slice(0, -1)) / 100
+    : Number(raw) / 100000;
+  return Number.isFinite(num) ? num : 0;
+}
+
+/**
+ * Map a DrawingML blipFill's a:srcRect (source crop/out-crop) and
+ * a:stretch/a:fillRect (destination sub-box) onto SVG <image> coordinates
+ * inside [0, cx] x [0, cy] per ECMA-376 §20.1.8.55 & §20.1.8.30.
+ * Negative values are valid out-cropping / expansion and must not be clamped to 0.
+ */
+function computeBlipImageRect(
+  blipFill: ONode | undefined,
+  cx: number,
+  cy: number
+): { x: number; y: number; width: number; height: number } | null {
+  const crop = blipFill && child(blipFill, 'a:srcRect');
+  const left = parseOoxmlFraction(crop, 'l');
+  const top = parseOoxmlFraction(crop, 't');
+  const right = parseOoxmlFraction(crop, 'r');
+  const bottom = parseOoxmlFraction(crop, 'b');
+  const visibleW = 1 - left - right;
+  const visibleH = 1 - top - bottom;
+  if (visibleW <= 0.0001 || visibleH <= 0.0001) return null;
+
+  const stretch = blipFill && child(blipFill, 'a:stretch');
+  const fillRect = stretch && child(stretch, 'a:fillRect');
+  const fl = parseOoxmlFraction(fillRect, 'l');
+  const ft = parseOoxmlFraction(fillRect, 't');
+  const fr = parseOoxmlFraction(fillRect, 'r');
+  const fb = parseOoxmlFraction(fillRect, 'b');
+  const destW = cx * (1 - fl - fr);
+  const destH = cy * (1 - ft - fb);
+  if (destW <= 0 || destH <= 0) return null;
+
+  const width = destW / visibleW;
+  const height = destH / visibleH;
+  const x = cx * fl - width * left;
+  const y = cy * ft - height * top;
+  return { x, y, width, height };
+}
+
 function shapeGroup(
   shape: Shape,
   pkg: OPCPackage,
@@ -2873,44 +3076,80 @@ function shapeGroup(
     upsertDefinition(defs, clip);
     const picture = featheryDoc().createElementNS(SVGNS, 'g') as SVGGElement;
     picture.setAttribute('clip-path', `url(#${clipId})`);
-    const img = featheryDoc().createElementNS(SVGNS, 'image');
     const blipFill = child(shape.node, 'p:blipFill');
-    const crop = blipFill && child(blipFill, 'a:srcRect');
-    const fraction = (name: string) =>
-      Math.max(
-        0,
-        Math.min(0.999, Number(crop && getAttr(crop, name)) / 100000 || 0)
-      );
-    const left = fraction('l');
-    const top = fraction('t');
-    const right = fraction('r');
-    const bottom = fraction('b');
-    const visibleW = Math.max(0.001, 1 - left - right);
-    const visibleH = Math.max(0.001, 1 - top - bottom);
-    img.setAttribute('x', String((-cx * left) / visibleW));
-    img.setAttribute('y', String((-cy * top) / visibleH));
-    img.setAttribute('width', String(cx / visibleW));
-    img.setAttribute('height', String(cy / visibleH));
-    img.setAttribute('href', shape.imageSrc);
-    img.setAttribute('preserveAspectRatio', 'none');
-    const alpha = blipFill && descendant(blipFill, 'a:alphaModFix');
-    if (alpha)
-      img.setAttribute(
-        'opacity',
-        String(Number(getAttr(alpha, 'amt')) / 100000)
-      );
-    picture.appendChild(img);
+    const rect = computeBlipImageRect(blipFill, cx, cy);
+    if (rect) {
+      const img = featheryDoc().createElementNS(SVGNS, 'image');
+      img.setAttribute('x', String(rect.x));
+      img.setAttribute('y', String(rect.y));
+      img.setAttribute('width', String(rect.width));
+      img.setAttribute('height', String(rect.height));
+      img.setAttribute('href', shape.imageSrc);
+      img.setAttribute('preserveAspectRatio', 'none');
+      const alpha = blipFill && descendant(blipFill, 'a:alphaModFix');
+      if (alpha)
+        img.setAttribute(
+          'opacity',
+          String(Number(getAttr(alpha, 'amt')) / 100000)
+        );
+      picture.appendChild(img);
+    }
     g.appendChild(picture);
   } else if (
     shape.type === 'text' ||
     shape.type === 'shape' ||
     shape.type === 'connector'
   ) {
-    const fill = shapeFill(shape, pkg, defs, `${shape.id}-${idx}`);
+    const fillProps = shapeFillProperties(shape);
+    const shapeBlipFill = fillProps && child(fillProps, 'a:blipFill');
+    const ownerPart = shape.ownerPart || curSlide?.path || '';
+    const blipSrc = shapeBlipFill
+      ? embeddedImageUrl(pkg, ownerPart, shapeBlipFill)
+      : undefined;
+    const fill = blipSrc
+      ? 'none'
+      : shapeFill(shape, pkg, defs, `${shape.id}-${idx}`);
     const st = shapeStroke(shape, pkg);
     // DrawingML group coordinates scale geometry, while line widths remain
     // slide-space lengths. Cancel that scale for nested strokes.
     st.width /= groupScale;
+    if (blipSrc && shapeBlipFill) {
+      const rect = computeBlipImageRect(shapeBlipFill, cx, cy);
+      if (rect) {
+        const clip = featheryDoc().createElementNS(SVGNS, 'clipPath');
+        const clipId = `${defsIdPrefix(defs)}shape-blip-clip-${
+          shape.id
+        }-${idx}`;
+        clip.setAttribute('id', clipId);
+        clip.appendChild(
+          normalizeEllipseGeometry(
+            geometryEl(shape, cx, cy, '#ffffff', undefined, 0)
+          )
+        );
+        upsertDefinition(defs, clip);
+        const clipped = featheryDoc().createElementNS(
+          SVGNS,
+          'g'
+        ) as SVGGElement;
+        clipped.setAttribute('clip-path', `url(#${clipId})`);
+        const img = featheryDoc().createElementNS(SVGNS, 'image');
+        img.setAttribute('x', String(rect.x));
+        img.setAttribute('y', String(rect.y));
+        img.setAttribute('width', String(rect.width));
+        img.setAttribute('height', String(rect.height));
+        img.setAttribute('href', blipSrc);
+        img.setAttribute('preserveAspectRatio', 'none');
+        const alpha = descendant(shapeBlipFill, 'a:alphaModFix');
+        if (alpha)
+          img.setAttribute(
+            'opacity',
+            String(Number(getAttr(alpha, 'amt')) / 100000)
+          );
+        clipped.appendChild(img);
+        applyOuterShadow(clipped, shape, pkg, defs, `${shape.id}-${idx}`);
+        g.appendChild(clipped);
+      }
+    }
     if (fill !== 'none' || st.color) {
       const geometry = geometryEl(shape, cx, cy, fill, st.color, st.width);
       const opacity = shapeFillOpacity(shape);
@@ -2918,7 +3157,14 @@ function shapeGroup(
         geometry.setAttribute('fill-opacity', String(opacity));
       applyLineStyle(geometry, st, defs, `${shape.id}-${idx}`);
       const paintedGeometry = normalizeEllipseGeometry(geometry);
-      applyOuterShadow(paintedGeometry, shape, pkg, defs, `${shape.id}-${idx}`);
+      if (!blipSrc)
+        applyOuterShadow(
+          paintedGeometry,
+          shape,
+          pkg,
+          defs,
+          `${shape.id}-${idx}`
+        );
       g.appendChild(paintedGeometry);
     }
     const fo = textForeign(shape, cx, cy);
