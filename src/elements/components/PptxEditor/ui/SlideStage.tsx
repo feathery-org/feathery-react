@@ -10,10 +10,16 @@ import {
 } from '../core/render/svg';
 import {
   readPictureCrop,
+  readRunHyperlink,
+  readShapeHyperlink,
+  type HyperlinkTarget,
   type PictureCrop,
+  type ResolvedHyperlink,
   type RichPara,
   type RichRun
 } from '../core/model/edit';
+import { HyperlinkPopover } from './HyperlinkPopover';
+import { LinkPreviewChip } from './LinkPreviewChip';
 import {
   tableCell,
   tableCellGridSpan,
@@ -584,8 +590,21 @@ export function SvgSlide({
   const tableSelection = state.tableSelection;
   const pictureCropModeId = state.pictureCropModeId;
   const setPictureCropMode = store.setPictureCropMode;
+  const hyperlinkEditor = state.hyperlinkEditor;
+  const setHyperlinkEditor = store.setHyperlinkEditor;
 
   const [box, setBox] = useState<OverlayBox | null>(null);
+  const [stageMetrics, setStageMetrics] = useState<{
+    originX: number;
+    originY: number;
+    scale: number;
+  } | null>(null);
+  const [previewedRunLink, setPreviewedRunLink] = useState<{
+    shapeId: string;
+    paragraph: number;
+    run: number;
+    anchor: { left: number; top: number; width: number; height: number } | null;
+  } | null>(null);
   const [layoutTick, setLayoutTick] = useState(0);
 
   // Pinch arrives as a ctrlKey wheel event; one native (non-passive) listener
@@ -748,6 +767,12 @@ export function SvgSlide({
     setCropPreview(cropShape ? readPictureCrop(cropShape) : null);
   }, [cropShape, pictureCropModeId, rev]);
 
+  useEffect(() => {
+    setPreviewedRunLink((cur) =>
+      cur && cur.shapeId === selectedId ? cur : null
+    );
+  }, [activeSlide, selectedId]);
+
   // Render the SVG before measuring shapes. Revisions on the same slide reconcile
   // into the mounted tree; only loading another deck/slide swaps the root.
   useLayoutEffect(() => {
@@ -790,17 +815,23 @@ export function SvgSlide({
   useLayoutEffect(() => {
     const svgEl = svgHostRef.current?.querySelector('svg');
     const hostEl = hostRef.current;
-    if (!deck || !svgEl || !hostEl || selectedShapes.length === 0) {
+    if (!deck || !svgEl || !hostEl || !slideSize) {
+      setStageMetrics(null);
       setBox(null);
       return;
     }
     const svgRect = svgEl.getBoundingClientRect();
     const hostRect = hostEl.getBoundingClientRect();
-    const scale = svgRect.width / slideSize!.cx;
+    const scale = svgRect.width / slideSize.cx;
     scaleRef.current = scale;
     const originX = svgRect.left - hostRect.left + hostEl.scrollLeft;
     const originY = svgRect.top - hostRect.top + hostEl.scrollTop;
     originRef.current = { x: originX, y: originY };
+    setStageMetrics({ originX, originY, scale });
+    if (selectedShapes.length === 0) {
+      setBox(null);
+      return;
+    }
     if (selectedShapes.length === 1) {
       const s = selectedShapes[0].xfrm!;
       const grid =
@@ -982,6 +1013,42 @@ export function SvgSlide({
       if (e.key === 'Escape') {
         e.preventDefault();
         div.blur();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        e.stopPropagation();
+        const currentRanges = selectedTextRanges(
+          div,
+          featheryWindow().getSelection()
+        );
+        let linkedRun: { paragraph: number; run: number } | undefined;
+        if (!currentRanges.length) {
+          const anchorNode = featheryWindow().getSelection()?.anchorNode;
+          const anchorEl =
+            anchorNode instanceof Element
+              ? anchorNode
+              : anchorNode?.parentElement;
+          const linkEl = anchorEl?.closest?.(
+            'a[data-hyperlink]'
+          ) as HTMLElement | null;
+          if (linkEl?.dataset.sourceParagraph && linkEl.dataset.sourceRun) {
+            linkedRun = {
+              paragraph: Number(linkEl.dataset.sourceParagraph),
+              run: Number(linkEl.dataset.sourceRun)
+            };
+          }
+        }
+        commitRef.current();
+        setHyperlinkEditor({
+          shapeId: editingId,
+          ...(currentRanges.length
+            ? { ranges: currentRanges }
+            : linkedRun
+            ? { run: linkedRun }
+            : {}),
+          viaKeyboard: true
+        });
         return;
       }
       const selection = featheryWindow().getSelection();
@@ -2084,24 +2151,81 @@ export function SvgSlide({
     );
   };
 
-  const onHostClick = (e: React.MouseEvent) => {
-    if (editingId || editingCell) return;
-    const link = (e.target as Element).closest?.(
-      'a[data-hyperlink]'
-    ) as HTMLAnchorElement | null;
-    if (!link) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const slideTarget = link.dataset.slideTarget;
-    if (slideTarget && deck) {
-      const index = deck.slides.findIndex(
-        (candidate) => candidate.path === slideTarget
-      );
-      if (index >= 0) store.setActiveSlide(index);
+  const navigateToHyperlink = (link: ResolvedHyperlink) => {
+    if (link.kind === 'slide') {
+      store.setActiveSlide(link.slideIndex);
       return;
     }
-    const href = link.getAttribute('href');
-    if (href) featheryWindow().open(href, '_blank', 'noopener,noreferrer');
+    featheryWindow().open(link.url, '_blank', 'noopener,noreferrer');
+  };
+
+  const onHostClick = (e: React.MouseEvent) => {
+    if (editingId || editingCell) return;
+    const targetEl = e.target as Element;
+    const link = targetEl.closest?.(
+      'a[data-hyperlink]'
+    ) as HTMLAnchorElement | null;
+    if (link) {
+      e.preventDefault();
+      e.stopPropagation();
+      const directNav = readOnly || e.metaKey || e.ctrlKey;
+      if (directNav) {
+        const slideTarget = link.dataset.slideTarget;
+        if (slideTarget && deck) {
+          const index = deck.slides.findIndex(
+            (candidate) => candidate.path === slideTarget
+          );
+          if (index >= 0) store.setActiveSlide(index);
+          return;
+        }
+        const href = link.getAttribute('href');
+        if (href) featheryWindow().open(href, '_blank', 'noopener,noreferrer');
+        return;
+      }
+      // Edit mode plain click: non-hijacking Click-to-Preview Link Chip.
+      const shapeG = slideShapeElement(link, slide);
+      const shapeId = shapeG?.dataset.shapeId;
+      const paragraph = Number(link.dataset.sourceParagraph);
+      const run = Number(link.dataset.sourceRun);
+      if (shapeId && Number.isInteger(paragraph) && Number.isInteger(run)) {
+        select(shapeId);
+        const hostEl = hostRef.current;
+        const linkRect = link.getBoundingClientRect();
+        const hostRect = hostEl?.getBoundingClientRect();
+        const anchor =
+          hostEl && hostRect && linkRect.width > 0
+            ? {
+                left: linkRect.left - hostRect.left + hostEl.scrollLeft,
+                top: linkRect.top - hostRect.top + hostEl.scrollTop,
+                width: linkRect.width,
+                height: linkRect.height
+              }
+            : null;
+        setPreviewedRunLink({ shapeId, paragraph, run, anchor });
+      }
+      return;
+    }
+
+    // Shape/image click hyperlink: direct navigation in readOnly or Cmd/Ctrl+Click.
+    if (readOnly || e.metaKey || e.ctrlKey) {
+      const shapeG = targetEl.closest?.(
+        '[data-shape-hyperlink]'
+      ) as HTMLElement | null;
+      if (shapeG) {
+        e.preventDefault();
+        e.stopPropagation();
+        const slideTarget = shapeG.dataset.slideTarget;
+        if (slideTarget && deck) {
+          const index = deck.slides.findIndex(
+            (candidate) => candidate.path === slideTarget
+          );
+          if (index >= 0) store.setActiveSlide(index);
+          return;
+        }
+        const href = shapeG.dataset.hyperlinkHref;
+        if (href) featheryWindow().open(href, '_blank', 'noopener,noreferrer');
+      }
+    }
   };
 
   // double-click a text shape (or its selection overlay) to edit its text in place
@@ -2183,6 +2307,34 @@ export function SvgSlide({
           slide.shapes.filter((shape) => shape.xfrm).map((shape) => shape.id)
         );
         return;
+      }
+      // Cmd/Ctrl+K opens the hyperlink editor for the selected shape/image or text.
+      if (meta && e.key.toLowerCase() === 'k' && deck && slide) {
+        if (selectedIds.length === 1) {
+          const targetShape = slide.shapes.find(
+            (candidate) => candidate.id === selectedIds[0]
+          );
+          if (
+            targetShape &&
+            targetShape.type !== 'table' &&
+            targetShape.type !== 'group'
+          ) {
+            e.preventDefault();
+            const runTarget =
+              previewedRunLink?.shapeId === targetShape.id
+                ? {
+                    paragraph: previewedRunLink.paragraph,
+                    run: previewedRunLink.run
+                  }
+                : undefined;
+            setHyperlinkEditor({
+              shapeId: targetShape.id,
+              ...(runTarget ? { run: runTarget } : {}),
+              viaKeyboard: true
+            });
+            return;
+          }
+        }
       }
       // Cmd/Ctrl+B/I/U toggle the selected shape's text style (while editing,
       // the browser handles these inside the contenteditable instead).
@@ -2335,7 +2487,9 @@ export function SvgSlide({
     editingId,
     editingCell,
     pictureCropModeId,
-    setPictureCropMode
+    setPictureCropMode,
+    previewedRunLink,
+    setHyperlinkEditor
   ]);
 
   if (!deck)
@@ -3138,6 +3292,289 @@ export function SvgSlide({
           )}
         </div>
       )}
+      {/* Subtle corner link badges for shapes/images carrying click hyperlinks */}
+      {!readOnly &&
+        deck &&
+        slide &&
+        stageMetrics &&
+        slide.shapes.map((candidate) => {
+          if (!candidate.xfrm) return null;
+          const shapeLink = readShapeHyperlink(deck, slide, candidate);
+          if (!shapeLink) return null;
+          const badgeLeft =
+            stageMetrics.originX +
+            (candidate.xfrm.x + candidate.xfrm.cx) * stageMetrics.scale -
+            11;
+          const badgeTop =
+            stageMetrics.originY + candidate.xfrm.y * stageMetrics.scale - 11;
+          return (
+            <button
+              key={`link-badge-${candidate.id}`}
+              type='button'
+              data-overlay
+              data-shape-link-badge={candidate.id}
+              title={
+                shapeLink.kind === 'slide'
+                  ? `Linked to Slide ${shapeLink.slideIndex + 1}`
+                  : `Linked to ${shapeLink.url}`
+              }
+              aria-label={`Inspect hyperlink on ${candidate.name || 'shape'}`}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                select(candidate.id);
+              }}
+              style={{
+                position: 'absolute',
+                left: badgeLeft,
+                top: badgeTop,
+                width: 22,
+                height: 22,
+                padding: 0,
+                borderRadius: 99,
+                background: '#ffffff',
+                border: '1.5px solid #2563eb',
+                color: '#2563eb',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                boxShadow: '0 2px 6px rgba(15,23,42,0.14)',
+                cursor: 'pointer',
+                zIndex: 22,
+                pointerEvents: 'auto'
+              }}
+            >
+              <svg
+                width={12}
+                height={12}
+                viewBox='0 0 24 24'
+                style={{
+                  fill: 'none',
+                  stroke: 'currentColor',
+                  strokeWidth: 2.2,
+                  strokeLinecap: 'round',
+                  strokeLinejoin: 'round'
+                }}
+              >
+                <path d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71' />
+                <path d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71' />
+              </svg>
+            </button>
+          );
+        })}
+      {/* Click-to-Preview Link Chip (non-hijacking in edit mode) */}
+      {!readOnly &&
+        deck &&
+        slide &&
+        !hyperlinkEditor &&
+        !editingId &&
+        !editingCell &&
+        !cropShape &&
+        (() => {
+          // 1. Clicked text-run link
+          if (previewedRunLink) {
+            const targetShape = slide.shapes.find(
+              (s) => s.id === previewedRunLink.shapeId
+            );
+            const runNode =
+              targetShape?.text?.paragraphs[previewedRunLink.paragraph]?.runs[
+                previewedRunLink.run
+              ]?.node;
+            const runLink = readRunHyperlink(deck, slide, runNode);
+            if (targetShape && runLink) {
+              const anchor = previewedRunLink.anchor ||
+                box || { left: 24, top: 24, width: 120, height: 24 };
+              return (
+                <LinkPreviewChip
+                  link={runLink}
+                  anchor={anchor}
+                  stageWidth={hostRef.current?.clientWidth || 960}
+                  stageHeight={hostRef.current?.clientHeight || 600}
+                  onOpen={() => navigateToHyperlink(runLink)}
+                  onEdit={() =>
+                    setHyperlinkEditor({
+                      shapeId: targetShape.id,
+                      run: {
+                        paragraph: previewedRunLink.paragraph,
+                        run: previewedRunLink.run
+                      }
+                    })
+                  }
+                  onUnlink={() => {
+                    store.executeCommand(
+                      {
+                        type: 'set-text-hyperlink',
+                        slideId: slide.path,
+                        shapeId: targetShape.id,
+                        run: {
+                          paragraph: previewedRunLink.paragraph,
+                          run: previewedRunLink.run
+                        },
+                        target: null
+                      },
+                      'Remove hyperlink'
+                    );
+                    setPreviewedRunLink(null);
+                  }}
+                />
+              );
+            }
+          }
+          // 2. Selected shape/image with a shape-level hyperlink
+          if (selectedShapes.length === 1 && box) {
+            const single = selectedShapes[0];
+            const shapeLink = readShapeHyperlink(deck, slide, single);
+            if (shapeLink) {
+              return (
+                <LinkPreviewChip
+                  link={shapeLink}
+                  anchor={box}
+                  stageWidth={hostRef.current?.clientWidth || 960}
+                  stageHeight={hostRef.current?.clientHeight || 600}
+                  onOpen={() => navigateToHyperlink(shapeLink)}
+                  onEdit={() => setHyperlinkEditor({ shapeId: single.id })}
+                  onUnlink={() => {
+                    store.executeCommand(
+                      {
+                        type: 'set-shape-hyperlink',
+                        slideId: slide.path,
+                        shapeId: single.id,
+                        target: null
+                      },
+                      'Remove hyperlink'
+                    );
+                  }}
+                />
+              );
+            }
+          }
+          return null;
+        })()}
+      {/* Hybrid Rich Tabbed Hyperlink Popover */}
+      {!readOnly &&
+        deck &&
+        slide &&
+        hyperlinkEditor &&
+        (() => {
+          const targetShape = slide.shapes.find(
+            (s) => s.id === hyperlinkEditor.shapeId
+          );
+          if (!targetShape) return null;
+          const isTextOwner = !!(
+            hyperlinkEditor.run || hyperlinkEditor.ranges?.length
+          );
+          let existingLink: ResolvedHyperlink | null = null;
+          let initialDisplayText = '';
+          if (hyperlinkEditor.run) {
+            const r =
+              targetShape.text?.paragraphs[hyperlinkEditor.run.paragraph]?.runs[
+                hyperlinkEditor.run.run
+              ];
+            existingLink = readRunHyperlink(deck, slide, r?.node);
+            initialDisplayText = r?.text || '';
+          } else if (hyperlinkEditor.ranges?.length && targetShape.text) {
+            const first = hyperlinkEditor.ranges[0];
+            const para = targetShape.text.paragraphs[first.paragraph];
+            if (para) {
+              const full = para.runs.map((r) => r.text).join('');
+              initialDisplayText = full.slice(first.start, first.end);
+              let off = 0;
+              for (const r of para.runs) {
+                const next = off + r.text.length;
+                if (first.start < next && first.end > off) {
+                  const found = readRunHyperlink(deck, slide, r.node);
+                  if (found) {
+                    existingLink = found;
+                    break;
+                  }
+                }
+                off = next;
+              }
+            }
+          } else {
+            existingLink = readShapeHyperlink(deck, slide, targetShape);
+          }
+
+          const anchor = (previewedRunLink?.shapeId === targetShape.id
+            ? previewedRunLink.anchor
+            : null) ||
+            box || { left: 32, top: 32, width: 160, height: 32 };
+
+          const handleApplyLink = (
+            target: HyperlinkTarget,
+            displayText?: string
+          ) => {
+            if (isTextOwner) {
+              store.executeCommand(
+                {
+                  type: 'set-text-hyperlink',
+                  slideId: slide.path,
+                  shapeId: targetShape.id,
+                  ranges: hyperlinkEditor.ranges,
+                  run: hyperlinkEditor.run,
+                  displayText,
+                  target
+                },
+                existingLink ? 'Edit hyperlink' : 'Add hyperlink'
+              );
+            } else {
+              store.executeCommand(
+                {
+                  type: 'set-shape-hyperlink',
+                  slideId: slide.path,
+                  shapeId: targetShape.id,
+                  target
+                },
+                existingLink ? 'Edit hyperlink' : 'Add hyperlink'
+              );
+            }
+            setHyperlinkEditor(null);
+          };
+
+          const handleUnlink = () => {
+            if (isTextOwner) {
+              store.executeCommand(
+                {
+                  type: 'set-text-hyperlink',
+                  slideId: slide.path,
+                  shapeId: targetShape.id,
+                  ranges: hyperlinkEditor.ranges,
+                  run: hyperlinkEditor.run,
+                  target: null
+                },
+                'Remove hyperlink'
+              );
+              setPreviewedRunLink(null);
+            } else {
+              store.executeCommand(
+                {
+                  type: 'set-shape-hyperlink',
+                  slideId: slide.path,
+                  shapeId: targetShape.id,
+                  target: null
+                },
+                'Remove hyperlink'
+              );
+            }
+            setHyperlinkEditor(null);
+          };
+
+          return (
+            <HyperlinkPopover
+              deck={deck}
+              activeSlideIndex={activeSlide}
+              ownerKind={isTextOwner ? 'text' : 'shape'}
+              existingLink={existingLink}
+              initialDisplayText={initialDisplayText}
+              anchor={anchor}
+              stageWidth={hostRef.current?.clientWidth || 960}
+              stageHeight={hostRef.current?.clientHeight || 600}
+              onApply={handleApplyLink}
+              onUnlink={handleUnlink}
+              onClose={() => setHyperlinkEditor(null)}
+            />
+          );
+        })()}
     </div>
   );
 }

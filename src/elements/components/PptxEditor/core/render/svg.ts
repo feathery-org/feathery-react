@@ -66,6 +66,7 @@ import {
   type ChartTextStyle
 } from '../model/chart';
 import { readShapeNode, readTextBody } from '../model/read';
+import { shapeCNvPr } from '../model/hyperlink';
 import { tableCellLook } from './tableStyle';
 
 let svgThemeFonts: ThemeFonts = { major: 'Helvetica', minor: 'Helvetica' };
@@ -1545,6 +1546,8 @@ function paragraphDivs(
           'a'
         ) as HTMLAnchorElement;
         link.dataset.hyperlink = '';
+        link.dataset.sourceParagraph = String(paragraphIndex);
+        link.dataset.sourceRun = String(runIndex);
         const internalSlide =
           !relationship.external && relationship.type.endsWith('/slide');
         link.setAttribute('href', internalSlide ? '#' : relationship.target);
@@ -2858,6 +2861,25 @@ function shapeGroup(
     );
   g.setAttribute('transform', transforms.join(' '));
   g.dataset.shapeId = shape.id;
+
+  const shapeCNv = shapeCNvPr(shape);
+  const shapeHlink = shapeCNv ? child(shapeCNv, 'a:hlinkClick') : undefined;
+  const shapeRelId = shapeHlink && getAttr(shapeHlink, 'r:id');
+  const shapeRel =
+    shapeRelId && curDeck && curSlide
+      ? curDeck.pkg
+          .rels(shape.ownerPart || curSlide.path)
+          .find((entry) => entry.id === shapeRelId)
+      : undefined;
+  if (shapeRel) {
+    g.dataset.shapeHyperlink = '';
+    const internalSlide =
+      !shapeRel.external && shapeRel.type.endsWith('/slide');
+    if (internalSlide) g.dataset.slideTarget = shapeRel.target;
+    else g.dataset.hyperlinkHref = shapeRel.target;
+    const tooltip = shapeHlink ? getAttr(shapeHlink, 'tooltip') : undefined;
+    if (tooltip) g.dataset.hyperlinkTooltip = tooltip;
+  }
 
   if (shape.type === 'pic' && shape.imageSrc) {
     const clip = featheryDoc().createElementNS(SVGNS, 'clipPath');

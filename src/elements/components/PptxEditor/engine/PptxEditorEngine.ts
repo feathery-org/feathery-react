@@ -41,6 +41,7 @@ import {
   setParagraphBullet,
   setPictureCrop,
   setShapeFillColor,
+  setShapeHyperlink,
   setShapeLineColor,
   setShapeGeometry,
   setShapeRichText,
@@ -53,6 +54,7 @@ import {
   setTableColumnWidth,
   setTableRowHeight,
   setTableStyle,
+  setTextHyperlink,
   setTextRangeStyle,
   setTextStyle,
   slideNumberShapes,
@@ -490,6 +492,30 @@ export class PptxEditorEngine {
           { kind: 'shapes', slideId: slide.path, shapeIds: [shape.id] }
         ];
         defaultLabel = 'Crop picture';
+        break;
+      }
+      case 'set-text-hyperlink': {
+        const slide = this.requireSlide(command.slideId);
+        const shape = this.requireTextShape(slide, command.shapeId);
+        setTextHyperlink(deck, slide, shape, command.target, {
+          ranges: command.ranges,
+          run: command.run,
+          displayText: command.displayText
+        });
+        invalidations = [
+          { kind: 'shapes', slideId: slide.path, shapeIds: [shape.id] }
+        ];
+        defaultLabel = command.target ? 'Add hyperlink' : 'Remove hyperlink';
+        break;
+      }
+      case 'set-shape-hyperlink': {
+        const slide = this.requireSlide(command.slideId);
+        const shape = this.requireShapeOrGroupMember(slide, command.shapeId);
+        setShapeHyperlink(deck, slide, shape, command.target);
+        invalidations = [
+          { kind: 'shapes', slideId: slide.path, shapeIds: [shape.id] }
+        ];
+        defaultLabel = command.target ? 'Add hyperlink' : 'Remove hyperlink';
         break;
       }
       case 'edit-table': {

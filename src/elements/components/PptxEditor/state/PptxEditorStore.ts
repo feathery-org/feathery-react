@@ -40,6 +40,13 @@ export interface TableSelection {
   endCol: number;
 }
 
+export interface HyperlinkEditorRequest {
+  shapeId: string;
+  run?: { paragraph: number; run: number };
+  ranges?: TextRange[];
+  viaKeyboard?: boolean;
+}
+
 export interface PptxEditorState {
   deck: Deck | null;
   fileName: string;
@@ -50,6 +57,7 @@ export interface PptxEditorState {
   textSelection: { shapeId: string; ranges: TextRange[] } | null;
   tableSelection: TableSelection | null;
   pictureCropModeId: string | null;
+  hyperlinkEditor: HyperlinkEditorRequest | null;
   /** Keep a captured text range through toolbar focus/blur. */
   textToolbarPointer: boolean;
   /** Bumped after any value/geometry mutation (refresh panels). */
@@ -74,6 +82,7 @@ const INITIAL_STATE: PptxEditorState = {
   textSelection: null,
   tableSelection: null,
   pictureCropModeId: null,
+  hyperlinkEditor: null,
   textToolbarPointer: false,
   rev: 0,
   renderRev: 0,
@@ -227,6 +236,7 @@ export class PptxEditorStore {
       textSelection: null,
       tableSelection: null,
       pictureCropModeId: null,
+      hyperlinkEditor: null,
       ...historyFields(this.engine.snapshot()),
       rev: this.state.rev + 1,
       structureRev: this.state.structureRev + 1
@@ -344,6 +354,7 @@ export class PptxEditorStore {
       textSelection: null,
       tableSelection: null,
       pictureCropModeId: null,
+      hyperlinkEditor: null,
       rev: this.state.rev + 1,
       ...rendering
     });
@@ -414,7 +425,8 @@ export class PptxEditorStore {
       selectedIds: [],
       textSelection: null,
       tableSelection: null,
-      pictureCropModeId: null
+      pictureCropModeId: null,
+      hyperlinkEditor: null
     });
 
   /** Insert a slide at `atIndex` (blank, or a clone of `duplicateOf`). */
@@ -472,7 +484,11 @@ export class PptxEditorStore {
         this.state.tableSelection?.shapeId === id
           ? this.state.tableSelection
           : null,
-      pictureCropModeId: this.state.pictureCropModeId === id ? id : null
+      pictureCropModeId: this.state.pictureCropModeId === id ? id : null,
+      hyperlinkEditor:
+        this.state.hyperlinkEditor?.shapeId === id
+          ? this.state.hyperlinkEditor
+          : null
     });
 
   toggleSelect = (id: string): void => {
@@ -485,7 +501,8 @@ export class PptxEditorStore {
       selectedId: ids[ids.length - 1] ?? null,
       textSelection: null,
       tableSelection: null,
-      pictureCropModeId: null
+      pictureCropModeId: null,
+      hyperlinkEditor: null
     });
   };
 
@@ -495,7 +512,8 @@ export class PptxEditorStore {
       selectedId: ids[0] ?? null,
       textSelection: null,
       tableSelection: null,
-      pictureCropModeId: null
+      pictureCropModeId: null,
+      hyperlinkEditor: null
     });
 
   setTextSelection = (selection: PptxEditorState['textSelection']): void =>
@@ -506,6 +524,9 @@ export class PptxEditorStore {
 
   setPictureCropMode = (shapeId: string | null): void =>
     this.set({ pictureCropModeId: shapeId });
+
+  setHyperlinkEditor = (request: HyperlinkEditorRequest | null): void =>
+    this.set({ hyperlinkEditor: request });
 
   setTextToolbarPointer = (active: boolean): void =>
     this.set({ textToolbarPointer: active });

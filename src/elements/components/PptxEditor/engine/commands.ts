@@ -1,4 +1,5 @@
 import type {
+  HyperlinkTarget,
   PictureCrop,
   RichPara,
   TableBorderTarget,
@@ -144,6 +145,21 @@ export type EditorCommand =
       shapeId: string;
       crop: PictureCrop;
       geometry?: Partial<Xfrm>;
+    }
+  | {
+      type: 'set-text-hyperlink';
+      slideId: string;
+      shapeId: string;
+      target: HyperlinkTarget | null;
+      ranges?: TextRange[];
+      run?: { paragraph: number; run: number };
+      displayText?: string;
+    }
+  | {
+      type: 'set-shape-hyperlink';
+      slideId: string;
+      shapeId: string;
+      target: HyperlinkTarget | null;
     }
   | {
       type: 'edit-table';

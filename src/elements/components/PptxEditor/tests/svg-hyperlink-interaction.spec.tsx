@@ -29,9 +29,10 @@ function addRunLink(shape: Shape, relationshipId: string, action?: string) {
 }
 
 async function mountLinked(
-  setup: (deck: Deck, slide: Slide) => void
+  setup: (deck: Deck, slide: Slide) => void,
+  readOnly = true
 ): Promise<HTMLAnchorElement> {
-  mounted = await mountEditor(<SvgSlide />);
+  mounted = await mountEditor(<SvgSlide readOnly={readOnly} />);
   const store = mounted.store;
   await act(async () => {
     store.loadFile(sampleBytes(), 'sample.pptx');
@@ -42,7 +43,7 @@ async function mountLinked(
   return mounted.host.querySelector('a[data-hyperlink]') as HTMLAnchorElement;
 }
 
-it('opens an external run hyperlink after the complete mouse click sequence', async () => {
+it('opens an external run hyperlink directly in readOnly mode', async () => {
   const link = await mountLinked((deck, slide) => {
     const shape = addTextBox(
       deck,
@@ -60,7 +61,7 @@ it('opens an external run hyperlink after the complete mouse click sequence', as
       true
     );
     addRunLink(shape, relationshipId);
-  });
+  }, true);
   const open = jest.spyOn(window, 'open').mockImplementation(() => null);
 
   await act(async () => {
@@ -82,7 +83,50 @@ it('opens an external run hyperlink after the complete mouse click sequence', as
   );
 });
 
-it('navigates an internal PowerPoint hyperlink to its target slide', async () => {
+it('shows non-hijacking LinkPreviewChip on plain click in edit mode and navigates on Ctrl/Cmd+Click', async () => {
+  const link = await mountLinked((deck, slide) => {
+    const shape = addTextBox(
+      deck,
+      slide,
+      914400,
+      914400,
+      3000000,
+      600000,
+      'Open docs'
+    );
+    const relationshipId = deck.pkg.addRelationship(
+      slide.path,
+      'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink',
+      'https://example.com/docs',
+      true
+    );
+    addRunLink(shape, relationshipId);
+  }, false);
+  const open = jest.spyOn(window, 'open').mockImplementation(() => null);
+
+  // Plain click in edit mode opens the preview chip without hijacking navigation
+  await act(async () => {
+    link.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true })
+    );
+  });
+  expect(open).not.toHaveBeenCalled();
+  expect(mounted!.host.querySelector('[data-link-preview-chip]')).toBeTruthy();
+
+  // Ctrl+Click navigates immediately even in edit mode
+  await act(async () => {
+    link.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })
+    );
+  });
+  expect(open).toHaveBeenCalledWith(
+    'https://example.com/docs',
+    '_blank',
+    'noopener,noreferrer'
+  );
+});
+
+it('navigates an internal PowerPoint hyperlink to its target slide in readOnly mode', async () => {
   let shape!: Shape;
   const link = await mountLinked((deck, slide) => {
     const target = deck.slides[1];
@@ -101,7 +145,7 @@ it('navigates an internal PowerPoint hyperlink to its target slide', async () =>
       target.path.split('/').at(-1)!
     );
     addRunLink(shape, relationshipId, 'ppaction://hlinksldjump');
-  });
+  }, true);
 
   await act(async () =>
     link.dispatchEvent(

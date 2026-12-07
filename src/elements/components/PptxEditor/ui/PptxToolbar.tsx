@@ -4,7 +4,12 @@ import {
   usePptxEditorState,
   usePptxEditorStore
 } from '../state/PptxEditorContext';
-import { readPictureCrop, type TextStyle } from '../core/model/edit';
+import {
+  readPictureCrop,
+  readRunHyperlink,
+  readShapeHyperlink,
+  type TextStyle
+} from '../core/model/edit';
 import { resolveColorAt } from '../core/render/color';
 import { resolveListProps } from '../core/model/resolve';
 import {
@@ -85,6 +90,8 @@ export function Toolbar({
     : 'wide';
   const sh = selectedShape();
   const pictureCrop = sh?.type === 'pic' ? readPictureCrop(sh) : undefined;
+  const activeShapeLink =
+    deck && slide && sh ? readShapeHyperlink(deck, slide, sh) : null;
   const selectedRange =
     textSelection && textSelection.shapeId === sh?.id
       ? textSelection.ranges[0]
@@ -148,6 +155,16 @@ export function Toolbar({
     : undefined;
   const run =
     runAtRange || sh?.text?.paragraphs.flatMap((p) => p.runs)[0] || tableRun;
+  const activeRunLink =
+    deck && slide && runAtRange
+      ? readRunHyperlink(deck, slide, runAtRange.node)
+      : null;
+  const hasActiveLink = !!(activeShapeLink || activeRunLink);
+  const canHyperlink =
+    !!sh &&
+    selectedIds.length === 1 &&
+    sh.type !== 'table' &&
+    sh.type !== 'group';
   // The toolbar should show the font/size the text actually renders with, which
   // for a placeholder run often comes from the inherited layout/master style
   // rather than the run itself.
@@ -1496,6 +1513,60 @@ export function Toolbar({
                       </>
                     );
                   })()}
+                {/* Hyperlink button for selected text/shape/image */}
+                {canHyperlink && sh && (
+                  <>
+                    <span css={styles.sep} />
+                    <B
+                      on={
+                        hasActiveLink ||
+                        state.hyperlinkEditor?.shapeId === sh.id
+                      }
+                      onClick={() => {
+                        const sel = store.getState().textSelection;
+                        store.commitSvgTextEdit?.();
+                        const ranges =
+                          sel?.shapeId === sh.id && sel.ranges.length
+                            ? sel.ranges
+                            : undefined;
+                        store.setHyperlinkEditor({
+                          shapeId: sh.id,
+                          ...(ranges ? { ranges } : {})
+                        });
+                        store.setTextToolbarPointer(false);
+                      }}
+                      title={withShortcut(
+                        hasActiveLink ? 'Edit link' : 'Insert link',
+                        'K'
+                      )}
+                    >
+                      <span
+                        css={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4
+                        }}
+                      >
+                        <svg
+                          viewBox='0 0 24 24'
+                          width={14}
+                          height={14}
+                          css={{
+                            fill: 'none',
+                            stroke: 'currentColor',
+                            strokeWidth: 2,
+                            strokeLinecap: 'round',
+                            strokeLinejoin: 'round'
+                          }}
+                        >
+                          <path d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71' />
+                          <path d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71' />
+                        </svg>
+                        <span>{hasActiveLink ? 'Edit Link' : 'Link'}</span>
+                      </span>
+                    </B>
+                  </>
+                )}
                 {/* Delete closes the shape group, right after the color picker
                 and the contextual tools — grouped with them, not floated to an
                 edge (no flex spacer). */}
