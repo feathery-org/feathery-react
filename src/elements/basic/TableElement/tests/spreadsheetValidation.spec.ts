@@ -312,9 +312,16 @@ describe('fieldCellRules with the form fields', () => {
       options_field_key: 'tier'
     });
     const rules = fieldCellRules(
-      [borrowing('age'), borrowing('notes'), borrowing('plan', 'hidden')],
+      [
+        borrowing('age'),
+        borrowing('notes'),
+        borrowing('plan', 'hidden'),
+        borrowing('elsewhere')
+      ],
       servars
     );
+    // A field on another form: its type is unknown here, so no list.
+    expect(rules.elsewhere).toBeUndefined();
     // A number column keeps its number check: the server rejects "Gold".
     expect(rules.age).toEqual({ label: 'age', type: 'number' });
     // Free text and hidden-field columns take the borrowed list.

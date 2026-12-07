@@ -4178,15 +4178,22 @@ function Form({
     // The table saves its cells through the debounced custom submit. A
     // server-side rule reads saved answers, so it waits for that save;
     // client-side rules read the values already in place and run at once.
-    const saved = (logicRules ?? []).some(
-      (rule: any) => rule.trigger_event === 'change' && rule.server_side
-    )
-      ? Promise.all([
+    const currentStepId = (internalState[_internalId]?.currentStep ?? {}).id;
+    let saved: Promise<unknown> | undefined;
+    tableChangeTriggers(table.id, writes, servarByKey).forEach((trigger) => {
+      const waits = (logicRules ?? []).some(
+        (rule: any) =>
+          rule.trigger_event === 'change' &&
+          rule.server_side &&
+          canRunAction(rule, currentStepId, { trigger }, undefined)
+      );
+      // One save for the whole edit. A failed save must not stop the rules:
+      // they then read the last saved answers, as a field's change rule does.
+      if (waits)
+        saved ??= Promise.all([
           client.flushCustomFields(),
           defaultClient.flushCustomFields()
-        ])
-      : undefined;
-    tableChangeTriggers(table.id, writes, servarByKey).forEach((trigger) => {
+        ]).catch((e) => console.warn('Table edit was not saved', e));
       const logic = runUserLogic(
         'change',
         () => ({
@@ -4195,7 +4202,7 @@ function Form({
           valueRepeatIndex: null
         }),
         undefined,
-        saved
+        waits ? saved : undefined
       );
       callbackRef.current.addCallback(logic);
     });

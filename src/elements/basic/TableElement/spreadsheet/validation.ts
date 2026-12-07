@@ -452,11 +452,15 @@ export function fieldCellRules(
     const fieldType = servar?.type ?? column.field_type ?? '';
     const type = FIELD_TYPES[fieldType];
     // Borrowed options replace the column's own check with a text choice, so
-    // they apply only where the column's field stores any text. A number or
-    // email column keeps its own rule: the server would reject "Gold" there.
+    // they apply only where the column's field is known to store any text. A
+    // number or email column keeps its own rule: the server would reject
+    // "Gold" there. So does a field this form does not hold (one that lives
+    // on another form), whose type cannot be read here.
     const borrows =
       !!column.options_field_key &&
-      (!servar || TEXT_OR_CHOICE_TYPES.has(servar.type));
+      (servar
+        ? TEXT_OR_CHOICE_TYPES.has(servar.type)
+        : column.field_type === 'hidden');
     const options = choiceOptions(
       borrows ? servarByKey?.get(column.options_field_key as string) : servar
     );
