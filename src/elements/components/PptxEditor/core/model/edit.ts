@@ -205,8 +205,15 @@ export function setPictureCrop(
     geometry = el('a:prstGeom', { prst: crop.clipGeometry }, [el('a:avLst')]);
     childrenOf(spPr).push(geometry);
   }
-  setAttr(geometry, 'prst', crop.clipGeometry);
-  shape.geom = crop.clipGeometry;
+  // Preserve rounded-rectangle corners when cropping a rounded picture unless
+  // the user explicitly switches to ellipse clipping.
+  const currentPrst = getAttr(geometry, 'prst');
+  const nextPrst =
+    crop.clipGeometry === 'rect' && currentPrst === 'roundRect'
+      ? 'roundRect'
+      : crop.clipGeometry;
+  setAttr(geometry, 'prst', nextPrst);
+  shape.geom = nextPrst;
 
   const blipFill = ensureChild(shape.node, 'p:blipFill');
   let srcRect = child(blipFill, 'a:srcRect');

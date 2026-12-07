@@ -811,6 +811,21 @@ export function SvgSlide({
     setCropPreview(cropShape ? readPictureCrop(cropShape) : null);
   }, [cropShape, pictureCropModeId, rev]);
 
+  // Hide the underlying SVG picture while the interactive crop overlay is
+  // active so the uncropped 30% ghost and clipped preview never double-render
+  // on top of the stale SVG element during edge drags.
+  useEffect(() => {
+    if (!cropShape) return;
+    const gEl = svgHostRef.current?.querySelector(
+      `[data-shape-id="${cropShape.id}"]`
+    ) as SVGGElement | null;
+    if (!gEl) return;
+    gEl.style.visibility = 'hidden';
+    return () => {
+      gEl.style.visibility = '';
+    };
+  }, [cropShape, renderRev, structureRev]);
+
   // Render the SVG before measuring shapes. Revisions on the same slide reconcile
   // into the mounted tree; only loading another deck/slide swaps the root.
   useLayoutEffect(() => {
@@ -1539,8 +1554,9 @@ export function SvgSlide({
         const dxPct = (localDx / Math.max(1, g.startBox.width)) * 100;
         const dyPct = (localDy / Math.max(1, g.startBox.height)) * 100;
         const next = deepClone(start);
-        const clamp = (value: number, max: number) =>
-          Math.max(0, Math.min(max, value));
+        const clampRange = (value: number, min: number, max: number) =>
+          Math.max(min, Math.min(max, value));
+        const clamp = (value: number, max: number) => clampRange(value, 0, max);
         if (g.cropMove) {
           let horizontalCrop = start.cropPct.left + start.cropPct.right;
           let verticalCrop = start.cropPct.top + start.cropPct.bottom;
@@ -1617,8 +1633,9 @@ export function SvgSlide({
               start.cropPct.left +
                 Math.max(0, 1 - MIN_EMU / s.cx) * visibleW * 100
             );
-            next.cropPct.left = clamp(
+            next.cropPct.left = clampRange(
               start.cropPct.left + (localDx / scale / s.cx) * visibleW * 100,
+              Math.min(0, start.cropPct.left),
               maxLeft
             );
             const effective =
@@ -1633,8 +1650,9 @@ export function SvgSlide({
               start.cropPct.right +
                 Math.max(0, 1 - MIN_EMU / s.cx) * visibleW * 100
             );
-            next.cropPct.right = clamp(
+            next.cropPct.right = clampRange(
               start.cropPct.right - (localDx / scale / s.cx) * visibleW * 100,
+              Math.min(0, start.cropPct.right),
               maxRight
             );
             const effective =
@@ -1648,8 +1666,9 @@ export function SvgSlide({
               start.cropPct.top +
                 Math.max(0, 1 - MIN_EMU / s.cy) * visibleH * 100
             );
-            next.cropPct.top = clamp(
+            next.cropPct.top = clampRange(
               start.cropPct.top + (localDy / scale / s.cy) * visibleH * 100,
+              Math.min(0, start.cropPct.top),
               maxTop
             );
             const effective =
@@ -1663,8 +1682,9 @@ export function SvgSlide({
               start.cropPct.bottom +
                 Math.max(0, 1 - MIN_EMU / s.cy) * visibleH * 100
             );
-            next.cropPct.bottom = clamp(
+            next.cropPct.bottom = clampRange(
               start.cropPct.bottom - (localDy / scale / s.cy) * visibleH * 100,
+              Math.min(0, start.cropPct.bottom),
               maxBottom
             );
             const effective =
@@ -1691,7 +1711,8 @@ export function SvgSlide({
         setCropPreview(next);
         const image = g.targets[0].gEl?.querySelector('image');
         if (image) {
-          const { cx, cy } = g.targets[0].startGeom;
+          const geom = g.targets[0].pending ?? g.targets[0].startGeom;
+          const { cx, cy } = geom;
           const left = next.cropPct.left / 100;
           const top = next.cropPct.top / 100;
           const right = next.cropPct.right / 100;
@@ -2909,27 +2930,37 @@ export function SvgSlide({
                             top: `${imageTop}%`,
                             width: `${imageWidth}%`,
                             height: `${imageHeight}%`,
+                            maxWidth: 'none',
+                            objectFit: 'fill',
                             opacity: 0.3,
                             pointerEvents: 'none'
                           }}
                         />
-                        <img
-                          src={cropShape.imageSrc}
-                          alt=''
-                          draggable={false}
+                        <div
                           style={{
                             position: 'absolute',
-                            left: `${imageLeft}%`,
-                            top: `${imageTop}%`,
-                            width: `${imageWidth}%`,
-                            height: `${imageHeight}%`,
-                            clipPath: `inset(${Math.max(0, top)}% ${Math.max(
-                              0,
-                              right
-                            )}% ${Math.max(0, bottom)}% ${Math.max(0, left)}%)`,
+                            inset: 0,
+                            overflow: 'hidden',
+                            borderRadius: round,
                             pointerEvents: 'none'
                           }}
-                        />
+                        >
+                          <img
+                            src={cropShape.imageSrc}
+                            alt=''
+                            draggable={false}
+                            style={{
+                              position: 'absolute',
+                              left: `${imageLeft}%`,
+                              top: `${imageTop}%`,
+                              width: `${imageWidth}%`,
+                              height: `${imageHeight}%`,
+                              maxWidth: 'none',
+                              objectFit: 'fill',
+                              pointerEvents: 'none'
+                            }}
+                          />
+                        </div>
                       </>
                     )}
                   </div>
