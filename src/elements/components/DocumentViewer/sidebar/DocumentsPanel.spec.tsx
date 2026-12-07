@@ -8,11 +8,13 @@ function Panel({
   documents,
   signers = [],
   visibilitySigners = [],
+  visibilityStale = false,
   onNavigate = jest.fn()
 }: {
   documents: ViewerDocument[];
   signers?: SigningRecipient[];
   visibilitySigners?: number[];
+  visibilityStale?: boolean;
   onNavigate?: (pdfUrl: string, pageIndex: number) => void;
 }) {
   const [viewAs, setViewAs] = useState<number | null>(null);
@@ -21,6 +23,7 @@ function Panel({
       documents={documents}
       signers={signers}
       visibilitySigners={visibilitySigners}
+      visibilityStale={visibilityStale}
       viewAs={viewAs}
       onViewAs={setViewAs}
       onNavigate={onNavigate}
@@ -101,6 +104,38 @@ describe('recipient visibility', () => {
         <Panel documents={documents} signers={signers} />
       </>
     );
+    expect(screen.queryByLabelText('View access as')).toBeNull();
+    expect(screen.queryByText(/Visible|Hidden/)).toBeNull();
+  });
+
+  it('numbers same-named signers', () => {
+    render(
+      <Panel
+        documents={documents}
+        signers={[{ name: 'Sam' }, { name: 'Witness' }, { name: 'Sam' }]}
+        visibilitySigners={[0, 2]}
+      />
+    );
+    expect(
+      screen.getByText('Visible to Sam (Signer 1), Sam (Signer 3)')
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByLabelText('View access as')).getByText(
+        'Sam (Signer 3)'
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('withdraws access once the reviewer has edited', () => {
+    render(
+      <Panel
+        documents={documents}
+        signers={signers}
+        visibilitySigners={[0, 2]}
+        visibilityStale
+      />
+    );
+    expect(screen.getByText(/Your edits may change/)).toBeInTheDocument();
     expect(screen.queryByLabelText('View access as')).toBeNull();
     expect(screen.queryByText(/Visible|Hidden/)).toBeNull();
   });
