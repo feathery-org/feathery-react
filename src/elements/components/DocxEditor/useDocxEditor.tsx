@@ -19,6 +19,14 @@ import { loadStyles, waitForDocumentLoad, waitForEj } from './ejLoader';
 import { stampMissingContentControlColors } from './contentControlSafety';
 import { installDocumentTailInvariant } from './documentTailInvariant';
 import { installTableColumnInsertFix } from './tableColumnInsertFix';
+import {
+  applyBandedExportPlan,
+  applyTableBanding,
+  installTableBanding,
+  planBandedExport,
+  readTableBanding,
+  TableBandingSource
+} from './tableBanding';
 import { DocxSource } from './types';
 import {
   DocxBindingsState,
@@ -40,6 +48,16 @@ const BUILT_IN_SYNCFUSION_LICENSE_KEY =
 export function exportDocxSnapshot(editor: any): Promise<Blob> {
   if (!editor) return Promise.reject(new Error('Editor is not ready'));
   stampCardTable(editor);
+  // Read with the snapshot: the table-style banding Syncfusion's Word export
+  // drops (tblLook, the style's band rules) is put back into the file after.
+  const banding = planBandedExport(editor);
+  const exported = snapshotDocx(editor);
+  return banding
+    ? exported.then((blob) => applyBandedExportPlan(blob, banding))
+    : exported;
+}
+
+function snapshotDocx(editor: any): Promise<Blob> {
   const Writer = editor.wordExportModule?.constructor;
   if (!Writer || Writer === Object) return editor.saveAsBlob('Docx');
   const writer = new Writer();
@@ -987,6 +1005,12 @@ export function useDocxEditor({
   // regenerate land together, and stamping the stash with the incoming key there
   // would restore the outgoing document into the new one.
   const openedKeyRef = useRef('');
+  // The opened .docx's table banding (style bands + each table's tblLook),
+  // which the SFDT model cannot hold - kept so a carried document gets it back.
+  const bandingRef = useRef<{
+    key: string;
+    source: TableBandingSource | null;
+  } | null>(null);
 
   // Load the CDN assets and instantiate the editor. Ordinary readOnly updates
   // happen in place; changing the review gate recreates the instance so an
@@ -1118,6 +1142,7 @@ export function useDocxEditor({
           // customizations: every host gets them, gated or not.
           installTableRowResizeFix(ed);
           installTableColumnInsertFix(ed);
+          installTableBanding(ed);
           // Ctrl+Z / Ctrl+Y through Robin's undo routing where a document session is mounted
           installHistoryRouting(ed);
           installTrackedContentControlDeletion(ed);
@@ -1222,6 +1247,10 @@ export function useDocxEditor({
       // instead of re-fetching bytes that predate it.
       try {
         editor.open(carried.sfdt);
+        applyTableBanding(
+          editor,
+          bandingRef.current?.key === openKey ? bandingRef.current.source : null
+        );
         openedKeyRef.current = openKey;
         ignoreContentChangeRef.current = false;
         setLoading(false);
@@ -1255,6 +1284,7 @@ export function useDocxEditor({
         // Registered before the open so a fast load cannot outrun the listener.
         const documentLoaded = waitForDocumentLoad(liveEditor);
         let cardTable: CardTableEntry[] = [];
+        let banding: TableBandingSource | null = null;
         try {
           if ('sfdt' in openSource) {
             // A restored version can carry this exact clean snapshot. Opening
@@ -1265,6 +1295,7 @@ export function useDocxEditor({
             const buffer = await resolveBuffer(openSource);
             if (cancelled) return;
             cardTable = cardTableIn(buffer);
+            banding = readTableBanding(buffer);
             if (!serviceUrl) {
               throw new Error('serviceUrl is required to open a .docx');
             }
@@ -1303,6 +1334,10 @@ export function useDocxEditor({
         // hits it too. See contentControlSafety.
         stampMissingContentControlColors(liveEditor);
         restoreCards(liveEditor, cardTable);
+        // Paint the table-style row bands the import cannot represent, and
+        // remember them so row inserts/deletes re-band (see tableBanding).
+        applyTableBanding(liveEditor, banding);
+        bandingRef.current = { key: openKey, source: banding };
         // Opening SFDT can copy trackChanges=true onto the editor (and the
         // container, via documentChange). Put the review host back in user
         // mode before keystrokes can land.
