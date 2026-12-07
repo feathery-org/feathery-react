@@ -365,6 +365,78 @@ describe('native dashboard Tabs', () => {
       expect(icon).not.toHaveStyle({ filter: 'brightness(0%)' });
     });
 
+    describe('state icon colors', () => {
+      // jsdom picks a color by rule order, not specificity, so the state
+      // rules are read from the style targets the tab button nests them in.
+      const stateIconColors = (styles: any, mobile_styles?: any) => {
+        const element = {
+          id: 'state-icon-tabs',
+          properties: { entries: mediaEntries },
+          styles,
+          mobile_styles
+        };
+        const responsive = new ResponsiveStyles(element, [], true);
+        render(
+          <TabsElement
+            element={element}
+            responsiveStyles={responsive}
+            stepKey='notes'
+          />
+        );
+        const iconColor = (target: string) =>
+          responsive.getTarget(target)['[data-feathery-tab-icon]']?.color;
+        return {
+          base: responsive.getTarget('img').color,
+          hover: iconColor('tabHover'),
+          active: iconColor('tabActive'),
+          mobileActive: (responsive.getTargets('tabActive') as any)[
+            '@media (max-width: 478px)'
+          ]?.['[data-feathery-tab-icon]']?.color
+        };
+      };
+
+      it('keeps each state text color when the default icon color is set', () => {
+        expect(
+          stateIconColors({
+            icon_color: 'FFA500',
+            hover_font_color: '1D4ED8',
+            selected_font_color: '3B82F6'
+          })
+        ).toMatchObject({
+          base: '#FFA500',
+          hover: '#1D4ED8',
+          active: '#3B82F6'
+        });
+      });
+
+      it('lets a state icon color win over that state text color', () => {
+        expect(
+          stateIconColors(
+            {
+              icon_color: 'FFA500',
+              hover_font_color: '1D4ED8',
+              hover_icon_color: 'EF4444',
+              selected_font_color: '3B82F6',
+              selected_icon_color: '22C55E'
+            },
+            { selected_icon_color: 'A855F7' }
+          )
+        ).toMatchObject({
+          hover: '#EF4444',
+          active: '#22C55E',
+          mobileActive: '#A855F7'
+        });
+      });
+
+      it('leaves the default icon color in place when a state sets no color', () => {
+        expect(stateIconColors({ icon_color: 'FFA500' })).toMatchObject({
+          base: '#FFA500',
+          hover: undefined,
+          active: undefined
+        });
+      });
+    });
+
     it('names an icon-only tab by its step key and centers the icon', () => {
       const element = {
         id: 'icon-only-tabs',
