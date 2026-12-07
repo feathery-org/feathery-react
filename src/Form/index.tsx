@@ -641,8 +641,6 @@ function Form({
   // Force-submit the file upload fields a Generate Documents action includes,
   // regardless of the button's submit toggle, so the backend has the files.
   const submitDocumentSourceFiles = async (action: Record<string, any>) => {
-    // A container rejects upload sources, so there's nothing to send.
-    if (editorContainerId(action)) return;
     const fileEntries = documentSourceUploadFields(action.documents, steps).map(
       ({ servar, step }) => fileSubmitEntry(servar, step)
     );

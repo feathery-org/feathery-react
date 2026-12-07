@@ -147,6 +147,7 @@ const schema = {
             actions: [
               {
                 type: ACTION_GENERATE_ENVELOPES,
+                envelope_action: 'open_in_editor',
                 editor_mode: CONTAINER,
                 documents: [`document-${CONTAINER}`],
                 editor_toolbar_actions: ['download']
