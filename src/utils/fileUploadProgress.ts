@@ -206,6 +206,17 @@ export const unregisterToastHost = (instanceId: string) => {
 export const isLeaderToastHost = (instanceId: string) =>
   toastHosts[0] === instanceId;
 
+// Drop session-scoped upload progress when the host restarts the SDK on
+// another form or user. Subscriptions and toast hosts stay: mounted forms own
+// those.
+export const clearUploadProgress = () => {
+  enabledForms.clear();
+  uploads.clear();
+  pendingFinishes.forEach((timeout) => clearTimeout(timeout));
+  pendingFinishes.clear();
+  notify();
+};
+
 // Test-only: reset all module state between specs
 export const _resetFileUploadProgress = () => {
   enabledForms.clear();
