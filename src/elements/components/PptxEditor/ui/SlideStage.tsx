@@ -3252,6 +3252,7 @@ const styles: Record<string, React.CSSProperties> = {
     minHeight: 0,
     position: 'relative',
     overflow: 'auto',
+    scrollbarGutter: 'stable',
     display: 'flex',
     alignItems: 'flex-start',
     padding: 16,
