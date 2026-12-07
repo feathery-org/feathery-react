@@ -10,10 +10,26 @@ import {
 } from '../core/render/svg';
 import {
   readPictureCrop,
+  readRunHyperlink,
+  readShapeHyperlink,
+  type HyperlinkTarget,
+  type PictureCornerRadiusPreset,
   type PictureCrop,
+  type PictureFitMode,
+  type ResolvedHyperlink,
   type RichPara,
   type RichRun
 } from '../core/model/edit';
+import { FloatingImageBar } from './FloatingImageBar';
+import { HyperlinkPopover } from './HyperlinkPopover';
+import { LinkPreviewChip } from './LinkPreviewChip';
+import {
+  firstImageFileFromDataTransfer,
+  fitImageToDefaultBox,
+  measurePictureInDeck,
+  readImageFromFile,
+  type LoadedImageAsset
+} from './imageUtils';
 import {
   tableCell,
   tableCellGridSpan,
@@ -584,8 +600,21 @@ export function SvgSlide({
   const tableSelection = state.tableSelection;
   const pictureCropModeId = state.pictureCropModeId;
   const setPictureCropMode = store.setPictureCropMode;
+  const hyperlinkEditor = state.hyperlinkEditor;
+  const setHyperlinkEditor = store.setHyperlinkEditor;
 
   const [box, setBox] = useState<OverlayBox | null>(null);
+  const [stageMetrics, setStageMetrics] = useState<{
+    originX: number;
+    originY: number;
+    scale: number;
+  } | null>(null);
+  const [previewedRunLink, setPreviewedRunLink] = useState<{
+    shapeId: string;
+    paragraph: number;
+    run: number;
+    anchor: { left: number; top: number; width: number; height: number } | null;
+  } | null>(null);
   const [layoutTick, setLayoutTick] = useState(0);
 
   // Pinch arrives as a ctrlKey wheel event; one native (non-passive) listener
@@ -716,6 +745,16 @@ export function SvgSlide({
     h: number;
   } | null>(null);
   const [cropPreview, setCropPreview] = useState<PictureCrop | null>(null);
+  const [dragOverStage, setDragOverStage] = useState(false);
+  const [dragOverPic, setDragOverPic] = useState<{
+    shapeId: string;
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    rot: number;
+  } | null>(null);
+  const dragDepthRef = useRef(0);
 
   // active gesture lives in one ref so the window listeners (installed once) never
   // go stale, and re-renders during a drag don't churn them.
@@ -743,10 +782,20 @@ export function SvgSlide({
     pictureCropModeId === selectedShapes[0].id
       ? selectedShapes[0]
       : null;
+  const selectedPic =
+    !readOnly && selectedShapes.length === 1 && selectedShapes[0].type === 'pic'
+      ? selectedShapes[0]
+      : null;
 
   useEffect(() => {
     setCropPreview(cropShape ? readPictureCrop(cropShape) : null);
   }, [cropShape, pictureCropModeId, rev]);
+
+  useEffect(() => {
+    setPreviewedRunLink((cur) =>
+      cur && cur.shapeId === selectedId ? cur : null
+    );
+  }, [activeSlide, selectedId]);
 
   // Render the SVG before measuring shapes. Revisions on the same slide reconcile
   // into the mounted tree; only loading another deck/slide swaps the root.
@@ -790,17 +839,23 @@ export function SvgSlide({
   useLayoutEffect(() => {
     const svgEl = svgHostRef.current?.querySelector('svg');
     const hostEl = hostRef.current;
-    if (!deck || !svgEl || !hostEl || selectedShapes.length === 0) {
+    if (!deck || !svgEl || !hostEl || !slideSize) {
+      setStageMetrics(null);
       setBox(null);
       return;
     }
     const svgRect = svgEl.getBoundingClientRect();
     const hostRect = hostEl.getBoundingClientRect();
-    const scale = svgRect.width / slideSize!.cx;
+    const scale = svgRect.width / slideSize.cx;
     scaleRef.current = scale;
     const originX = svgRect.left - hostRect.left + hostEl.scrollLeft;
     const originY = svgRect.top - hostRect.top + hostEl.scrollTop;
     originRef.current = { x: originX, y: originY };
+    setStageMetrics({ originX, originY, scale });
+    if (selectedShapes.length === 0) {
+      setBox(null);
+      return;
+    }
     if (selectedShapes.length === 1) {
       const s = selectedShapes[0].xfrm!;
       const grid =
@@ -982,6 +1037,42 @@ export function SvgSlide({
       if (e.key === 'Escape') {
         e.preventDefault();
         div.blur();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        e.stopPropagation();
+        const currentRanges = selectedTextRanges(
+          div,
+          featheryWindow().getSelection()
+        );
+        let linkedRun: { paragraph: number; run: number } | undefined;
+        if (!currentRanges.length) {
+          const anchorNode = featheryWindow().getSelection()?.anchorNode;
+          const anchorEl =
+            anchorNode instanceof Element
+              ? anchorNode
+              : anchorNode?.parentElement;
+          const linkEl = anchorEl?.closest?.(
+            'a[data-hyperlink]'
+          ) as HTMLElement | null;
+          if (linkEl?.dataset.sourceParagraph && linkEl.dataset.sourceRun) {
+            linkedRun = {
+              paragraph: Number(linkEl.dataset.sourceParagraph),
+              run: Number(linkEl.dataset.sourceRun)
+            };
+          }
+        }
+        commitRef.current();
+        setHyperlinkEditor({
+          shapeId: editingId,
+          ...(currentRanges.length
+            ? { ranges: currentRanges }
+            : linkedRun
+            ? { run: linkedRun }
+            : {}),
+          viaKeyboard: true
+        });
         return;
       }
       const selection = featheryWindow().getSelection();
@@ -2084,24 +2175,81 @@ export function SvgSlide({
     );
   };
 
-  const onHostClick = (e: React.MouseEvent) => {
-    if (editingId || editingCell) return;
-    const link = (e.target as Element).closest?.(
-      'a[data-hyperlink]'
-    ) as HTMLAnchorElement | null;
-    if (!link) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const slideTarget = link.dataset.slideTarget;
-    if (slideTarget && deck) {
-      const index = deck.slides.findIndex(
-        (candidate) => candidate.path === slideTarget
-      );
-      if (index >= 0) store.setActiveSlide(index);
+  const navigateToHyperlink = (link: ResolvedHyperlink) => {
+    if (link.kind === 'slide') {
+      store.setActiveSlide(link.slideIndex);
       return;
     }
-    const href = link.getAttribute('href');
-    if (href) featheryWindow().open(href, '_blank', 'noopener,noreferrer');
+    featheryWindow().open(link.url, '_blank', 'noopener,noreferrer');
+  };
+
+  const onHostClick = (e: React.MouseEvent) => {
+    if (editingId || editingCell) return;
+    const targetEl = e.target as Element;
+    const link = targetEl.closest?.(
+      'a[data-hyperlink]'
+    ) as HTMLAnchorElement | null;
+    if (link) {
+      e.preventDefault();
+      e.stopPropagation();
+      const directNav = readOnly || e.metaKey || e.ctrlKey;
+      if (directNav) {
+        const slideTarget = link.dataset.slideTarget;
+        if (slideTarget && deck) {
+          const index = deck.slides.findIndex(
+            (candidate) => candidate.path === slideTarget
+          );
+          if (index >= 0) store.setActiveSlide(index);
+          return;
+        }
+        const href = link.getAttribute('href');
+        if (href) featheryWindow().open(href, '_blank', 'noopener,noreferrer');
+        return;
+      }
+      // Edit mode plain click: non-hijacking Click-to-Preview Link Chip.
+      const shapeG = slideShapeElement(link, slide);
+      const shapeId = shapeG?.dataset.shapeId;
+      const paragraph = Number(link.dataset.sourceParagraph);
+      const run = Number(link.dataset.sourceRun);
+      if (shapeId && Number.isInteger(paragraph) && Number.isInteger(run)) {
+        select(shapeId);
+        const hostEl = hostRef.current;
+        const linkRect = link.getBoundingClientRect();
+        const hostRect = hostEl?.getBoundingClientRect();
+        const anchor =
+          hostEl && hostRect && linkRect.width > 0
+            ? {
+                left: linkRect.left - hostRect.left + hostEl.scrollLeft,
+                top: linkRect.top - hostRect.top + hostEl.scrollTop,
+                width: linkRect.width,
+                height: linkRect.height
+              }
+            : null;
+        setPreviewedRunLink({ shapeId, paragraph, run, anchor });
+      }
+      return;
+    }
+
+    // Shape/image click hyperlink: direct navigation in readOnly or Cmd/Ctrl+Click.
+    if (readOnly || e.metaKey || e.ctrlKey) {
+      const shapeG = targetEl.closest?.(
+        '[data-shape-hyperlink]'
+      ) as HTMLElement | null;
+      if (shapeG) {
+        e.preventDefault();
+        e.stopPropagation();
+        const slideTarget = shapeG.dataset.slideTarget;
+        if (slideTarget && deck) {
+          const index = deck.slides.findIndex(
+            (candidate) => candidate.path === slideTarget
+          );
+          if (index >= 0) store.setActiveSlide(index);
+          return;
+        }
+        const href = shapeG.dataset.hyperlinkHref;
+        if (href) featheryWindow().open(href, '_blank', 'noopener,noreferrer');
+      }
+    }
   };
 
   // double-click a text shape (or its selection overlay) to edit its text in place
@@ -2183,6 +2331,34 @@ export function SvgSlide({
           slide.shapes.filter((shape) => shape.xfrm).map((shape) => shape.id)
         );
         return;
+      }
+      // Cmd/Ctrl+K opens the hyperlink editor for the selected shape/image or text.
+      if (meta && e.key.toLowerCase() === 'k' && deck && slide) {
+        if (selectedIds.length === 1) {
+          const targetShape = slide.shapes.find(
+            (candidate) => candidate.id === selectedIds[0]
+          );
+          if (
+            targetShape &&
+            targetShape.type !== 'table' &&
+            targetShape.type !== 'group'
+          ) {
+            e.preventDefault();
+            const runTarget =
+              previewedRunLink?.shapeId === targetShape.id
+                ? {
+                    paragraph: previewedRunLink.paragraph,
+                    run: previewedRunLink.run
+                  }
+                : undefined;
+            setHyperlinkEditor({
+              shapeId: targetShape.id,
+              ...(runTarget ? { run: runTarget } : {}),
+              viaKeyboard: true
+            });
+            return;
+          }
+        }
       }
       // Cmd/Ctrl+B/I/U toggle the selected shape's text style (while editing,
       // the browser handles these inside the contenteditable instead).
@@ -2335,8 +2511,279 @@ export function SvgSlide({
     editingId,
     editingCell,
     pictureCropModeId,
-    setPictureCropMode
+    setPictureCropMode,
+    previewedRunLink,
+    setHyperlinkEditor
   ]);
+
+  // Clipboard image paste (Cmd+V / Ctrl+V) on the slide stage.
+  useEffect(() => {
+    if (readOnly || !deck || !slide) return;
+    const host = hostRef.current;
+    if (!host) return;
+    const onPaste = (e: ClipboardEvent) => {
+      if (editingId || editingCell) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('[contenteditable="true"], input, textarea')) {
+        return;
+      }
+      const file = firstImageFileFromDataTransfer(e.clipboardData);
+      if (!file) return;
+      e.preventDefault();
+      readImageFromFile(file).then((asset) => {
+        const curDeck = store.getState().deck;
+        const curSlide = curDeck?.slides[store.getState().activeSlide];
+        if (!curDeck || !curSlide) return;
+        const { cx, cy } = fitImageToDefaultBox(asset.naturalSize);
+        const x = Math.max(0, Math.round((curDeck.size.cx - cx) / 2));
+        const y = Math.max(0, Math.round((curDeck.size.cy - cy) / 2));
+        const res = store.executeCommand(
+          {
+            type: 'insert-shape',
+            slideId: curSlide.path,
+            shape: {
+              kind: 'image',
+              bytes: asset.bytes,
+              extension: asset.extension,
+              x,
+              y,
+              cx,
+              cy
+            }
+          },
+          'Paste image'
+        );
+        const createdId = res?.createdShapeIds[0];
+        if (createdId) select(createdId);
+      });
+    };
+    host.addEventListener('paste', onPaste);
+    return () => host.removeEventListener('paste', onPaste);
+  }, [readOnly, deck, slide, editingId, editingCell, store, select]);
+
+  const hitPictureAtClientPoint = (clientX: number, clientY: number) => {
+    const svgEl = svgHostRef.current?.querySelector('svg');
+    const hostEl = hostRef.current;
+    if (!svgEl || !hostEl || !slide || !slideSize) return null;
+    const svgRect = svgEl.getBoundingClientRect();
+    if (!svgRect.width || !svgRect.height) return null;
+    const scale = svgRect.width / slideSize.cx;
+    const emuX = (clientX - svgRect.left) / scale;
+    const emuY = (clientY - svgRect.top) / scale;
+    const hostRect = hostEl.getBoundingClientRect();
+    const originX = svgRect.left - hostRect.left + hostEl.scrollLeft;
+    const originY = svgRect.top - hostRect.top + hostEl.scrollTop;
+    for (let i = slide.shapes.length - 1; i >= 0; i--) {
+      const candidate = slide.shapes[i];
+      if (candidate.type !== 'pic' || !candidate.xfrm) continue;
+      const { x, y, cx, cy, rot } = candidate.xfrm;
+      if (emuX >= x && emuX <= x + cx && emuY >= y && emuY <= y + cy) {
+        return {
+          shape: candidate,
+          emuX,
+          emuY,
+          overlay: {
+            shapeId: candidate.id,
+            left: originX + x * scale,
+            top: originY + y * scale,
+            width: cx * scale,
+            height: cy * scale,
+            rot
+          }
+        };
+      }
+    }
+    return { shape: null, emuX, emuY, overlay: null };
+  };
+
+  const hasDraggedFiles = (dt: DataTransfer | null | undefined) => {
+    if (!dt) return false;
+    if (dt.files?.length) return true;
+    const types = Array.from(dt.types || []);
+    return types.includes('Files');
+  };
+
+  const onStageDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
+    if (readOnly || !deck || !slide || !hasDraggedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setDragOverStage(true);
+    const hit = hitPictureAtClientPoint(e.clientX, e.clientY);
+    setDragOverPic(hit?.overlay ?? null);
+  };
+
+  const onStageDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (readOnly || !deck || !slide || !hasDraggedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    if (!dragOverStage) setDragOverStage(true);
+    const hit = hitPictureAtClientPoint(e.clientX, e.clientY);
+    const nextOverlay = hit?.overlay ?? null;
+    setDragOverPic((prev) =>
+      prev?.shapeId === nextOverlay?.shapeId ? prev : nextOverlay
+    );
+  };
+
+  const onStageDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (readOnly || !dragOverStage) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setDragOverStage(false);
+      setDragOverPic(null);
+    }
+  };
+
+  const onStageDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    if (readOnly || !deck || !slide) return;
+    const file = firstImageFileFromDataTransfer(e.dataTransfer);
+    dragDepthRef.current = 0;
+    setDragOverStage(false);
+    setDragOverPic(null);
+    if (!file) return;
+    e.preventDefault();
+    const hit = hitPictureAtClientPoint(e.clientX, e.clientY);
+    const targetPicId = hit?.shape?.id ?? null;
+    const dropEmu = hit ? { x: hit.emuX, y: hit.emuY } : null;
+    const slidePath = slide.path;
+    readImageFromFile(file).then((asset) => {
+      const curDeck = store.getState().deck;
+      const curSlide = curDeck?.slides.find((s) => s.path === slidePath);
+      if (!curDeck || !curSlide) return;
+      if (targetPicId) {
+        store.executeCommand(
+          {
+            type: 'replace-image',
+            slideId: curSlide.path,
+            shapeId: targetPicId,
+            bytes: asset.bytes,
+            extension: asset.extension,
+            fitMode: 'fill',
+            naturalSize: asset.naturalSize || undefined
+          },
+          'Replace image'
+        );
+        select(targetPicId);
+        return;
+      }
+      const { cx, cy } = fitImageToDefaultBox(asset.naturalSize);
+      const rawX = dropEmu ? dropEmu.x - cx / 2 : (curDeck.size.cx - cx) / 2;
+      const rawY = dropEmu ? dropEmu.y - cy / 2 : (curDeck.size.cy - cy) / 2;
+      const x = Math.max(0, Math.min(curDeck.size.cx - cx, Math.round(rawX)));
+      const y = Math.max(0, Math.min(curDeck.size.cy - cy, Math.round(rawY)));
+      const res = store.executeCommand(
+        {
+          type: 'insert-shape',
+          slideId: curSlide.path,
+          shape: {
+            kind: 'image',
+            bytes: asset.bytes,
+            extension: asset.extension,
+            x,
+            y,
+            cx,
+            cy
+          }
+        },
+        'Insert image'
+      );
+      const createdId = res?.createdShapeIds[0];
+      if (createdId) select(createdId);
+    });
+  };
+
+  const handleFloatingReplaceImage = (
+    asset: LoadedImageAsset,
+    fitMode: PictureFitMode
+  ) => {
+    if (!slide || !selectedPic) return;
+    store.executeCommand(
+      {
+        type: 'replace-image',
+        slideId: slide.path,
+        shapeId: selectedPic.id,
+        bytes: asset.bytes,
+        extension: asset.extension,
+        fitMode,
+        naturalSize: asset.naturalSize || undefined
+      },
+      'Replace image'
+    );
+  };
+
+  const handleFloatingToggleFit = (nextMode: PictureFitMode) => {
+    if (!deck || !slide || !selectedPic) return;
+    const picId = selectedPic.id;
+    const slidePath = slide.path;
+    measurePictureInDeck(deck, slide, selectedPic).then((naturalSize) => {
+      store.executeCommand(
+        {
+          type: 'set-picture-fit-mode',
+          slideId: slidePath,
+          shapeId: picId,
+          mode: nextMode,
+          naturalSize: naturalSize || undefined
+        },
+        nextMode === 'fill' ? 'Fill image frame' : 'Fit image in frame'
+      );
+    });
+  };
+
+  const handleFloatingCornerRadius = (preset: PictureCornerRadiusPreset) => {
+    if (!slide || !selectedPic) return;
+    store.executeCommand(
+      {
+        type: 'set-picture-corner-radius',
+        slideId: slide.path,
+        shapeId: selectedPic.id,
+        radius: preset
+      },
+      'Change image corners'
+    );
+  };
+
+  const handleFloatingSaveAltText = (altText: string) => {
+    if (!slide || !selectedPic) return;
+    store.executeCommand(
+      {
+        type: 'set-picture-alt-text',
+        slideId: slide.path,
+        shapeId: selectedPic.id,
+        altText
+      },
+      'Edit image alt text'
+    );
+  };
+
+  const handleFloatingResetCrop = () => {
+    if (!slide || !selectedPic) return;
+    const cur = readPictureCrop(selectedPic);
+    store.executeCommand(
+      {
+        type: 'set-picture-crop',
+        slideId: slide.path,
+        shapeId: selectedPic.id,
+        crop: {
+          clipGeometry: cur.clipGeometry,
+          cropPct: { left: 0, top: 0, right: 0, bottom: 0 }
+        }
+      },
+      'Reset picture crop'
+    );
+  };
+
+  const handleFloatingDeleteImage = () => {
+    if (!slide || !selectedPic) return;
+    store.executeCommand(
+      {
+        type: 'delete-shapes',
+        slideId: slide.path,
+        shapeIds: [selectedPic.id]
+      },
+      'Delete image'
+    );
+    select(null);
+  };
 
   if (!deck)
     return (
@@ -2355,6 +2802,10 @@ export function SvgSlide({
       onClick={onHostClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
+      onDragEnter={onStageDragEnter}
+      onDragOver={onStageDragOver}
+      onDragLeave={onStageDragLeave}
+      onDrop={onStageDrop}
     >
       <div ref={svgHostRef} style={{ ...styles.frame, width: `${zoom}%` }} />
       {tableMenu && (
@@ -3136,6 +3587,396 @@ export function SvgSlide({
               </div>
             </>
           )}
+        </div>
+      )}
+      {selectedPic && box && !editingId && !editingCell && (
+        <FloatingImageBar
+          shape={selectedPic}
+          box={box}
+          stageWidth={hostRef.current?.clientWidth || 960}
+          isCropping={!!cropShape}
+          hasLink={
+            !!(deck && slide && readShapeHyperlink(deck, slide, selectedPic))
+          }
+          onReplaceImage={handleFloatingReplaceImage}
+          onToggleCrop={() =>
+            setPictureCropMode(cropShape ? null : selectedPic.id)
+          }
+          onResetCrop={handleFloatingResetCrop}
+          onToggleFitMode={handleFloatingToggleFit}
+          onSelectCornerRadius={handleFloatingCornerRadius}
+          onSaveAltText={handleFloatingSaveAltText}
+          onOpenLink={() => setHyperlinkEditor({ shapeId: selectedPic.id })}
+          onDelete={handleFloatingDeleteImage}
+        />
+      )}
+      {/* Subtle corner link badges for shapes/images carrying click hyperlinks */}
+      {!readOnly &&
+        deck &&
+        slide &&
+        stageMetrics &&
+        slide.shapes.map((candidate) => {
+          if (!candidate.xfrm) return null;
+          const shapeLink = readShapeHyperlink(deck, slide, candidate);
+          if (!shapeLink) return null;
+          const badgeLeft =
+            stageMetrics.originX +
+            (candidate.xfrm.x + candidate.xfrm.cx) * stageMetrics.scale -
+            11;
+          const badgeTop =
+            stageMetrics.originY + candidate.xfrm.y * stageMetrics.scale - 11;
+          return (
+            <button
+              key={`link-badge-${candidate.id}`}
+              type='button'
+              data-overlay
+              data-shape-link-badge={candidate.id}
+              title={
+                shapeLink.kind === 'slide'
+                  ? `Linked to Slide ${shapeLink.slideIndex + 1}`
+                  : `Linked to ${shapeLink.url}`
+              }
+              aria-label={`Inspect hyperlink on ${candidate.name || 'shape'}`}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                select(candidate.id);
+              }}
+              style={{
+                position: 'absolute',
+                left: badgeLeft,
+                top: badgeTop,
+                width: 22,
+                height: 22,
+                padding: 0,
+                borderRadius: 99,
+                background: '#ffffff',
+                border: '1.5px solid #2563eb',
+                color: '#2563eb',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                boxShadow: '0 2px 6px rgba(15,23,42,0.14)',
+                cursor: 'pointer',
+                zIndex: 22,
+                pointerEvents: 'auto'
+              }}
+            >
+              <svg
+                width={12}
+                height={12}
+                viewBox='0 0 24 24'
+                style={{
+                  fill: 'none',
+                  stroke: 'currentColor',
+                  strokeWidth: 2.2,
+                  strokeLinecap: 'round',
+                  strokeLinejoin: 'round'
+                }}
+              >
+                <path d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71' />
+                <path d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71' />
+              </svg>
+            </button>
+          );
+        })}
+      {/* Click-to-Preview Link Chip (non-hijacking in edit mode) */}
+      {!readOnly &&
+        deck &&
+        slide &&
+        !hyperlinkEditor &&
+        !editingId &&
+        !editingCell &&
+        !cropShape &&
+        (() => {
+          // 1. Clicked text-run link
+          if (previewedRunLink) {
+            const targetShape = slide.shapes.find(
+              (s) => s.id === previewedRunLink.shapeId
+            );
+            const runNode =
+              targetShape?.text?.paragraphs[previewedRunLink.paragraph]?.runs[
+                previewedRunLink.run
+              ]?.node;
+            const runLink = readRunHyperlink(deck, slide, runNode);
+            if (targetShape && runLink) {
+              const anchor = previewedRunLink.anchor ||
+                box || { left: 24, top: 24, width: 120, height: 24 };
+              return (
+                <LinkPreviewChip
+                  link={runLink}
+                  anchor={anchor}
+                  stageWidth={hostRef.current?.clientWidth || 960}
+                  stageHeight={hostRef.current?.clientHeight || 600}
+                  onOpen={() => navigateToHyperlink(runLink)}
+                  onEdit={() =>
+                    setHyperlinkEditor({
+                      shapeId: targetShape.id,
+                      run: {
+                        paragraph: previewedRunLink.paragraph,
+                        run: previewedRunLink.run
+                      }
+                    })
+                  }
+                  onUnlink={() => {
+                    store.executeCommand(
+                      {
+                        type: 'set-text-hyperlink',
+                        slideId: slide.path,
+                        shapeId: targetShape.id,
+                        run: {
+                          paragraph: previewedRunLink.paragraph,
+                          run: previewedRunLink.run
+                        },
+                        target: null
+                      },
+                      'Remove hyperlink'
+                    );
+                    setPreviewedRunLink(null);
+                  }}
+                />
+              );
+            }
+          }
+          // 2. Selected shape/image with a shape-level hyperlink
+          if (selectedShapes.length === 1 && box) {
+            const single = selectedShapes[0];
+            const shapeLink = readShapeHyperlink(deck, slide, single);
+            if (shapeLink) {
+              return (
+                <LinkPreviewChip
+                  link={shapeLink}
+                  anchor={box}
+                  stageWidth={hostRef.current?.clientWidth || 960}
+                  stageHeight={hostRef.current?.clientHeight || 600}
+                  onOpen={() => navigateToHyperlink(shapeLink)}
+                  onEdit={() => setHyperlinkEditor({ shapeId: single.id })}
+                  onUnlink={() => {
+                    store.executeCommand(
+                      {
+                        type: 'set-shape-hyperlink',
+                        slideId: slide.path,
+                        shapeId: single.id,
+                        target: null
+                      },
+                      'Remove hyperlink'
+                    );
+                  }}
+                />
+              );
+            }
+          }
+          return null;
+        })()}
+      {/* Hybrid Rich Tabbed Hyperlink Popover */}
+      {!readOnly &&
+        deck &&
+        slide &&
+        hyperlinkEditor &&
+        (() => {
+          const targetShape = slide.shapes.find(
+            (s) => s.id === hyperlinkEditor.shapeId
+          );
+          if (!targetShape) return null;
+          const isTextOwner = !!(
+            hyperlinkEditor.run || hyperlinkEditor.ranges?.length
+          );
+          let existingLink: ResolvedHyperlink | null = null;
+          let initialDisplayText = '';
+          if (hyperlinkEditor.run) {
+            const r =
+              targetShape.text?.paragraphs[hyperlinkEditor.run.paragraph]?.runs[
+                hyperlinkEditor.run.run
+              ];
+            existingLink = readRunHyperlink(deck, slide, r?.node);
+            initialDisplayText = r?.text || '';
+          } else if (hyperlinkEditor.ranges?.length && targetShape.text) {
+            const first = hyperlinkEditor.ranges[0];
+            const para = targetShape.text.paragraphs[first.paragraph];
+            if (para) {
+              const full = para.runs.map((r) => r.text).join('');
+              initialDisplayText = full.slice(first.start, first.end);
+              let off = 0;
+              for (const r of para.runs) {
+                const next = off + r.text.length;
+                if (first.start < next && first.end > off) {
+                  const found = readRunHyperlink(deck, slide, r.node);
+                  if (found) {
+                    existingLink = found;
+                    break;
+                  }
+                }
+                off = next;
+              }
+            }
+          } else {
+            existingLink = readShapeHyperlink(deck, slide, targetShape);
+          }
+
+          const anchor = (previewedRunLink?.shapeId === targetShape.id
+            ? previewedRunLink.anchor
+            : null) ||
+            box || { left: 32, top: 32, width: 160, height: 32 };
+
+          const handleApplyLink = (
+            target: HyperlinkTarget,
+            displayText?: string
+          ) => {
+            if (isTextOwner) {
+              store.executeCommand(
+                {
+                  type: 'set-text-hyperlink',
+                  slideId: slide.path,
+                  shapeId: targetShape.id,
+                  ranges: hyperlinkEditor.ranges,
+                  run: hyperlinkEditor.run,
+                  displayText,
+                  target
+                },
+                existingLink ? 'Edit hyperlink' : 'Add hyperlink'
+              );
+            } else {
+              store.executeCommand(
+                {
+                  type: 'set-shape-hyperlink',
+                  slideId: slide.path,
+                  shapeId: targetShape.id,
+                  target
+                },
+                existingLink ? 'Edit hyperlink' : 'Add hyperlink'
+              );
+            }
+            setHyperlinkEditor(null);
+          };
+
+          const handleUnlink = () => {
+            if (isTextOwner) {
+              store.executeCommand(
+                {
+                  type: 'set-text-hyperlink',
+                  slideId: slide.path,
+                  shapeId: targetShape.id,
+                  ranges: hyperlinkEditor.ranges,
+                  run: hyperlinkEditor.run,
+                  target: null
+                },
+                'Remove hyperlink'
+              );
+              setPreviewedRunLink(null);
+            } else {
+              store.executeCommand(
+                {
+                  type: 'set-shape-hyperlink',
+                  slideId: slide.path,
+                  shapeId: targetShape.id,
+                  target: null
+                },
+                'Remove hyperlink'
+              );
+            }
+            setHyperlinkEditor(null);
+          };
+
+          return (
+            <HyperlinkPopover
+              deck={deck}
+              activeSlideIndex={activeSlide}
+              ownerKind={isTextOwner ? 'text' : 'shape'}
+              existingLink={existingLink}
+              initialDisplayText={initialDisplayText}
+              anchor={anchor}
+              stageWidth={hostRef.current?.clientWidth || 960}
+              stageHeight={hostRef.current?.clientHeight || 600}
+              onApply={handleApplyLink}
+              onUnlink={handleUnlink}
+              onClose={() => setHyperlinkEditor(null)}
+            />
+          );
+        })()}
+      {dragOverStage && !dragOverPic && (
+        <div
+          data-overlay
+          data-stage-drop-overlay
+          style={{
+            position: 'absolute',
+            inset: 12,
+            borderRadius: 10,
+            border: '2px dashed #2563eb',
+            background: 'rgba(37, 99, 235, 0.08)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 50,
+            pointerEvents: 'none'
+          }}
+        >
+          <div
+            style={{
+              padding: '9px 16px',
+              borderRadius: 99,
+              background: '#2563eb',
+              color: '#fff',
+              fontSize: 13,
+              fontWeight: 600,
+              boxShadow: '0 8px 24px rgba(37, 99, 235, 0.34)'
+            }}
+          >
+            Drop image to insert on slide
+          </div>
+        </div>
+      )}
+      {dragOverPic && (
+        <div
+          data-overlay
+          data-image-drop-replace-halo={dragOverPic.shapeId}
+          style={{
+            position: 'absolute',
+            left: dragOverPic.left,
+            top: dragOverPic.top,
+            width: dragOverPic.width,
+            height: dragOverPic.height,
+            transform: dragOverPic.rot
+              ? `rotate(${dragOverPic.rot}deg)`
+              : undefined,
+            transformOrigin: 'center',
+            background: 'rgba(37, 99, 235, 0.78)',
+            border: '2.5px dashed #ffffff',
+            borderRadius: 6,
+            boxSizing: 'border-box',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 5,
+            color: '#ffffff',
+            textAlign: 'center',
+            padding: 12,
+            zIndex: 50,
+            pointerEvents: 'none'
+          }}
+        >
+          <svg
+            width={22}
+            height={22}
+            viewBox='0 0 24 24'
+            style={{
+              fill: 'none',
+              stroke: '#ffffff',
+              strokeWidth: 2,
+              strokeLinecap: 'round',
+              strokeLinejoin: 'round'
+            }}
+          >
+            <polyline points='23 4 23 10 17 10' />
+            <polyline points='1 20 1 14 7 14' />
+            <path d='M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15' />
+          </svg>
+          <strong style={{ fontSize: 14, fontWeight: 700 }}>
+            Drop to replace image
+          </strong>
+          <span style={{ fontSize: 11.5, opacity: 0.92 }}>
+            Preserves frame size &amp; Fill mode
+          </span>
         </div>
       )}
     </div>

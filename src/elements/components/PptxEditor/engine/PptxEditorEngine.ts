@@ -36,11 +36,16 @@ import {
   removeTableColumn,
   removeTableRow,
   reorderShape,
+  replaceImage,
   setParagraphAlign,
   setParagraphAlignAt,
   setParagraphBullet,
+  setPictureAltText,
+  setPictureCornerRadius,
   setPictureCrop,
+  setPictureFitMode,
   setShapeFillColor,
+  setShapeHyperlink,
   setShapeLineColor,
   setShapeGeometry,
   setShapeRichText,
@@ -53,6 +58,7 @@ import {
   setTableColumnWidth,
   setTableRowHeight,
   setTableStyle,
+  setTextHyperlink,
   setTextRangeStyle,
   setTextStyle,
   slideNumberShapes,
@@ -492,6 +498,97 @@ export class PptxEditorEngine {
         defaultLabel = 'Crop picture';
         break;
       }
+      case 'replace-image': {
+        const slide = this.requireSlide(command.slideId);
+        const shape = this.requireShape(slide, command.shapeId);
+        if (shape.type !== 'pic')
+          throw new Error(
+            `Picture ${command.shapeId} was not found on ${slide.path}`
+          );
+        replaceImage(deck, slide, shape, command.bytes, command.extension, {
+          fitMode: command.fitMode,
+          naturalSize: command.naturalSize,
+          altText: command.altText
+        });
+        invalidations = [
+          { kind: 'shapes', slideId: slide.path, shapeIds: [shape.id] }
+        ];
+        defaultLabel = 'Replace image';
+        break;
+      }
+      case 'set-picture-fit-mode': {
+        const slide = this.requireSlide(command.slideId);
+        const shape = this.requireShape(slide, command.shapeId);
+        if (shape.type !== 'pic')
+          throw new Error(
+            `Picture ${command.shapeId} was not found on ${slide.path}`
+          );
+        setPictureFitMode(
+          deck,
+          slide,
+          shape,
+          command.mode,
+          command.naturalSize
+        );
+        invalidations = [
+          { kind: 'shapes', slideId: slide.path, shapeIds: [shape.id] }
+        ];
+        defaultLabel =
+          command.mode === 'fill' ? 'Fill image frame' : 'Fit image in frame';
+        break;
+      }
+      case 'set-picture-corner-radius': {
+        const slide = this.requireSlide(command.slideId);
+        const shape = this.requireShape(slide, command.shapeId);
+        if (shape.type !== 'pic')
+          throw new Error(
+            `Picture ${command.shapeId} was not found on ${slide.path}`
+          );
+        setPictureCornerRadius(deck, slide, shape, command.radius);
+        invalidations = [
+          { kind: 'shapes', slideId: slide.path, shapeIds: [shape.id] }
+        ];
+        defaultLabel = 'Change image corners';
+        break;
+      }
+      case 'set-picture-alt-text': {
+        const slide = this.requireSlide(command.slideId);
+        const shape = this.requireShape(slide, command.shapeId);
+        if (shape.type !== 'pic')
+          throw new Error(
+            `Picture ${command.shapeId} was not found on ${slide.path}`
+          );
+        setPictureAltText(deck, slide, shape, command.altText);
+        invalidations = [
+          { kind: 'shapes', slideId: slide.path, shapeIds: [shape.id] }
+        ];
+        defaultLabel = 'Edit image alt text';
+        break;
+      }
+      case 'set-text-hyperlink': {
+        const slide = this.requireSlide(command.slideId);
+        const shape = this.requireTextShape(slide, command.shapeId);
+        setTextHyperlink(deck, slide, shape, command.target, {
+          ranges: command.ranges,
+          run: command.run,
+          displayText: command.displayText
+        });
+        invalidations = [
+          { kind: 'shapes', slideId: slide.path, shapeIds: [shape.id] }
+        ];
+        defaultLabel = command.target ? 'Add hyperlink' : 'Remove hyperlink';
+        break;
+      }
+      case 'set-shape-hyperlink': {
+        const slide = this.requireSlide(command.slideId);
+        const shape = this.requireShapeOrGroupMember(slide, command.shapeId);
+        setShapeHyperlink(deck, slide, shape, command.target);
+        invalidations = [
+          { kind: 'shapes', slideId: slide.path, shapeIds: [shape.id] }
+        ];
+        defaultLabel = command.target ? 'Add hyperlink' : 'Remove hyperlink';
+        break;
+      }
       case 'edit-table': {
         const slide = this.requireSlide(command.slideId);
         const shape = this.requireShapeOrGroupMember(slide, command.shapeId);
@@ -641,7 +738,16 @@ export class PptxEditorEngine {
               insertion.y,
               insertion.cx,
               insertion.cy,
-              insertion.fill
+              insertion.fill,
+              {
+                geomAdj: insertion.geomAdj,
+                isLine: insertion.isLine,
+                strokeColor: insertion.strokeColor,
+                strokeWidthEmu: insertion.strokeWidthEmu,
+                headEnd: insertion.headEnd,
+                tailEnd: insertion.tailEnd,
+                name: insertion.name
+              }
             );
             break;
           case 'table':

@@ -4,7 +4,12 @@ import {
   usePptxEditorState,
   usePptxEditorStore
 } from '../state/PptxEditorContext';
-import { readPictureCrop, type TextStyle } from '../core/model/edit';
+import {
+  readPictureCrop,
+  readRunHyperlink,
+  readShapeHyperlink,
+  type TextStyle
+} from '../core/model/edit';
 import { resolveColorAt } from '../core/render/color';
 import { resolveListProps } from '../core/model/resolve';
 import {
@@ -34,15 +39,17 @@ import {
 } from '../../DocxEditor/icons';
 import type { ShapeInsertion, TableEditOperation } from '../engine';
 
-import {
-  BULLET_CHARS,
-  FONTS,
-  NUMBER_SCHEMES,
-  SHAPE_PRESETS,
-  styles
-} from './toolbarStyles';
+import { BULLET_CHARS, FONTS, NUMBER_SCHEMES, styles } from './toolbarStyles';
 import { B, ColorControl, CommitColorInput } from './toolbarControls';
 import { MenuButton, SubMenu } from './toolbarMenus';
+import { ShapesPickerPopover } from './ShapesPickerPopover';
+import { ImageInsertMenu } from './ImageInsertMenu';
+import {
+  fitImageToDefaultBox,
+  readImageFromFile,
+  type LoadedImageAsset
+} from './imageUtils';
+import type { ShapeCatalogItem } from '../core/model/shapeCatalog';
 
 export function Toolbar({
   devJson = false,
@@ -53,6 +60,7 @@ export function Toolbar({
   rightActions?: React.ReactNode;
 }) {
   const imgRef = useRef<HTMLInputElement>(null);
+  const insertOffsetRef = useRef(0);
   const store = usePptxEditorStore();
   const state = usePptxEditorState();
   const {
@@ -85,6 +93,8 @@ export function Toolbar({
     : 'wide';
   const sh = selectedShape();
   const pictureCrop = sh?.type === 'pic' ? readPictureCrop(sh) : undefined;
+  const activeShapeLink =
+    deck && slide && sh ? readShapeHyperlink(deck, slide, sh) : null;
   const selectedRange =
     textSelection && textSelection.shapeId === sh?.id
       ? textSelection.ranges[0]
@@ -148,6 +158,16 @@ export function Toolbar({
     : undefined;
   const run =
     runAtRange || sh?.text?.paragraphs.flatMap((p) => p.runs)[0] || tableRun;
+  const activeRunLink =
+    deck && slide && runAtRange
+      ? readRunHyperlink(deck, slide, runAtRange.node)
+      : null;
+  const hasActiveLink = !!(activeShapeLink || activeRunLink);
+  const canHyperlink =
+    !!sh &&
+    selectedIds.length === 1 &&
+    sh.type !== 'table' &&
+    sh.type !== 'group';
   // The toolbar should show the font/size the text actually renders with, which
   // for a placeholder run often comes from the inherited layout/master style
   // rather than the run itself.
@@ -267,7 +287,9 @@ export function Toolbar({
       'Crop picture'
     );
   };
-  const applyPictureGeometry = (value: 'rect' | 'ellipse' | 'circle') => {
+  const applyPictureGeometry = (
+    value: 'rect' | 'roundRect' | 'ellipse' | 'circle'
+  ) => {
     if (!deck || !slide || !sh || sh.type !== 'pic' || !pictureCrop) return;
     const size =
       value === 'circle' && sh.xfrm
@@ -280,7 +302,12 @@ export function Toolbar({
         shapeId: sh.id,
         crop: {
           ...pictureCrop,
-          clipGeometry: value === 'rect' ? 'rect' : 'ellipse'
+          clipGeometry:
+            value === 'rect'
+              ? 'rect'
+              : value === 'roundRect'
+              ? 'roundRect'
+              : 'ellipse'
         },
         ...(size !== undefined ? { geometry: { cx: size, cy: size } } : {})
       },
@@ -388,35 +415,82 @@ export function Toolbar({
     );
   };
 
-  const onImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !deck || !slide) return;
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const ext = (file.name.split('.').pop() || 'png').toLowerCase();
-    const url = URL.createObjectURL(
-      new Blob([bytes], { type: file.type || 'image/png' })
+  const insertCatalogShape = (item: ShapeCatalogItem) => {
+    if (!deck || !slide) return;
+    const step = (insertOffsetRef.current++ % 6) * 228600;
+    const cx = item.defaultCx;
+    const cy = item.defaultCy;
+    const maxX = Math.max(0, deck.size.cx - cx - 182880);
+    const maxY = Math.max(0, deck.size.cy - Math.max(cy, 182880) - 182880);
+    const x = Math.min(
+      maxX,
+      Math.round((deck.size.cx - cx) / 2) + step - 457200
     );
-    const img = new Image();
-    await new Promise((resolve) => {
-      img.onload = resolve;
-      img.onerror = resolve;
-      img.src = url;
-    });
-    URL.revokeObjectURL(url);
-    const maxW = 4 * 914400;
-    let cx = (img.naturalWidth || 400) * 9525;
-    let cy = (img.naturalHeight || 300) * 9525;
-    if (cx > maxW) {
-      const k = maxW / cx;
-      cx *= k;
-      cy *= k;
-    }
+    const y = Math.min(
+      maxY,
+      Math.round((deck.size.cy - cy) / 2) + step - 457200
+    );
     insertShape(
-      { kind: 'image', bytes, extension: ext, x: 914400, y: 914400, cx, cy },
+      {
+        kind: 'auto-shape',
+        geometry: item.geometry,
+        x: Math.max(182880, x),
+        y: Math.max(182880, y),
+        cx,
+        cy,
+        fill: item.fillColor,
+        geomAdj: item.geomAdj,
+        isLine: item.isLine,
+        strokeColor: item.strokeColor,
+        strokeWidthEmu: item.strokeWidthEmu,
+        headEnd: item.headEnd,
+        tailEnd: item.tailEnd,
+        name: item.name
+      },
+      `Insert ${item.name.toLowerCase()}`,
+      true
+    );
+  };
+
+  const insertLoadedImage = (asset: LoadedImageAsset) => {
+    if (!deck || !slide) return;
+    const { cx, cy } = fitImageToDefaultBox(asset.naturalSize);
+    const step = (insertOffsetRef.current++ % 5) * 182880;
+    const x = Math.max(
+      182880,
+      Math.min(
+        deck.size.cx - cx - 182880,
+        Math.round((deck.size.cx - cx) / 2) + step - 274320
+      )
+    );
+    const y = Math.max(
+      182880,
+      Math.min(
+        deck.size.cy - cy - 182880,
+        Math.round((deck.size.cy - cy) / 2) + step - 274320
+      )
+    );
+    insertShape(
+      {
+        kind: 'image',
+        bytes: asset.bytes,
+        extension: asset.extension,
+        x,
+        y,
+        cx,
+        cy
+      },
       'Insert image',
       true
     );
+  };
+
+  const onImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
     e.target.value = '';
+    if (!file || !deck || !slide) return;
+    const asset = await readImageFromFile(file);
+    insertLoadedImage(asset);
   };
 
   // background controls
@@ -611,66 +685,6 @@ export function Toolbar({
                 </button>
                 <div css={styles.menuDivider} />
                 <SubMenu
-                  title='Shapes'
-                  label='Shapes'
-                  width={200}
-                  icon={
-                    <svg
-                      viewBox='0 0 24 24'
-                      width={18}
-                      height={18}
-                      css={{
-                        flex: '0 0 auto',
-                        fill: 'none',
-                        stroke: 'currentColor',
-                        strokeWidth: 1.7,
-                        strokeLinejoin: 'round'
-                      }}
-                    >
-                      <path d='M4 6h9v9H4zM14 13a5 5 0 1 0 6 6' />
-                    </svg>
-                  }
-                >
-                  {SHAPE_PRESETS.map((preset) => (
-                    <button
-                      key={preset.geometry}
-                      type='button'
-                      css={styles.menuItem}
-                      onClick={() => {
-                        insertShape(
-                          {
-                            kind: 'auto-shape',
-                            geometry: preset.geometry,
-                            x: 914400,
-                            y: 914400,
-                            cx: preset.cx,
-                            cy: preset.cy
-                          },
-                          `Insert ${preset.label.toLowerCase()}`,
-                          true
-                        );
-                        close();
-                      }}
-                    >
-                      <svg
-                        viewBox='0 0 24 24'
-                        width={18}
-                        height={18}
-                        css={{
-                          flex: '0 0 auto',
-                          fill: 'none',
-                          stroke: 'currentColor',
-                          strokeWidth: 1.7,
-                          strokeLinejoin: 'round'
-                        }}
-                      >
-                        <path d={preset.icon} />
-                      </svg>
-                      {preset.label}
-                    </button>
-                  ))}
-                </SubMenu>
-                <SubMenu
                   title='Table'
                   label='Table'
                   width={166}
@@ -733,6 +747,14 @@ export function Toolbar({
               </>
             )}
           </MenuButton>
+          <ShapesPickerPopover
+            disabled={!slide}
+            onInsertShape={insertCatalogShape}
+          />
+          <ImageInsertMenu
+            disabled={!slide}
+            onInsertImage={insertLoadedImage}
+          />
           <span css={styles.sep} />
           <div css={styles.contextual}>
             {hasSel ? (
@@ -1180,7 +1202,11 @@ export function Toolbar({
                       }
                       onChange={(event) =>
                         applyPictureGeometry(
-                          event.target.value as 'rect' | 'ellipse' | 'circle'
+                          event.target.value as
+                            | 'rect'
+                            | 'roundRect'
+                            | 'ellipse'
+                            | 'circle'
                         )
                       }
                       css={styles.select}
@@ -1188,6 +1214,7 @@ export function Toolbar({
                       aria-label='Crop shape'
                     >
                       <option value='rect'>Rectangle</option>
+                      <option value='roundRect'>Rounded</option>
                       <option value='ellipse'>Ellipse</option>
                       <option value='circle'>Circle</option>
                     </select>
@@ -1496,6 +1523,60 @@ export function Toolbar({
                       </>
                     );
                   })()}
+                {/* Hyperlink button for selected text/shape/image */}
+                {canHyperlink && sh && (
+                  <>
+                    <span css={styles.sep} />
+                    <B
+                      on={
+                        hasActiveLink ||
+                        state.hyperlinkEditor?.shapeId === sh.id
+                      }
+                      onClick={() => {
+                        const sel = store.getState().textSelection;
+                        store.commitSvgTextEdit?.();
+                        const ranges =
+                          sel?.shapeId === sh.id && sel.ranges.length
+                            ? sel.ranges
+                            : undefined;
+                        store.setHyperlinkEditor({
+                          shapeId: sh.id,
+                          ...(ranges ? { ranges } : {})
+                        });
+                        store.setTextToolbarPointer(false);
+                      }}
+                      title={withShortcut(
+                        hasActiveLink ? 'Edit link' : 'Insert link',
+                        'K'
+                      )}
+                    >
+                      <span
+                        css={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4
+                        }}
+                      >
+                        <svg
+                          viewBox='0 0 24 24'
+                          width={14}
+                          height={14}
+                          css={{
+                            fill: 'none',
+                            stroke: 'currentColor',
+                            strokeWidth: 2,
+                            strokeLinecap: 'round',
+                            strokeLinejoin: 'round'
+                          }}
+                        >
+                          <path d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71' />
+                          <path d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71' />
+                        </svg>
+                        <span>{hasActiveLink ? 'Edit Link' : 'Link'}</span>
+                      </span>
+                    </B>
+                  </>
+                )}
                 {/* Delete closes the shape group, right after the color picker
                 and the contextual tools — grouped with them, not floated to an
                 edge (no flex spacer). */}

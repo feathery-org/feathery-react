@@ -66,6 +66,7 @@ import {
   type ChartTextStyle
 } from '../model/chart';
 import { readShapeNode, readTextBody } from '../model/read';
+import { shapeCNvPr } from '../model/hyperlink';
 import { tableCellLook } from './tableStyle';
 
 let svgThemeFonts: ThemeFonts = { major: 'Helvetica', minor: 'Helvetica' };
@@ -296,6 +297,12 @@ function geometryEl(
       e.setAttribute('d', `M 0 0 L ${elbow} 0 L ${elbow} ${h} L ${w} ${h}`);
       break;
     }
+    case 'curvedConnector3': {
+      e = mk('path');
+      const elbow = (w * (shape.geomAdj?.adj1 ?? 50000)) / 100000;
+      e.setAttribute('d', `M 0 0 C ${elbow} 0 ${elbow} ${h} ${w} ${h}`);
+      break;
+    }
     case 'pie':
     case 'arc': {
       // A pie slice / arc of the bounding ellipse between two angles (adj1/adj2
@@ -327,11 +334,26 @@ function geometryEl(
       e.setAttribute('points', `${w / 2},0 ${w},${h} 0,${h}`);
       break;
     }
-    case 'diamond': {
+    case 'diamond':
+    case 'flowChartDecision': {
       e = mk('polygon');
       e.setAttribute(
         'points',
         `${w / 2},0 ${w},${h / 2} ${w / 2},${h} 0,${h / 2}`
+      );
+      break;
+    }
+    case 'plus': {
+      const inset =
+        (Math.min(w, h) *
+          Math.max(0, Math.min(50000, shape.geomAdj?.adj ?? 25000))) /
+        100000;
+      e = mk('path');
+      e.setAttribute(
+        'd',
+        `M ${inset} 0 H ${w - inset} V ${inset} H ${w} V ${h - inset} H ${
+          w - inset
+        } V ${h} H ${inset} V ${h - inset} H 0 V ${inset} H ${inset} Z`
       );
       break;
     }
@@ -345,6 +367,36 @@ function geometryEl(
       );
       break;
     }
+    case 'leftArrow': {
+      e = mk('polygon');
+      e.setAttribute(
+        'points',
+        `${w},${h * 0.25} ${w * 0.38},${h * 0.25} ${w * 0.38},0 0,${h / 2} ${
+          w * 0.38
+        },${h} ${w * 0.38},${h * 0.75} ${w},${h * 0.75}`
+      );
+      break;
+    }
+    case 'upArrow': {
+      e = mk('polygon');
+      e.setAttribute(
+        'points',
+        `${w / 2},0 ${w},${h * 0.38} ${w * 0.75},${h * 0.38} ${w * 0.75},${h} ${
+          w * 0.25
+        },${h} ${w * 0.25},${h * 0.38} 0,${h * 0.38}`
+      );
+      break;
+    }
+    case 'downArrow': {
+      e = mk('polygon');
+      e.setAttribute(
+        'points',
+        `${w / 2},${h} ${w},${h * 0.62} ${w * 0.75},${h * 0.62} ${w * 0.75},0 ${
+          w * 0.25
+        },0 ${w * 0.25},${h * 0.62} 0,${h * 0.62}`
+      );
+      break;
+    }
     case 'chevron': {
       e = mk('polygon');
       e.setAttribute(
@@ -353,6 +405,92 @@ function geometryEl(
           h / 2
         }`
       );
+      break;
+    }
+    case 'homePlate': {
+      const tip = Math.min(w * 0.35, h * 0.5);
+      e = mk('polygon');
+      e.setAttribute(
+        'points',
+        `0,0 ${w - tip},0 ${w},${h / 2} ${w - tip},${h} 0,${h}`
+      );
+      break;
+    }
+    case 'wedgeRectCallout': {
+      const bodyH = h * 0.78;
+      e = mk('path');
+      e.setAttribute(
+        'd',
+        `M 0 0 H ${w} V ${bodyH} H ${w * 0.36} L ${
+          w * 0.18
+        } ${h} V ${bodyH} H 0 Z`
+      );
+      break;
+    }
+    case 'wedgeRoundRectCallout': {
+      const bodyH = h * 0.78;
+      const r = Math.min(w, bodyH) * 0.14;
+      e = mk('path');
+      e.setAttribute(
+        'd',
+        `M ${r} 0 H ${w - r} A ${r} ${r} 0 0 1 ${w} ${r} V ${
+          bodyH - r
+        } A ${r} ${r} 0 0 1 ${w - r} ${bodyH} H ${w * 0.36} L ${
+          w * 0.18
+        } ${h} V ${bodyH} H ${r} A ${r} ${r} 0 0 1 0 ${
+          bodyH - r
+        } V ${r} A ${r} ${r} 0 0 1 ${r} 0 Z`
+      );
+      break;
+    }
+    case 'cloudCallout': {
+      const r1 = Math.min(w, h) * 0.055;
+      const r2 = Math.min(w, h) * 0.032;
+      const cx1 = w * 0.25;
+      const cy1 = h * 0.86;
+      const cx2 = w * 0.16;
+      const cy2 = h * 0.95;
+      e = mk('path');
+      e.setAttribute(
+        'd',
+        `M ${w * 0.2} ${h * 0.72} C ${w * 0.04} ${h * 0.72},${w * 0.02} ${
+          h * 0.44
+        },${w * 0.17} ${h * 0.38} C ${w * 0.17} ${h * 0.14},${w * 0.45} ${
+          h * 0.06
+        },${w * 0.59} ${h * 0.2} C ${w * 0.77} ${h * 0.11},${w * 0.96} ${
+          h * 0.28
+        },${w * 0.9} ${h * 0.5} C ${w * 0.99} ${h * 0.65},${w * 0.85} ${
+          h * 0.77
+        },${w * 0.72} ${h * 0.74} Z ` +
+          `M ${cx1 - r1} ${cy1} A ${r1} ${r1} 0 1 0 ${
+            cx1 + r1
+          } ${cy1} A ${r1} ${r1} 0 1 0 ${cx1 - r1} ${cy1} Z ` +
+          `M ${cx2 - r2} ${cy2} A ${r2} ${r2} 0 1 0 ${
+            cx2 + r2
+          } ${cy2} A ${r2} ${r2} 0 1 0 ${cx2 - r2} ${cy2} Z`
+      );
+      break;
+    }
+    case 'ribbon2': {
+      const notch = Math.min(w * 0.14, h * 0.5);
+      e = mk('polygon');
+      e.setAttribute(
+        'points',
+        `0,0 ${w},0 ${w - notch},${h / 2} ${w},${h} 0,${h} ${notch},${h / 2}`
+      );
+      break;
+    }
+    case 'flowChartTerminator': {
+      e = mk('rect');
+      e.setAttribute('width', String(w));
+      e.setAttribute('height', String(h));
+      e.setAttribute('rx', String(Math.min(w, h) / 2));
+      break;
+    }
+    case 'flowChartProcess': {
+      e = mk('rect');
+      e.setAttribute('width', String(w));
+      e.setAttribute('height', String(h));
       break;
     }
     case 'pentagon':
@@ -1545,6 +1683,8 @@ function paragraphDivs(
           'a'
         ) as HTMLAnchorElement;
         link.dataset.hyperlink = '';
+        link.dataset.sourceParagraph = String(paragraphIndex);
+        link.dataset.sourceRun = String(runIndex);
         const internalSlide =
           !relationship.external && relationship.type.endsWith('/slide');
         link.setAttribute('href', internalSlide ? '#' : relationship.target);
@@ -2859,6 +2999,25 @@ function shapeGroup(
   g.setAttribute('transform', transforms.join(' '));
   g.dataset.shapeId = shape.id;
 
+  const shapeCNv = shapeCNvPr(shape);
+  const shapeHlink = shapeCNv ? child(shapeCNv, 'a:hlinkClick') : undefined;
+  const shapeRelId = shapeHlink && getAttr(shapeHlink, 'r:id');
+  const shapeRel =
+    shapeRelId && curDeck && curSlide
+      ? curDeck.pkg
+          .rels(shape.ownerPart || curSlide.path)
+          .find((entry) => entry.id === shapeRelId)
+      : undefined;
+  if (shapeRel) {
+    g.dataset.shapeHyperlink = '';
+    const internalSlide =
+      !shapeRel.external && shapeRel.type.endsWith('/slide');
+    if (internalSlide) g.dataset.slideTarget = shapeRel.target;
+    else g.dataset.hyperlinkHref = shapeRel.target;
+    const tooltip = shapeHlink ? getAttr(shapeHlink, 'tooltip') : undefined;
+    if (tooltip) g.dataset.hyperlinkTooltip = tooltip;
+  }
+
   if (shape.type === 'pic' && shape.imageSrc) {
     const clip = featheryDoc().createElementNS(SVGNS, 'clipPath');
     const clipId = `${defsIdPrefix(defs)}picture-clip-${shape.id}-${idx}`;
@@ -2994,6 +3153,8 @@ function mimeFor(path: string): string {
     ? 'image/jpeg'
     : ext === 'gif'
     ? 'image/gif'
+    : ext === 'webp'
+    ? 'image/webp'
     : ext === 'svg'
     ? 'image/svg+xml'
     : 'image/png';

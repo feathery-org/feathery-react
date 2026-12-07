@@ -36,6 +36,7 @@ import {
 import type { Deck, Slide, Shape } from './types';
 import { readChartData, type ChartData } from './chart';
 import { readShapeNode } from './read';
+import { shapeCNvPr } from './hyperlink';
 
 export interface RunPropsJSON {
   letterSpacingPt?: number;
@@ -113,10 +114,14 @@ export interface ShapeJSON {
   } | null;
   geom?: string;
   fill?: string;
+  hyperlink?: { relId?: string; action?: string; tooltip?: string };
   image?: boolean;
   picture?: {
     cropPct: { left: number; top: number; right: number; bottom: number };
     clipGeometry: string;
+    geomAdj?: Record<string, number>;
+    relId?: string;
+    altText?: string;
     opacityPct?: number;
   };
   table?: TableJSON;
@@ -406,6 +411,8 @@ function shapeJSON(s: Shape, deck: Deck): ShapeJSON {
   const shadowColor =
     shadow && (child(shadow, 'a:srgbClr') || child(shadow, 'a:schemeClr'));
   const alpha = shadowColor && child(shadowColor, 'a:alpha');
+  const shapeCNv = shapeCNvPr(s);
+  const shapeHlink = shapeCNv ? child(shapeCNv, 'a:hlinkClick') : undefined;
   return {
     id: s.id,
     name: s.name,
@@ -423,12 +430,21 @@ function shapeJSON(s: Shape, deck: Deck): ShapeJSON {
       : null,
     geom: s.geom,
     fill: s.fillColor ? `#${s.fillColor}` : undefined,
+    hyperlink: shapeHlink
+      ? {
+          relId: getAttr(shapeHlink, 'r:id'),
+          action: getAttr(shapeHlink, 'action'),
+          tooltip: getAttr(shapeHlink, 'tooltip')
+        }
+      : undefined,
     image: s.type === 'pic' ? true : undefined,
     picture:
       s.type === 'pic'
         ? (() => {
             const blipFill = child(s.node, 'p:blipFill');
+            const blip = blipFill && child(blipFill, 'a:blip');
             const crop = blipFill && child(blipFill, 'a:srcRect');
+            const cNvPr = descendant(s.node, 'p:cNvPr');
             const pct = (name: string) =>
               Number(crop && getAttr(crop, name)) / 1000 || 0;
             const alphaMod = blipFill && descendant(blipFill, 'a:alphaModFix');
@@ -440,6 +456,9 @@ function shapeJSON(s: Shape, deck: Deck): ShapeJSON {
                 bottom: pct('b')
               },
               clipGeometry: s.geom || 'rect',
+              geomAdj: s.geomAdj,
+              relId: blip ? getAttr(blip, 'r:embed') : undefined,
+              altText: cNvPr ? getAttr(cNvPr, 'descr') : undefined,
               opacityPct: alphaMod
                 ? Number(getAttr(alphaMod, 'amt')) / 1000
                 : undefined

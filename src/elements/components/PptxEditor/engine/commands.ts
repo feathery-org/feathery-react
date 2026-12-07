@@ -1,5 +1,10 @@
 import type {
+  AutoShapeOptions,
+  HyperlinkTarget,
+  ImageDimensions,
+  PictureCornerRadiusPreset,
   PictureCrop,
+  PictureFitMode,
   RichPara,
   TableBorderTarget,
   TableCellRange,
@@ -27,7 +32,7 @@ export type ShapeInsertion =
       cy: number;
       text?: string;
     }
-  | {
+  | ({
       kind: 'auto-shape';
       geometry: string;
       x: number;
@@ -35,7 +40,7 @@ export type ShapeInsertion =
       cx: number;
       cy: number;
       fill?: string;
-    }
+    } & AutoShapeOptions)
   | {
       kind: 'table';
       rows: number;
@@ -144,6 +149,50 @@ export type EditorCommand =
       shapeId: string;
       crop: PictureCrop;
       geometry?: Partial<Xfrm>;
+    }
+  | {
+      type: 'replace-image';
+      slideId: string;
+      shapeId: string;
+      bytes: Uint8Array;
+      extension: string;
+      fitMode?: PictureFitMode;
+      naturalSize?: ImageDimensions;
+      altText?: string;
+    }
+  | {
+      type: 'set-picture-fit-mode';
+      slideId: string;
+      shapeId: string;
+      mode: PictureFitMode;
+      naturalSize?: ImageDimensions;
+    }
+  | {
+      type: 'set-picture-corner-radius';
+      slideId: string;
+      shapeId: string;
+      radius: PictureCornerRadiusPreset;
+    }
+  | {
+      type: 'set-picture-alt-text';
+      slideId: string;
+      shapeId: string;
+      altText: string;
+    }
+  | {
+      type: 'set-text-hyperlink';
+      slideId: string;
+      shapeId: string;
+      target: HyperlinkTarget | null;
+      ranges?: TextRange[];
+      run?: { paragraph: number; run: number };
+      displayText?: string;
+    }
+  | {
+      type: 'set-shape-hyperlink';
+      slideId: string;
+      shapeId: string;
+      target: HyperlinkTarget | null;
     }
   | {
       type: 'edit-table';
