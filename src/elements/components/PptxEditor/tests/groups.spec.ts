@@ -3,7 +3,7 @@ import { resolve } from 'path';
 import { importDeck } from '../core/model/import';
 import { exportDeckBytes } from '../core/model/export';
 import { PptxEditorEngine } from '../engine';
-import { child, childrenOf } from '../core/opc/xml';
+import { child, childrenOf, el } from '../core/opc/xml';
 import { readShapeNode } from '../core/model/read';
 import { canUngroup } from '../core/model/groups';
 
@@ -138,4 +138,61 @@ it('refuses to delete a group member on its own', () => {
       shapeIds: [memberId]
     })
   ).toThrow(/was not found/);
+});
+
+it('ungroups scaled groups accurately and materializes inherited grpFill', () => {
+  const deck = load();
+  const slide = deck.slides[0];
+  const groupNode = el('p:grpSp', undefined, [
+    el('p:nvGrpSpPr', undefined, [
+      el('p:cNvPr', { id: '960', name: 'Scaled Card' }),
+      el('p:cNvGrpSpPr'),
+      el('p:nvPr')
+    ]),
+    el('p:grpSpPr', undefined, [
+      el('a:xfrm', undefined, [
+        el('a:off', { x: '1000000', y: '500000' }),
+        el('a:ext', { cx: '3000000', cy: '2000000' }),
+        el('a:chOff', { x: '200000', y: '100000' }),
+        el('a:chExt', { cx: '1500000', cy: '1000000' })
+      ]),
+      el('a:solidFill', undefined, [el('a:srgbClr', { val: 'FFFFFF' })])
+    ]),
+    el('p:sp', undefined, [
+      el('p:nvSpPr', undefined, [
+        el('p:cNvPr', { id: '961', name: 'Card Rect' }),
+        el('p:cNvSpPr'),
+        el('p:nvPr')
+      ]),
+      el('p:spPr', undefined, [
+        el('a:xfrm', undefined, [
+          el('a:off', { x: '200000', y: '100000' }),
+          el('a:ext', { cx: '1500000', cy: '1000000' })
+        ]),
+        el('a:prstGeom', { prst: 'roundRect' }, [el('a:avLst')]),
+        el('a:grpFill')
+      ])
+    ])
+  ]);
+  childrenOf(slide.spTree).push(groupNode);
+  const group = readShapeNode(groupNode)!;
+  slide.shapes.push(group);
+
+  expect(canUngroup(group)).toBe(true);
+  const engine = new PptxEditorEngine(deck);
+  const res = engine.execute({
+    type: 'ungroup-shape',
+    slideId: slide.path,
+    shapeId: '960'
+  });
+  expect(res.createdShapeIds).toEqual(['961']);
+  const ungrouped = slide.shapes.find((s) => s.id === '961')!;
+  expect(ungrouped.xfrm).toMatchObject({
+    x: 1000000,
+    y: 500000,
+    cx: 3000000,
+    cy: 2000000
+  });
+  expect(child(ungrouped.spPr!, 'a:grpFill')).toBeUndefined();
+  expect(child(ungrouped.spPr!, 'a:solidFill')).toBeTruthy();
 });

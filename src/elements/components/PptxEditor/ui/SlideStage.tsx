@@ -2079,7 +2079,7 @@ export function SvgSlide({
         return;
       }
       e.preventDefault();
-      select(anyShapeId);
+      if (!selectedIds.includes(anyShapeId)) select(anyShapeId);
       setShapeMenu({
         x: localX(hostRect),
         y: localY(hostRect),
@@ -2644,39 +2644,95 @@ export function SvgSlide({
               {label}
             </button>
           ))}
-          {slide?.shapes.find((shape) => shape.id === shapeMenu.shapeId)
-            ?.type === 'group' && (
-            <button
-              type='button'
-              disabled={
-                !canUngroup(
-                  slide.shapes.find((shape) => shape.id === shapeMenu.shapeId)
-                )
-              }
-              title='Separate this group into individual editable objects. Rotated or scaled groups are not supported yet.'
-              style={{
-                padding: '7px 10px',
-                border: 'none',
-                borderRadius: 6,
-                background: 'transparent',
-                color: '#3f3f46',
-                fontSize: 12.5,
-                textAlign: 'left',
-                cursor: 'pointer'
-              }}
-              onClick={() => {
-                store.executeCommand({
-                  type: 'ungroup-shape',
-                  slideId: slide.path,
-                  shapeId: shapeMenu.shapeId
-                });
-                setShapeMenu(null);
-                select(null);
-              }}
-            >
-              Ungroup
-            </button>
-          )}
+          {(() => {
+            const targetShape = slide?.shapes.find(
+              (shape) => shape.id === shapeMenu.shapeId
+            );
+            if (!slide || targetShape?.type !== 'group') return null;
+            const ungroupable = canUngroup(targetShape);
+            return (
+              <>
+                <div
+                  style={{
+                    height: 1,
+                    background: '#e4e4e7',
+                    margin: '4px 0'
+                  }}
+                />
+                <button
+                  type='button'
+                  disabled={!ungroupable}
+                  title={
+                    ungroupable
+                      ? 'Separate this group into individual editable objects'
+                      : 'Rotated or flipped groups cannot be ungrouped yet.'
+                  }
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 9,
+                    width: '100%',
+                    padding: '7px 10px',
+                    border: 'none',
+                    borderRadius: 6,
+                    background: 'transparent',
+                    color: ungroupable ? '#3f3f46' : '#a1a1aa',
+                    fontSize: 12.5,
+                    textAlign: 'left',
+                    cursor: ungroupable ? 'pointer' : 'not-allowed',
+                    opacity: ungroupable ? 1 : 0.6
+                  }}
+                  onMouseEnter={(e) => {
+                    if (ungroupable)
+                      e.currentTarget.style.background = '#f4f4f5';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = 'transparent';
+                  }}
+                  onClick={() => {
+                    if (!ungroupable) return;
+                    const result = store.executeCommand({
+                      type: 'ungroup-shape',
+                      slideId: slide.path,
+                      shapeId: shapeMenu.shapeId
+                    });
+                    setShapeMenu(null);
+                    if (result?.createdShapeIds?.length) {
+                      store.selectMany(result.createdShapeIds);
+                    } else {
+                      select(null);
+                    }
+                  }}
+                >
+                  <svg
+                    viewBox='0 0 24 24'
+                    width={15}
+                    height={15}
+                    style={{
+                      flex: '0 0 auto',
+                      fill: 'none',
+                      stroke: 'currentColor',
+                      strokeWidth: 1.7,
+                      strokeLinecap: 'round',
+                      strokeLinejoin: 'round'
+                    }}
+                  >
+                    <rect x='3' y='3' width='8' height='8' rx='1.5' />
+                    <rect x='13' y='13' width='8' height='8' rx='1.5' />
+                    <path d='M14 5h5v5M10 19H5v-5' />
+                  </svg>
+                  Ungroup
+                </button>
+              </>
+            );
+          })()}
+          <div
+            style={{
+              height: 1,
+              background: '#e4e4e7',
+              margin: '4px 0'
+            }}
+          />
           <button
             type='button'
             onClick={() => {
@@ -2686,31 +2742,56 @@ export function SvgSlide({
               const st = store.getState();
               const sl = st.deck?.slides[st.activeSlide];
               if (!sl) return;
+              const idsToDelete = st.selectedIds.includes(menu.shapeId)
+                ? st.selectedIds
+                : [menu.shapeId];
               store.executeCommand(
                 {
                   type: 'delete-shapes',
                   slideId: sl.path,
-                  shapeIds: [menu.shapeId]
+                  shapeIds: idsToDelete
                 },
-                'Delete shape'
+                idsToDelete.length > 1 ? 'Delete shapes' : 'Delete shape'
               );
               select(null);
             }}
             style={{
-              display: 'block',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 9,
               width: '100%',
               padding: '7px 10px',
               border: 'none',
-              borderTop: '1px solid #e4e4e7',
               borderRadius: 6,
               background: 'transparent',
-              color: '#dc3a4b',
+              color: '#dc2626',
               fontSize: 12.5,
               textAlign: 'left',
               cursor: 'pointer'
             }}
+            onMouseEnter={(e) => (e.currentTarget.style.background = '#fef2f2')}
+            onMouseLeave={(e) =>
+              (e.currentTarget.style.background = 'transparent')
+            }
           >
-            Delete
+            <svg
+              viewBox='0 0 24 24'
+              width={15}
+              height={15}
+              style={{
+                flex: '0 0 auto',
+                fill: 'none',
+                stroke: 'currentColor',
+                strokeWidth: 1.7,
+                strokeLinecap: 'round',
+                strokeLinejoin: 'round'
+              }}
+            >
+              <path d='M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6' />
+            </svg>
+            {selectedIds.length > 1 && selectedIds.includes(shapeMenu.shapeId)
+              ? `Delete (${selectedIds.length})`
+              : 'Delete'}
           </button>
         </div>
       )}
