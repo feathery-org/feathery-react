@@ -231,8 +231,11 @@ export function SignerLegend({ signers, tags, onJump }: SignerLegendProps) {
   return (
     <ul
       aria-label='Signers'
+      // Capped so many wrapped signers scroll here instead of hiding the PDF.
       css={{
         flex: 'none',
+        maxHeight: '25vh',
+        overflowY: 'auto',
         display: 'flex',
         flexWrap: 'wrap',
         alignItems: 'center',
