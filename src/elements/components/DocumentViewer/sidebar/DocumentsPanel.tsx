@@ -8,6 +8,8 @@ interface DocumentsPanelProps {
   signers: SigningRecipient[];
   // Positions in `signers` that visibility applies to
   visibilitySigners: number[];
+  // Edits can drop tabs at send, so the access worked out at generation may not hold
+  visibilityStale: boolean;
   viewAs: number | null;
   onViewAs: (signer: number | null) => void;
   onNavigate: (pdfUrl: string, pageIndex: number) => void;
@@ -19,6 +21,7 @@ export default function DocumentsPanel({
   documents,
   signers,
   visibilitySigners,
+  visibilityStale,
   viewAs,
   onViewAs,
   onNavigate
@@ -26,14 +29,22 @@ export default function DocumentsPanel({
   const forms = documents.filter((doc) => doc.type === 'form');
   if (forms.length === 0) return null;
   // An older backend, or one that couldn't work visibility out, sends none
-  const showsVisibility =
+  const knowsVisibility =
     visibilitySigners.length > 0 &&
     forms.some((doc) => Array.isArray(doc.visible_to));
+  const showsVisibility = knowsVisibility && !visibilityStale;
+  const label = (signer: number) => distinctSignerName(signers, signer);
   const viewer =
     viewAs !== null && visibilitySigners.includes(viewAs) ? viewAs : null;
 
   return (
     <div css={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 2 }}>
+      {knowsVisibility && visibilityStale && (
+        <p css={staleCss}>
+          Your edits may change who can open these documents. DocuSign applies
+          the final access when you send.
+        </p>
+      )}
       {showsVisibility && (
         <label css={labelCss}>
           View access as
@@ -51,7 +62,7 @@ export default function DocumentsPanel({
             <option value={ALL_RECIPIENTS}>All recipients</option>
             {visibilitySigners.map((signer) => (
               <option key={signer} value={String(signer)}>
-                {signerName(signers, signer)}
+                {label(signer)}
               </option>
             ))}
           </select>
@@ -81,6 +92,15 @@ export default function DocumentsPanel({
       })}
     </div>
   );
+}
+
+// Same-named signers get their number too, so their access can't be confused
+function distinctSignerName(signers: SigningRecipient[], signer: number) {
+  const name = signerName(signers, signer);
+  const repeated = signers.some(
+    (_, other) => other !== signer && signerName(signers, other) === name
+  );
+  return repeated ? `${name} (Signer ${signer + 1})` : name;
 }
 
 function Visibility({
@@ -122,7 +142,9 @@ function Visibility({
   return (
     <span css={visibleToCss}>
       Visible to{' '}
-      {visibleTo.map((signer) => signerName(signers, signer)).join(', ')}
+      {visibleTo
+        .map((signer) => distinctSignerName(signers, signer))
+        .join(', ')}
     </span>
   );
 }
@@ -161,6 +183,13 @@ const badgeCss = {
   fontWeight: 600,
   padding: '1px 6px',
   borderRadius: radius.pill
+};
+
+const staleCss = {
+  margin: 0,
+  padding: '4px 10px 8px',
+  fontSize: fontSize.sm,
+  color: color.textMuted
 };
 
 const labelCss = {

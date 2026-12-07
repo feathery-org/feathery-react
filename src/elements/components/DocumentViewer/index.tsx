@@ -652,6 +652,7 @@ export default function DocumentViewer({
           isNarrow={isNarrow}
           signers={payload.signers ?? []}
           visibilitySigners={payload.visibility_signers ?? []}
+          visibilityStale={session.editRevision > 0}
         />
         <div
           css={{

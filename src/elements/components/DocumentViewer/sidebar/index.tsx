@@ -18,6 +18,7 @@ interface ViewerSidebarProps {
   isNarrow: boolean;
   signers: SigningRecipient[];
   visibilitySigners: number[];
+  visibilityStale: boolean;
 }
 
 export default function ViewerSidebar({
@@ -28,7 +29,8 @@ export default function ViewerSidebar({
   onNavigate,
   isNarrow,
   signers,
-  visibilitySigners
+  visibilitySigners,
+  visibilityStale
 }: ViewerSidebarProps) {
   const [tab, setTab] = useState<'pages' | 'documents'>('pages');
   // Kept here so switching tabs doesn't reset it
@@ -125,6 +127,7 @@ export default function ViewerSidebar({
                 documents={documents}
                 signers={signers}
                 visibilitySigners={visibilitySigners}
+                visibilityStale={visibilityStale}
                 viewAs={viewAs}
                 onViewAs={setViewAs}
                 onNavigate={onNavigate}
