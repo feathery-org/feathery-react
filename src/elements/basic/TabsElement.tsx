@@ -31,6 +31,12 @@ const AUTO_GAP_RESET = {
   marginBottom: 0,
   marginLeft: 0
 };
+// A state's icon takes its own color, else that state's text color, so the
+// default icon color never overrides hover or active styling.
+const stateIconColor = (iconColor?: string, fontColor?: string) => {
+  const color = iconColor || fontColor;
+  return color ? { '[data-feathery-tab-icon]': { color: `#${color}` } } : {};
+};
 const GLYPH_FILL = { '& > svg': { width: '100%', height: '100%' } };
 const IMAGE_MARGIN_KEYS = [
   'image_margin_top',
@@ -103,6 +109,11 @@ function applyTabsStyles(element: any, responsiveStyles: any) {
     'background'
   );
   responsiveStyles.applyColor('tabHover', 'hover_font_color', 'color');
+  responsiveStyles.apply(
+    'tabHover',
+    ['hover_icon_color', 'hover_font_color'],
+    stateIconColor
+  );
   responsiveStyles.applyBorders({ target: 'tabHover', prefix: 'hover_' });
 
   responsiveStyles.applyColor(
@@ -111,6 +122,11 @@ function applyTabsStyles(element: any, responsiveStyles: any) {
     'background'
   );
   responsiveStyles.applyColor('tabActive', 'selected_font_color', 'color');
+  responsiveStyles.apply(
+    'tabActive',
+    ['selected_icon_color', 'selected_font_color'],
+    stateIconColor
+  );
   responsiveStyles.applyBorders({ target: 'tabActive', prefix: 'selected_' });
 
   return responsiveStyles;
