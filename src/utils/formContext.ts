@@ -386,7 +386,8 @@ export const getFormContext = (formUuid: string) => {
       sort,
       sortDirection,
       limit,
-      relations
+      relations,
+      fuzzySearch
     }: HubActionOptions) => {
       // Create/update file a form file field from the server's copy, uploading
       // it first if unsubmitted. Other operations never file, so pass `data`.
@@ -416,7 +417,8 @@ export const getFormContext = (formUuid: string) => {
         sort,
         sortDirection,
         limit,
-        relations
+        relations,
+        fuzzySearch
       });
     },
     generateDocuments: ({
