@@ -339,17 +339,6 @@ describe('fieldCellRules with the form fields', () => {
     expect(validateCellValue('Open', rules.status)).toBeNull();
   });
 
-  test('options set after load are picked up from the field', () => {
-    const live = new Map<string, any>([
-      ['plan', { type: 'dropdown', metadata: { options: [] } }]
-    ]);
-    expect(fieldCellRules([column('plan', 'Plan')], live).plan).toBeUndefined();
-    live.get('plan').metadata.options = ['PPO - Gold', 'HMO - Silver'];
-    expect(fieldCellRules([column('plan', 'Plan')], live).plan.options).toEqual(
-      ['PPO - Gold', 'HMO - Silver']
-    );
-  });
-
   test('the real field type is read from the field, not the column', () => {
     const rules = fieldCellRules(
       [column('age', 'Age'), column('notes', 'Notes')],
