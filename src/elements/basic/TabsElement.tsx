@@ -4,6 +4,7 @@ import useMobileViewport from '../../hooks/useMobileViewport';
 import { hoverStylesGuard } from '../../utils/browser';
 import { isNum } from '../../utils/primitives';
 import {
+  cssColor,
   hasImageMargins,
   imgMaxSizeStyles,
   INNER_PADDING_KEYS,
@@ -35,8 +36,12 @@ const AUTO_GAP_RESET = {
 // default icon color never overrides hover or active styling.
 const stateIconColor = (iconColor?: string, fontColor?: string) => {
   const color = iconColor || fontColor;
-  return color ? { '[data-feathery-tab-icon]': { color: `#${color}` } } : {};
+  return color
+    ? { '[data-feathery-tab-icon]': { color: cssColor(color) } }
+    : {};
 };
+// Screen readers trim whitespace, so a blank label names nothing.
+const hasLabel = (entry: TabEntry) => !!entry.label?.trim();
 const GLYPH_FILL = { '& > svg': { width: '100%', height: '100%' } };
 const IMAGE_MARGIN_KEYS = [
   'image_margin_top',
@@ -183,7 +188,7 @@ function TabsElement({
 
   const renderMedia = (entry: TabEntry) => {
     if (!hasIconGlyph(entry.icon_glyph)) return null;
-    const iconStyles = entry.label ? labeledIconStyles : iconOnlyStyles;
+    const iconStyles = hasLabel(entry) ? labeledIconStyles : iconOnlyStyles;
     return (
       <span
         data-feathery-tab-icon={entry.icon_source}
@@ -236,7 +241,7 @@ function TabsElement({
           )}
           {entries.map((entry) => (
             <option key={entry.id} value={entry.step_key}>
-              {entry.label}
+              {hasLabel(entry) ? entry.label : entry.step_key}
             </option>
           ))}
         </select>
@@ -285,7 +290,7 @@ function TabsElement({
           <button
             key={entry.id}
             type='button'
-            aria-label={media && !entry.label ? entry.step_key : undefined}
+            aria-label={media && !hasLabel(entry) ? entry.step_key : undefined}
             className={isActive ? 'active' : undefined}
             css={{
               flex: 1,

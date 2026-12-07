@@ -596,6 +596,10 @@ export const borderColorProps = [
   'border_left_color'
 ];
 
+// Style colors are stored as hex without the '#', except 'transparent'.
+export const cssColor = (color: string) =>
+  color === 'transparent' ? color : `#${color}`;
+
 /**
  * Handles the translation of server-side properties into responsive CSS
  * attributes
@@ -943,7 +947,7 @@ export default class ResponsiveStyles {
   applyColor(target: string, jsonProp: any, cssProp: any, important = false) {
     this.apply(target, jsonProp, (color: any) => {
       if (!color) return {};
-      color = `${color === 'transparent' ? color : `#${color}`}`;
+      color = cssColor(color);
       if (important) color = `${color} !important`;
       return { [cssProp]: color };
     });
