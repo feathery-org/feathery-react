@@ -136,6 +136,16 @@ describe('canRunAction', () => {
       expect(
         canRunAction(changeRule(['table-2']), STEP_ID, cellEdit, undefined)
       ).toBe(false);
+      // The edit is not saved yet when its rules start, so a server-side
+      // rule would read the answers from before it.
+      expect(
+        canRunAction(
+          { ...changeRule(['table-1']), server_side: true },
+          STEP_ID,
+          cellEdit,
+          undefined
+        )
+      ).toBe(false);
     });
 
     it('does not match a servar that did not change', () => {

@@ -1103,23 +1103,18 @@ export default class FeatheryClient extends IntegrationClient {
     })();
     // Keep the wait and send under the same entry. Flushers only resolve once
     // the request, including its initial step-answer wait, has settled.
-    // The entry never rejects; it resolves to whether the request went through.
-    const settle = (saved: boolean) => () => {
-      delete this.customSubmitInFlight[uniqueId];
-      return saved;
-    };
-    this.customSubmitInFlight[uniqueId] = req.then(settle(true), settle(false));
+    const removeInFlight = () => delete this.customSubmitInFlight[uniqueId];
+    this.customSubmitInFlight[uniqueId] = req.then(
+      removeInFlight,
+      removeInFlight
+    );
     return await req;
   }
 
   /**
-   * If there is a pending invocation of submitCustom, this method calls it immediately.
-   * A request already in flight may have picked up the caller's updates; with
-   * `strict`, its failure rejects this flush too instead of passing silently.
+   * If there is a pending invocation of submitCustom, this method calls it immediately
    */
-  async flushCustomFields(override = true, strict = false) {
-    // A request in flight right now can settle before the loop below looks.
-    const before = Object.values(this.customSubmitInFlight);
+  async flushCustomFields(override = true) {
     // we call the debounced method and then flush() to immediately submit changes
     // see: https://github.com/lodash/lodash/issues/4185#issuecomment-462388355
     this.debouncedSubmitCustom(override);
@@ -1127,15 +1122,11 @@ export default class FeatheryClient extends IntegrationClient {
     // A flush cycle is skipped if a previous submission is still in flight, so
     // wait for in-flight submissions to settle and re-flush until any updates
     // still pending have actually been submitted
-    let inFlight = [...before, ...Object.values(this.customSubmitInFlight)];
-    while (inFlight.length) {
-      const saved = await Promise.all(inFlight);
-      if (strict && saved.includes(false))
-        throw new Error('Custom field save failed');
+    while (Object.keys(this.customSubmitInFlight).length) {
+      await Promise.all(Object.values(this.customSubmitInFlight));
       if (!Object.keys(this.pendingCustomFieldUpdates).length) break;
       this.debouncedSubmitCustom(override);
       ret = await this.debouncedSubmitCustom.flush();
-      inFlight = Object.values(this.customSubmitInFlight);
     }
     return ret;
   }

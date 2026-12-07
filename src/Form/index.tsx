@@ -116,10 +116,7 @@ import {
 } from '../integrations/utils';
 import DevNavBar from './components/DevNavBar';
 import FeatherySpinner from '../elements/components/Spinner';
-import {
-  allSaved,
-  tableChangeTriggers
-} from '../elements/basic/TableElement/utils';
+import { tableChangeTriggers } from '../elements/basic/TableElement/utils';
 import CallbackQueue from '../utils/callbackQueue';
 import {
   downloadAllFileUrls,
@@ -319,7 +316,6 @@ const DocumentViewer = React.lazy(
 
 // The action flow keys its toast items by action index; the logic-rule and
 // container entry points have no index, so they announce under their own ids.
-const TABLE_SAVE_FAILED = Symbol('table save failed');
 const ENVELOPE_FLOW_TOAST_ID = 'envelope-flow';
 const ENVELOPE_CONTAINER_TOAST_ID = 'envelope-container';
 
@@ -1400,7 +1396,6 @@ function Form({
   // toAwait parameter allows delaying logic execution until async work completes (e.g., file uploads).
   // 'beforeSubmit' flag prevents double-execution on submit (initial validation vs final submission).
   // Returns true if any logic ran, false if all skipped (useful for conditional behavior).
-  // toAwait resolves to TABLE_SAVE_FAILED when a table edit could not be saved.
   const runUserLogic = async (
     event: string,
     getProps: () => Record<string, any> = () => ({}),
@@ -1441,13 +1436,9 @@ function Form({
           // answers land. Server-side rules read saved answers, so they wait.
           if (
             toAwait &&
-            (logicRule.server_side || logicRule.metadata?.after_click) &&
-            (await toAwait) === TABLE_SAVE_FAILED &&
-            logicRule.server_side
-          ) {
-            handleRuleError('The table edit was not saved', logicRule);
-            continue;
-          }
+            (logicRule.server_side || logicRule.metadata?.after_click)
+          )
+            await toAwait;
 
           try {
             if (logicRule.server_side) {
@@ -4184,36 +4175,15 @@ function Form({
     writes: Array<{ fieldKey: string; rowIndex: number }>
   ) => {
     if (!eventHasUserLogic('change')) return;
-    // The table saves its cells through the debounced custom submit. A
-    // server-side rule reads saved answers, so it waits for that save;
-    // client-side rules read the values already in place and run at once.
-    const currentStepId = (internalState[_internalId]?.currentStep ?? {}).id;
-    let saved: Promise<unknown> | undefined;
+    // Only client-side rules run (see canRunAction): the table saves its cells
+    // through the debounced custom submit, so a server-side rule would read
+    // answers from before the edit.
     tableChangeTriggers(table.id, writes, servarByKey).forEach((trigger) => {
-      const waits = (logicRules ?? []).some(
-        (rule: any) =>
-          rule.trigger_event === 'change' &&
-          rule.server_side &&
-          canRunAction(rule, currentStepId, { trigger }, undefined)
-      );
-      // One save for the whole edit, settled on both clients before any
-      // server-side rule starts. If it fails those rules are skipped: they
-      // would act on the previous answers.
-      if (waits)
-        saved ??= allSaved([
-          client.flushCustomFields(true, true),
-          defaultClient.flushCustomFields(true, true)
-        ]).then((ok) => ok || TABLE_SAVE_FAILED);
-      const logic = runUserLogic(
-        'change',
-        () => ({
-          trigger,
-          integrationData: {},
-          valueRepeatIndex: null
-        }),
-        undefined,
-        waits ? saved : undefined
-      );
+      const logic = runUserLogic('change', () => ({
+        trigger,
+        integrationData: {},
+        valueRepeatIndex: null
+      }));
       callbackRef.current.addCallback(logic);
     });
   };

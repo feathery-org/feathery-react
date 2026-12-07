@@ -895,22 +895,4 @@ describe('step save and completion ordering', () => {
     expect(store.rows()).toEqual([]);
     delete internalState['field-write-form'];
   });
-
-  it('a strict flush rejects when a write already in flight fails', async () => {
-    const { client } = createClientWithStorage();
-    // A request that had already taken the pending updates, then failed.
-    const failInFlight = () => {
-      client.customSubmitInFlight.earlier = Promise.resolve().then(() => {
-        delete client.customSubmitInFlight.earlier;
-        return false;
-      });
-    };
-
-    failInFlight();
-    await expect(client.flushCustomFields()).resolves.toBeUndefined();
-    failInFlight();
-    await expect(client.flushCustomFields(true, true)).rejects.toThrow(
-      'Custom field save failed'
-    );
-  });
 });
