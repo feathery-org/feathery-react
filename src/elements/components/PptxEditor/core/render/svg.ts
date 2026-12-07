@@ -568,10 +568,11 @@ function shapeFill(
   shape: Shape,
   pkg: OPCPackage,
   defs: SVGDefsElement,
-  key: string
+  key: string,
+  groupFillSpPr?: ONode
 ): string {
   return fillPaint(
-    shapeFillProperties(shape),
+    shapeFillProperties(shape, groupFillSpPr),
     pkg,
     defs,
     undefined,
@@ -579,7 +580,13 @@ function shapeFill(
   );
 }
 
-function shapeFillProperties(shape: Shape): ONode | undefined {
+function shapeFillProperties(
+  shape: Shape,
+  groupFillSpPr?: ONode
+): ONode | undefined {
+  if (shape.spPr && child(shape.spPr, 'a:grpFill') && groupFillSpPr) {
+    return groupFillSpPr;
+  }
   return curDeck && curSlide
     ? resolveShapeFill(curDeck, curSlide, shape)
     : shape.spPr;
@@ -617,8 +624,11 @@ function colorOpacity(container: ONode | undefined): number | undefined {
   return Math.max(0, Math.min(1, value));
 }
 
-function shapeFillOpacity(shape: Shape): number | undefined {
-  const spPr = shapeFillProperties(shape);
+function shapeFillOpacity(
+  shape: Shape,
+  groupFillSpPr?: ONode
+): number | undefined {
+  const spPr = shapeFillProperties(shape, groupFillSpPr);
   return colorOpacity(spPr && child(spPr, 'a:solidFill'));
 }
 
@@ -792,13 +802,9 @@ function applyOuterShadow(
     String((Number(getAttr(shadow, 'blurRad')) || 0) / 2)
   );
   drop.setAttribute('flood-color', resolveColor(shadow, pkg) || '#000000');
-  const colorNode = child(shadow, 'a:srgbClr') || child(shadow, 'a:schemeClr');
-  const alpha = colorNode && child(colorNode, 'a:alpha');
-  if (alpha)
-    drop.setAttribute(
-      'flood-opacity',
-      String(Number(getAttr(alpha, 'val')) / 100000)
-    );
+  const shadowOpacity = colorOpacity(shadow);
+  if (shadowOpacity !== undefined)
+    drop.setAttribute('flood-opacity', String(shadowOpacity));
   filter.appendChild(drop);
   upsertDefinition(defs, filter);
   el.setAttribute('filter', `url(#${id})`);
@@ -3046,7 +3052,8 @@ function shapeGroup(
   pkg: OPCPackage,
   defs: SVGDefsElement,
   idx: number | string,
-  groupScale = 1
+  groupScale = 1,
+  groupFillSpPr?: ONode
 ): SVGGElement | null {
   if (!shape.xfrm) return null;
   const { x, y, cx, cy, rot, flipH, flipV } = shape.xfrm;
@@ -3100,7 +3107,7 @@ function shapeGroup(
     shape.type === 'shape' ||
     shape.type === 'connector'
   ) {
-    const fillProps = shapeFillProperties(shape);
+    const fillProps = shapeFillProperties(shape, groupFillSpPr);
     const shapeBlipFill = fillProps && child(fillProps, 'a:blipFill');
     const ownerPart = shape.ownerPart || curSlide?.path || '';
     const blipSrc = shapeBlipFill
@@ -3108,7 +3115,7 @@ function shapeGroup(
       : undefined;
     const fill = blipSrc
       ? 'none'
-      : shapeFill(shape, pkg, defs, `${shape.id}-${idx}`);
+      : shapeFill(shape, pkg, defs, `${shape.id}-${idx}`, groupFillSpPr);
     const st = shapeStroke(shape, pkg);
     // DrawingML group coordinates scale geometry, while line widths remain
     // slide-space lengths. Cancel that scale for nested strokes.
@@ -3152,7 +3159,7 @@ function shapeGroup(
     }
     if (fill !== 'none' || st.color) {
       const geometry = geometryEl(shape, cx, cy, fill, st.color, st.width);
-      const opacity = shapeFillOpacity(shape);
+      const opacity = shapeFillOpacity(shape, groupFillSpPr);
       if (opacity !== undefined)
         geometry.setAttribute('fill-opacity', String(opacity));
       applyLineStyle(geometry, st, defs, `${shape.id}-${idx}`);
@@ -3190,11 +3197,24 @@ function shapeGroup(
     const childY = Number(chOff && getAttr(chOff, 'y')) || 0;
     const childW = Number(chExt && getAttr(chExt, 'cx')) || cx;
     const childH = Number(chExt && getAttr(chExt, 'cy')) || cy;
+    const sx = childW ? cx / childW : 1;
+    const sy = childH ? cy / childH : 1;
+    // Propagate group fill (<p:grpSpPr> solid/grad/blip fill) to children that
+    // specify <a:grpFill/>. If this group itself specifies <a:grpFill/>, keep
+    // inheriting from its parent group.
+    const hasOwnGroupFill =
+      shape.spPr &&
+      Boolean(
+        child(shape.spPr, 'a:solidFill') ||
+          child(shape.spPr, 'a:gradFill') ||
+          child(shape.spPr, 'a:blipFill')
+      );
+    const nextGroupFillSpPr = hasOwnGroupFill
+      ? shape.spPr
+      : shape.spPr && child(shape.spPr, 'a:grpFill')
+      ? groupFillSpPr
+      : undefined;
     const content = featheryDoc().createElementNS(SVGNS, 'g') as SVGGElement;
-    content.setAttribute(
-      'transform',
-      `scale(${cx / childW} ${cy / childH}) translate(${-childX} ${-childY})`
-    );
     const ownerPart = shape.ownerPart || curSlide?.path || '';
     let childIndex = 0;
     for (const node of childrenOf(shape.node)) {
@@ -3203,14 +3223,29 @@ function shapeGroup(
         relatedPart: (relationshipId) =>
           pkg.relTarget(ownerPart, relationshipId)
       });
-      if (!nested) continue;
+      if (!nested || !nested.xfrm) continue;
       if (shape.ownerPart) nested.ownerPart = shape.ownerPart;
+      // Map each child's bounding box from group child space into unscaled
+      // slide EMU space (ECMA-376 §20.1.7.6) so text glyphs, roundRect corner
+      // radii, strokes, and outer shadows never stretch under non-uniform
+      // group scaling.
+      const mappedChild: Shape = {
+        ...nested,
+        xfrm: {
+          ...nested.xfrm,
+          x: (nested.xfrm.x - childX) * sx,
+          y: (nested.xfrm.y - childY) * sy,
+          cx: nested.xfrm.cx * sx,
+          cy: nested.xfrm.cy * sy
+        }
+      };
       const nestedGroup = shapeGroup(
-        nested,
+        mappedChild,
         pkg,
         defs,
         `${idx}-${childIndex++}`,
-        groupScale * Math.sqrt(Math.abs((cx / childW) * (cy / childH)))
+        1,
+        nextGroupFillSpPr
       );
       if (nestedGroup) content.appendChild(nestedGroup);
     }

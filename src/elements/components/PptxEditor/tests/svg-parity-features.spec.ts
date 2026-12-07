@@ -713,3 +713,69 @@ it('renders a:blipFill (including asvg:svgBlip and a:fillRect) on p:sp shapes an
     URL.createObjectURL = origCreateUrl;
   }
 });
+
+it('resolves prstClr outerShdw alpha, inherits grpFill from parent group, and maps non-uniform group children without stretching', () => {
+  const deck = fixture();
+  const slide = deck.slides[0];
+  const groupNode = el('p:grpSp', undefined, [
+    el('p:nvGrpSpPr', undefined, [
+      el('p:cNvPr', { id: '950', name: 'Card Group' }),
+      el('p:cNvGrpSpPr'),
+      el('p:nvPr')
+    ]),
+    el('p:grpSpPr', undefined, [
+      el('a:xfrm', undefined, [
+        el('a:off', { x: '1000000', y: '1000000' }),
+        el('a:ext', { cx: '3600000', cy: '2400000' }),
+        el('a:chOff', { x: '500000', y: '500000' }),
+        el('a:chExt', { cx: '2600000', cy: '2700000' })
+      ]),
+      el('a:solidFill', undefined, [el('a:srgbClr', { val: 'FFFFFF' })])
+    ]),
+    el('p:sp', undefined, [
+      el('p:nvSpPr', undefined, [
+        el('p:cNvPr', { id: '951', name: 'Card Background' }),
+        el('p:cNvSpPr'),
+        el('p:nvPr')
+      ]),
+      el('p:spPr', undefined, [
+        el('a:xfrm', undefined, [
+          el('a:off', { x: '500000', y: '500000' }),
+          el('a:ext', { cx: '2600000', cy: '2700000' })
+        ]),
+        el('a:prstGeom', { prst: 'roundRect' }, [el('a:avLst')]),
+        el('a:grpFill'),
+        el('a:effectLst', undefined, [
+          el(
+            'a:outerShdw',
+            { blurRad: '88900', sx: '102000', sy: '102000', algn: 'ctr' },
+            [
+              el('a:prstClr', { val: 'black' }, [
+                el('a:alpha', { val: '15000' })
+              ])
+            ]
+          )
+        ])
+      ])
+    ])
+  ]);
+  const group = readShapeNode(groupNode)!;
+  slide.shapes.push(group);
+
+  const svg = renderSlideSvg(deck, slide);
+  const groupEl = svg.querySelector('[data-shape-id="950"]')!;
+  const contentG = groupEl.firstElementChild!;
+  expect(contentG.getAttribute('transform')).toBeNull();
+
+  const cardRect = svg.querySelector('[data-shape-id="951"] rect')!;
+  expect(cardRect.getAttribute('fill')).toBe('#ffffff');
+  expect(Number(cardRect.getAttribute('width'))).toBeCloseTo(3600000, 0);
+  expect(Number(cardRect.getAttribute('height'))).toBeCloseTo(2400000, 0);
+
+  const filterAttr = cardRect.getAttribute('filter') || '';
+  const filterId = filterAttr.match(/url\(#([^)]+)\)/)?.[1];
+  expect(filterId).toBeTruthy();
+  const drop = svg.querySelector(`[id="${filterId}"] feDropShadow`)!;
+  expect(drop.getAttribute('flood-color')).toBe('#000000');
+  expect(Number(drop.getAttribute('flood-opacity'))).toBeCloseTo(0.15, 4);
+});
