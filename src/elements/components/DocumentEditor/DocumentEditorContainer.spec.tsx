@@ -234,6 +234,7 @@ const schemaFor = (containerIds: string[]) => ({
           actions: [
             {
               type: ACTION_GENERATE_ENVELOPES,
+              envelope_action: 'open_in_editor',
               editor_mode: containerId,
               documents: [`document-${containerId}`]
             }
@@ -509,6 +510,7 @@ describe('DocumentEditorContainer signing outcomes', () => {
                   actions: [
                     {
                       type: ACTION_GENERATE_ENVELOPES,
+                      envelope_action: 'open_in_editor',
                       editor_mode: CONTAINER,
                       documents: [`document-${CONTAINER}`],
                       ...action
