@@ -34,15 +34,11 @@ import {
 } from '../../DocxEditor/icons';
 import type { ShapeInsertion, TableEditOperation } from '../engine';
 
-import {
-  BULLET_CHARS,
-  FONTS,
-  NUMBER_SCHEMES,
-  SHAPE_PRESETS,
-  styles
-} from './toolbarStyles';
+import { BULLET_CHARS, FONTS, NUMBER_SCHEMES, styles } from './toolbarStyles';
 import { B, ColorControl, CommitColorInput } from './toolbarControls';
 import { MenuButton, SubMenu } from './toolbarMenus';
+import { ShapesPickerPopover } from './ShapesPickerPopover';
+import type { ShapeCatalogItem } from '../core/model/shapeCatalog';
 
 export function Toolbar({
   devJson = false,
@@ -53,6 +49,7 @@ export function Toolbar({
   rightActions?: React.ReactNode;
 }) {
   const imgRef = useRef<HTMLInputElement>(null);
+  const insertOffsetRef = useRef(0);
   const store = usePptxEditorStore();
   const state = usePptxEditorState();
   const {
@@ -388,6 +385,43 @@ export function Toolbar({
     );
   };
 
+  const insertCatalogShape = (item: ShapeCatalogItem) => {
+    if (!deck || !slide) return;
+    const step = (insertOffsetRef.current++ % 6) * 228600;
+    const cx = item.defaultCx;
+    const cy = item.defaultCy;
+    const maxX = Math.max(0, deck.size.cx - cx - 182880);
+    const maxY = Math.max(0, deck.size.cy - Math.max(cy, 182880) - 182880);
+    const x = Math.min(
+      maxX,
+      Math.round((deck.size.cx - cx) / 2) + step - 457200
+    );
+    const y = Math.min(
+      maxY,
+      Math.round((deck.size.cy - cy) / 2) + step - 457200
+    );
+    insertShape(
+      {
+        kind: 'auto-shape',
+        geometry: item.geometry,
+        x: Math.max(182880, x),
+        y: Math.max(182880, y),
+        cx,
+        cy,
+        fill: item.fillColor,
+        geomAdj: item.geomAdj,
+        isLine: item.isLine,
+        strokeColor: item.strokeColor,
+        strokeWidthEmu: item.strokeWidthEmu,
+        headEnd: item.headEnd,
+        tailEnd: item.tailEnd,
+        name: item.name
+      },
+      `Insert ${item.name.toLowerCase()}`,
+      true
+    );
+  };
+
   const onImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !deck || !slide) return;
@@ -611,66 +645,6 @@ export function Toolbar({
                 </button>
                 <div css={styles.menuDivider} />
                 <SubMenu
-                  title='Shapes'
-                  label='Shapes'
-                  width={200}
-                  icon={
-                    <svg
-                      viewBox='0 0 24 24'
-                      width={18}
-                      height={18}
-                      css={{
-                        flex: '0 0 auto',
-                        fill: 'none',
-                        stroke: 'currentColor',
-                        strokeWidth: 1.7,
-                        strokeLinejoin: 'round'
-                      }}
-                    >
-                      <path d='M4 6h9v9H4zM14 13a5 5 0 1 0 6 6' />
-                    </svg>
-                  }
-                >
-                  {SHAPE_PRESETS.map((preset) => (
-                    <button
-                      key={preset.geometry}
-                      type='button'
-                      css={styles.menuItem}
-                      onClick={() => {
-                        insertShape(
-                          {
-                            kind: 'auto-shape',
-                            geometry: preset.geometry,
-                            x: 914400,
-                            y: 914400,
-                            cx: preset.cx,
-                            cy: preset.cy
-                          },
-                          `Insert ${preset.label.toLowerCase()}`,
-                          true
-                        );
-                        close();
-                      }}
-                    >
-                      <svg
-                        viewBox='0 0 24 24'
-                        width={18}
-                        height={18}
-                        css={{
-                          flex: '0 0 auto',
-                          fill: 'none',
-                          stroke: 'currentColor',
-                          strokeWidth: 1.7,
-                          strokeLinejoin: 'round'
-                        }}
-                      >
-                        <path d={preset.icon} />
-                      </svg>
-                      {preset.label}
-                    </button>
-                  ))}
-                </SubMenu>
-                <SubMenu
                   title='Table'
                   label='Table'
                   width={166}
@@ -733,6 +707,10 @@ export function Toolbar({
               </>
             )}
           </MenuButton>
+          <ShapesPickerPopover
+            disabled={!slide}
+            onInsertShape={insertCatalogShape}
+          />
           <span css={styles.sep} />
           <div css={styles.contextual}>
             {hasSel ? (

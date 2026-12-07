@@ -424,6 +424,25 @@ function newTextBoxNode(
   ]);
 }
 
+export interface AutoShapeOptions {
+  geomAdj?: Record<string, number>;
+  isLine?: boolean;
+  strokeColor?: string;
+  strokeWidthEmu?: number;
+  headEnd?: 'triangle' | 'stealth' | 'arrow' | 'oval' | 'diamond';
+  tailEnd?: 'triangle' | 'stealth' | 'arrow' | 'oval' | 'diamond';
+  name?: string;
+}
+
+function buildAvLst(geomAdj?: Record<string, number>): ONode {
+  const guides = geomAdj
+    ? Object.entries(geomAdj).map(([name, val]) =>
+        el('a:gd', { name, fmla: `val ${Math.round(val)}` })
+      )
+    : [];
+  return el('a:avLst', undefined, guides);
+}
+
 function newAutoShapeNode(
   id: number,
   x: number,
@@ -431,22 +450,76 @@ function newAutoShapeNode(
   cx: number,
   cy: number,
   geom: string,
-  fillHex: string
+  fillHex: string,
+  options?: AutoShapeOptions
 ): ONode {
+  const cleanHex = (color: string) => color.replace('#', '').toUpperCase();
+  const xfrm = el('a:xfrm', undefined, [
+    el('a:off', { x: String(Math.round(x)), y: String(Math.round(y)) }),
+    el('a:ext', { cx: String(Math.round(cx)), cy: String(Math.round(cy)) })
+  ]);
+  const prstGeom = el('a:prstGeom', { prst: geom }, [
+    buildAvLst(options?.geomAdj)
+  ]);
+
+  if (options?.isLine) {
+    const lnKids: ONode[] = [
+      el('a:solidFill', undefined, [
+        el('a:srgbClr', { val: cleanHex(options.strokeColor || fillHex) })
+      ])
+    ];
+    if (options.headEnd) {
+      lnKids.push(
+        el('a:headEnd', { type: options.headEnd, w: 'med', len: 'med' })
+      );
+    }
+    if (options.tailEnd) {
+      lnKids.push(
+        el('a:tailEnd', { type: options.tailEnd, w: 'med', len: 'med' })
+      );
+    }
+    const ln = el(
+      'a:ln',
+      { w: String(Math.round(options.strokeWidthEmu ?? 25400)) },
+      lnKids
+    );
+    return el('p:cxnSp', undefined, [
+      el('p:nvCxnSpPr', undefined, [
+        el('p:cNvPr', {
+          id: String(id),
+          name: options.name ? `${options.name} ${id}` : `Connector ${id}`
+        }),
+        el('p:cNvCxnSpPr'),
+        el('p:nvPr')
+      ]),
+      el('p:spPr', undefined, [xfrm, prstGeom, ln])
+    ]);
+  }
+
+  const spPrKids: ONode[] = [
+    xfrm,
+    prstGeom,
+    el('a:solidFill', undefined, [el('a:srgbClr', { val: cleanHex(fillHex) })])
+  ];
+  if (options?.strokeColor) {
+    spPrKids.push(
+      el('a:ln', { w: String(Math.round(options.strokeWidthEmu ?? 12700)) }, [
+        el('a:solidFill', undefined, [
+          el('a:srgbClr', { val: cleanHex(options.strokeColor) })
+        ])
+      ])
+    );
+  }
   return el('p:sp', undefined, [
     el('p:nvSpPr', undefined, [
-      el('p:cNvPr', { id: String(id), name: `Shape ${id}` }),
+      el('p:cNvPr', {
+        id: String(id),
+        name: options?.name ? `${options.name} ${id}` : `Shape ${id}`
+      }),
       el('p:cNvSpPr'),
       el('p:nvPr')
     ]),
-    el('p:spPr', undefined, [
-      el('a:xfrm', undefined, [
-        el('a:off', { x: String(Math.round(x)), y: String(Math.round(y)) }),
-        el('a:ext', { cx: String(Math.round(cx)), cy: String(Math.round(cy)) })
-      ]),
-      el('a:prstGeom', { prst: geom }, [el('a:avLst')]),
-      el('a:solidFill', undefined, [el('a:srgbClr', { val: fillHex })])
-    ]),
+    el('p:spPr', undefined, spPrKids),
     el('p:txBody', undefined, [el('a:bodyPr'), el('a:lstStyle'), el('a:p')])
   ]);
 }
@@ -483,12 +556,13 @@ export function addAutoShape(
   y: number,
   cx: number,
   cy: number,
-  fillHex = '4472C4'
+  fillHex = '4472C4',
+  options?: AutoShapeOptions
 ): Shape {
   return appendShape(
     deck,
     slide,
-    newAutoShapeNode(nextShapeId(slide), x, y, cx, cy, geom, fillHex)
+    newAutoShapeNode(nextShapeId(slide), x, y, cx, cy, geom, fillHex, options)
   );
 }
 
