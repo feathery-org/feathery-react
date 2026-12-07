@@ -428,6 +428,12 @@ describe('native dashboard Tabs', () => {
         });
       });
 
+      it('keeps a transparent state text color unprefixed on the icon', () => {
+        expect(
+          stateIconColors({ selected_font_color: 'transparent' })
+        ).toMatchObject({ active: 'transparent' });
+      });
+
       it('leaves the default icon color in place when a state sets no color', () => {
         expect(stateIconColors({ icon_color: 'FFA500' })).toMatchObject({
           base: '#FFA500',
@@ -437,39 +443,42 @@ describe('native dashboard Tabs', () => {
       });
     });
 
-    it('names an icon-only tab by its step key and centers the icon', () => {
-      const element = {
-        id: 'icon-only-tabs',
-        properties: {
-          entries: [
-            mediaEntries[2],
-            {
-              ...mediaEntries[2],
-              id: 'icon-only',
-              label: '',
-              step_key: 'files'
-            }
-          ]
-        },
-        styles: {}
-      };
-      render(
-        <TabsElement
-          element={element}
-          responsiveStyles={new ResponsiveStyles(element, [], true)}
-        />
-      );
+    it.each(['', '   '])(
+      'names an icon-only tab labeled %j by its step key and centers the icon',
+      (label) => {
+        const element = {
+          id: 'icon-only-tabs',
+          properties: {
+            entries: [
+              mediaEntries[2],
+              {
+                ...mediaEntries[2],
+                id: 'icon-only',
+                label,
+                step_key: 'files'
+              }
+            ]
+          },
+          styles: {}
+        };
+        render(
+          <TabsElement
+            element={element}
+            responsiveStyles={new ResponsiveStyles(element, [], true)}
+          />
+        );
 
-      const icon = (name: string) =>
-        screen
-          .getByRole('button', { name })
-          .querySelector('[data-feathery-tab-icon]');
-      expect(icon('Notes')).toHaveStyle({ 'margin-right': '0.5em' });
-      expect(icon('files')).not.toHaveStyle({ 'margin-right': '0.5em' });
-      expect(screen.getByRole('button', { name: 'Notes' })).not.toHaveAttribute(
-        'aria-label'
-      );
-    });
+        const icon = (name: string) =>
+          screen
+            .getByRole('button', { name })
+            .querySelector('[data-feathery-tab-icon]');
+        expect(icon('Notes')).toHaveStyle({ 'margin-right': '0.5em' });
+        expect(icon('files')).not.toHaveStyle({ 'margin-right': '0.5em' });
+        expect(
+          screen.getByRole('button', { name: 'Notes' })
+        ).not.toHaveAttribute('aria-label');
+      }
+    );
 
     it('sizes the icon glyph and moves its gap with mobile-only styles', () => {
       const renderMobileIconCss = (id: string, mobileStyles: any) => {
@@ -614,5 +623,28 @@ describe('native dashboard Tabs', () => {
       );
       expect(container.querySelector('img, svg')).toBeNull();
     });
+
+    it.each(['', '   '])(
+      'names a menu option labeled %j by its step key',
+      (label) => {
+        const element = {
+          id: 'menu-tabs',
+          properties: {
+            entries: [{ ...mediaEntries[2], label }],
+            presentation: 'menu'
+          },
+          styles: {}
+        };
+        render(
+          <TabsElement
+            element={element}
+            responsiveStyles={new ResponsiveStyles(element, [], true)}
+          />
+        );
+        expect(screen.getByRole('option', { name: 'notes' })).toHaveValue(
+          'notes'
+        );
+      }
+    );
   });
 });
