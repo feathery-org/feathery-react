@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import TabsElement, { TAB_IMAGE_SELECTOR } from '../TabsElement';
+import TabsElement from '../TabsElement';
 import ResponsiveStyles from '../../styles';
 
 // jsdom does not expose the device hover capability used by this guard.
@@ -324,31 +324,79 @@ describe('native dashboard Tabs', () => {
       }
     );
 
-    it('colors tab icons on hover and selected and keeps mobile sizing', () => {
+    it('applies an authored icon color and keeps mobile sizing', () => {
       const element = {
         id: 'colored-tabs',
         properties: { entries: mediaEntries },
-        styles: {
-          icon_color: '336699',
-          hover_image_color: 'black',
-          selected_image_color: 'black'
-        },
+        styles: { icon_color: '336699' },
         mobile_styles: { image_width: 12, image_width_unit: 'px' }
       };
       const styles = new ResponsiveStyles(element, [], true);
       render(<TabsElement element={element} responsiveStyles={styles} />);
 
-      const brightness = { filter: 'brightness(0%)' };
-      expect(styles.getTarget('tabHover')).toMatchObject({
-        [TAB_IMAGE_SELECTOR]: brightness
-      });
-      expect(styles.getTarget('tabActive')).toMatchObject({
-        [TAB_IMAGE_SELECTOR]: brightness
-      });
       expect(styles.getTarget('img', true)).toMatchObject({ color: '#336699' });
       expect(
         (styles.getTargets('img') as any)['@media (max-width: 478px)']
       ).toMatchObject({ width: '12px' });
+    });
+
+    it('lets saved hover and selected image colors leave tab icons alone', () => {
+      const element = {
+        id: 'legacy-state-colors',
+        properties: { entries: mediaEntries },
+        styles: {
+          icon_color: '',
+          selected_font_color: '3B82F6',
+          hover_image_color: 'black',
+          selected_image_color: 'black'
+        }
+      };
+      render(
+        <TabsElement
+          element={element}
+          responsiveStyles={new ResponsiveStyles(element, [], true)}
+          stepKey='notes'
+        />
+      );
+
+      const notes = screen.getByRole('button', { name: 'Notes' });
+      expect(notes).toHaveClass('active');
+      const icon = notes.querySelector('[data-feathery-tab-icon]');
+      expect(icon).not.toHaveStyle({ filter: 'brightness(0%)' });
+    });
+
+    it('names an icon-only tab by its step key and centers the icon', () => {
+      const element = {
+        id: 'icon-only-tabs',
+        properties: {
+          entries: [
+            mediaEntries[2],
+            {
+              ...mediaEntries[2],
+              id: 'icon-only',
+              label: '',
+              step_key: 'files'
+            }
+          ]
+        },
+        styles: {}
+      };
+      render(
+        <TabsElement
+          element={element}
+          responsiveStyles={new ResponsiveStyles(element, [], true)}
+        />
+      );
+
+      const icon = (name: string) =>
+        screen
+          .getByRole('button', { name })
+          .querySelector('[data-feathery-tab-icon]');
+      expect(icon('Notes')).toHaveStyle({ 'margin-right': '0.5em' });
+      expect(icon('files')).not.toHaveStyle({ 'margin-right': '0.5em' });
+      expect(screen.getByRole('button', { name: 'Notes' })).not.toHaveAttribute(
+        'aria-label'
+      );
     });
 
     it('sizes the icon glyph and moves its gap with mobile-only styles', () => {
