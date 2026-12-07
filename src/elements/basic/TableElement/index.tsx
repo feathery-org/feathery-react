@@ -146,6 +146,11 @@ function TableElement({
       ? !!element.properties?.hub_id_field_key
       : !!element.properties?.hub_id) &&
     !editMode;
+  // Only a table whose columns are form fields reports cell edits to change
+  // rules: any other source saves its rows elsewhere, under keys that are not
+  // fields a rule could be bound to.
+  const reportsCellChanges =
+    (element.properties?.data_source ?? 'fields') === 'fields';
 
   const wantsSpreadsheet = element.properties?.display_mode === 'spreadsheet';
 
@@ -261,7 +266,7 @@ function TableElement({
     setSearchQuery,
     searchQuery,
     onMutate,
-    onCellsChange: onCellsChangeStable
+    onCellsChange: reportsCellChanges ? onCellsChangeStable : undefined
   });
 
   // In Hub mode the writes go to the Data Hub instead of form field values.
@@ -757,7 +762,8 @@ function TableElement({
       bumpRowIdentity();
       deletedRows.forEach((rowIndex) => handleDeleteRow(rowIndex));
       const kept = writesAfterRowDeletes(writes, deletedRows);
-      if (kept.length && !isHub && !editMode) onCellsChangeStable(kept);
+      if (kept.length && reportsCellChanges && !editMode)
+        onCellsChangeStable(kept);
     }
     // Nothing is provisional any more (a Hub row still without an entry is
     // tracked by the Hub source itself).
@@ -769,6 +775,7 @@ function TableElement({
     bumpRowIdentity,
     onCellsChangeStable,
     isHub,
+    reportsCellChanges,
     editMode
   ]);
 
