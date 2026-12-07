@@ -24,8 +24,6 @@ type TabEntry = {
   icon_glyph?: IconGlyphData | null;
 };
 
-export const TAB_IMAGE_SELECTOR = '[data-feathery-tab-icon]';
-
 // The mobile gap may face another side than the desktop one, so clear the rest.
 const AUTO_GAP_RESET = {
   marginTop: 0,
@@ -106,11 +104,6 @@ function applyTabsStyles(element: any, responsiveStyles: any) {
   );
   responsiveStyles.applyColor('tabHover', 'hover_font_color', 'color');
   responsiveStyles.applyBorders({ target: 'tabHover', prefix: 'hover_' });
-  responsiveStyles.applyImageStateColor(
-    'tabHover',
-    'hover_',
-    TAB_IMAGE_SELECTOR
-  );
 
   responsiveStyles.applyColor(
     'tabActive',
@@ -119,11 +112,6 @@ function applyTabsStyles(element: any, responsiveStyles: any) {
   );
   responsiveStyles.applyColor('tabActive', 'selected_font_color', 'color');
   responsiveStyles.applyBorders({ target: 'tabActive', prefix: 'selected_' });
-  responsiveStyles.applyImageStateColor(
-    'tabActive',
-    'selected_',
-    TAB_IMAGE_SELECTOR
-  );
 
   return responsiveStyles;
 }
@@ -160,26 +148,26 @@ function TabsElement({
   const imgStyles = styles.getTargets('img');
   const breakpoint = styles.getMobileBreakpoint();
   const mobileKey = `@media (max-width: ${breakpoint}px)`;
-  const iconGapStyles = getIconGapStyles(element, styles, mobileKey);
-  // The gap's own @media block would replace the image's, so merge the two.
-  const iconMobileStyles = mergeMobileStyles(
-    imgStyles,
-    iconGapStyles,
-    breakpoint
-  )[mobileKey];
-  const iconStyles = {
+  const getIconStyles = (gapStyles: any) => ({
     ...imgMaxSizeStyles,
     ...imgStyles,
-    ...iconGapStyles,
+    ...gapStyles,
     ...(element.styles?.image_width && GLYPH_FILL),
     [mobileKey]: {
-      ...iconMobileStyles,
+      // The gap's own @media block would replace the image's, so merge the two.
+      ...mergeMobileStyles(imgStyles, gapStyles, breakpoint)[mobileKey],
       ...(element.mobile_styles?.image_width && GLYPH_FILL)
     }
-  };
+  });
+  const labeledIconStyles = getIconStyles(
+    getIconGapStyles(element, styles, mobileKey)
+  );
+  // With no label to space from, the gap would push the icon off center.
+  const iconOnlyStyles = getIconStyles({});
 
   const renderMedia = (entry: TabEntry) => {
     if (!hasIconGlyph(entry.icon_glyph)) return null;
+    const iconStyles = entry.label ? labeledIconStyles : iconOnlyStyles;
     return (
       <span
         data-feathery-tab-icon={entry.icon_source}
@@ -281,6 +269,7 @@ function TabsElement({
           <button
             key={entry.id}
             type='button'
+            aria-label={media && !entry.label ? entry.step_key : undefined}
             className={isActive ? 'active' : undefined}
             css={{
               flex: 1,
