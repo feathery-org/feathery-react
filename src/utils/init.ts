@@ -2,9 +2,13 @@ import FingerprintJS from '@fingerprintjs/fingerprintjs';
 import { v4 as uuidv4 } from 'uuid';
 
 import FeatheryClient, {
+  resetApiUrls,
+  resetStepAnswersInFlight,
+  setApiEnvironment,
   updateLocalBackendUrl,
   updateRegionApiUrls
 } from './featheryClient';
+import type { URL_ENUM } from '@feathery/client-utils';
 import * as errors from './error';
 import {
   featheryWindow,
@@ -26,12 +30,16 @@ import { authState } from '../auth/LoginForm';
 // mask.ts imports nothing, so this stays free of the import cycles the rest of
 // the elements tree would introduce here.
 import { showsFormatInText } from '../elements/fields/TextField/mask';
-import { registerOptionLabels } from './optionLabels';
+import { clearOptionLabels, registerOptionLabels } from './optionLabels';
+import { resetInteractionDetected } from './interactionState';
+import { clearUploadProgress } from './fileUploadProgress';
 import { normalizeAsciiFieldValues } from './ascii';
 import {
   markFieldsSetByLogic,
   resetFieldValueSources
 } from './fieldValueSources';
+import { untrackUnload } from './offlineRequestHandler';
+import { sessionGeneration, startSessionGeneration } from './sessionGeneration';
 import { setCspNonce } from './csp';
 
 export type FeatheryFieldTypes =
@@ -68,6 +76,16 @@ type InitOptions = {
   cspNonce?: string;
   _enterpriseRegion?: string;
   _localBackendUrl?: string;
+  // The backend this session talks to, for a host that only learns its own
+  // at runtime. A region still applies on top, and a restart that names
+  // neither returns to the backend the SDK loaded with.
+  _environment?: URL_ENUM;
+  // Starts over as if the page had just loaded: the key, user, collaborator,
+  // access link and loaded forms of the current session are dropped first, and
+  // forms still mounted reload under the new one. For a host like the
+  // dashboard that runs forms for more than one environment or submission in
+  // one page load. A restart that names no region returns to the SDK's own.
+  _restart?: boolean;
 };
 
 type InitState = {
@@ -165,14 +183,20 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
     throw new errors.UserIdError();
   }
 
-  if (initState.initialized) return Promise.resolve(initState.userId ?? ''); // can only be initialized one time per load
-  logFeatheryBadge();
+  // Initialized once per load, unless the host starts over
+  const isRestart = initState.initialized && Boolean(options._restart);
+  if (initState.initialized && !isRestart) {
+    return Promise.resolve(initState.userId ?? '');
+  }
+  if (isRestart) resetInitState();
+  else logFeatheryBadge();
 
   initState.initialized = true;
   // Clear any previous authentication errors on new initialization
   initState.authenticationError = undefined;
 
   initState.sdkKey = sdkKey;
+  if (options._environment) setApiEnvironment(options._environment);
   if (options._enterpriseRegion)
     initState.region = options._enterpriseRegion.toLowerCase();
   updateLocalBackendUrl(options._localBackendUrl);
@@ -229,19 +253,68 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
       }
     } else if (initState.userTracking === 'fingerprint') {
       if (!initState.userId) {
+        const startedIn = sessionGeneration();
         initFormsPromise = FingerprintJS.load()
           .then((fingerprintAgent) => fingerprintAgent.get())
           .then((result) => {
-            initState.userId = result.visitorId;
+            if (startedIn === sessionGeneration())
+              initState.userId = result.visitorId;
           });
       }
     }
   }
 
-  initFormsPromise = initFormsPromise.then(() =>
-    _fetchFormData(options.preloadForms ?? [])
-  );
+  // An init a restart overtook must not preload into the new session
+  const startedIn = sessionGeneration();
+  initFormsPromise = initFormsPromise.then(() => {
+    if (startedIn === sessionGeneration())
+      _fetchFormData(options.preloadForms ?? []);
+  });
+  // Each mounted form reloads once the new session can be asked for
+  if (isRestart) remountAllForms();
   return initFormsPromise.then(() => initState.userId ?? '');
+}
+
+// Back to the state before the first init, so the next init opens a session
+// of its own. Callbacks stay: they belong to the forms still mounted.
+function resetInitState(): void {
+  startSessionGeneration();
+  untrackUnload(true);
+  resetSubmissionState();
+  Object.assign(initState, {
+    initialized: false,
+    userTracking: 'cookie',
+    _internalUserId: '',
+    sdkKey: '',
+    userId: '',
+    collaboratorId: '',
+    collaboratorReview: '',
+    overrideUserId: false,
+    linkToken: '',
+    linkSecret: '',
+    language: '',
+    formSchemas: {},
+    defaultErrors: {},
+    isTestEnv: false,
+    initNoSave: false,
+    theme: '',
+    region: '',
+    authenticationError: undefined,
+    completedSteps: new Set(),
+    completedStepsLoaded: new Set(),
+    knownFieldKeys: new Set(),
+    textVariableFormats: {}
+  });
+  resetApiUrls();
+  resetStepAnswersInFlight();
+  clearOptionLabels();
+  resetInteractionDetected();
+  defaultClient.reset();
+  clearUploadProgress();
+  [fileDeduplicationCount, fileRetryStatus].forEach((tracked) =>
+    Object.keys(tracked).forEach((key) => delete tracked[key])
+  );
+  initFormsPromise = Promise.resolve();
 }
 
 // must be called after userId loads

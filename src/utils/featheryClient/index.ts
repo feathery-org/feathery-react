@@ -47,6 +47,7 @@ import { authState } from '../../auth/LoginForm';
 import { loadQRScanner } from '../../elements/fields/QRScanner/qrLoader';
 import { gatherTrustedFormFields } from '../../integrations/trustedform';
 import { RequestOptions, SUPERSEDED_WRITE } from '../offlineRequestHandler';
+import { neverSettles, sessionGeneration } from '../sessionGeneration';
 import {
   completeUpload,
   failUpload,
@@ -92,10 +93,12 @@ import { STEP_EVENT_LOAD, STEP_EVENT_SUBMIT } from '../stepEvents';
 
 declare const __PACKAGE_VERSION__: string;
 
-setEnvironment('production');
+// The environment the SDK loaded with, which a restart naming no region returns to
+let baseEnvironment: URL_ENUM = 'production';
 try {
-  setEnvironment((process.env.BACKEND_ENV || 'production') as URL_ENUM);
+  baseEnvironment = (process.env.BACKEND_ENV || 'production') as URL_ENUM;
 } catch (e) {} // process.env won't exist in production build
+setEnvironment(baseEnvironment);
 
 // client-utils builds the requests behind its own API helpers, so the SDK hands
 // it the credentials it holds and client-utils cannot see: the access link a
@@ -124,15 +127,23 @@ export const updateRegionApiUrls = (region: string) => {
     jp: 'productionJP'
   };
   if (!environmentMap[region]) return;
-
-  setEnvironment(environmentMap[region]);
-  refreshApiUrls();
+  setApiUrls(environmentMap[region]);
 };
 
 export const updateLocalBackendUrl = (url?: string | null) => {
   setLocalBackendUrl(url);
   refreshApiUrls();
 };
+
+export const resetApiUrls = () => setApiUrls(baseEnvironment);
+
+export const setApiEnvironment = (environment: URL_ENUM) =>
+  setApiUrls(environment);
+
+function setApiUrls(environment: URL_ENUM) {
+  setEnvironment(environment);
+  refreshApiUrls();
+}
 
 // An event held until the user interacts, with the submit queue it follows
 interface HeldEvent {
@@ -186,6 +197,11 @@ const trackStepAnswers = (answers: Promise<unknown>) => {
     if (stepAnswersInFlight === settled) stepAnswersInFlight = null;
   });
   stepAnswersInFlight = settled;
+};
+
+// A submit from before a restart never settles, so the new session must not wait on it
+export const resetStepAnswersInFlight = () => {
+  stepAnswersInFlight = null;
 };
 
 export default class FeatheryClient extends IntegrationClient {
@@ -260,6 +276,7 @@ export default class FeatheryClient extends IntegrationClient {
       FEATHERY_INTERACTION_EVENT,
       this.handleInteraction
     );
+    if (this.isRetired()) return this.discardBufferedWork();
 
     // replay queued events, then flush fields
     await this.replayQueuedEvents();
@@ -293,6 +310,39 @@ export default class FeatheryClient extends IntegrationClient {
       FEATHERY_INTERACTION_EVENT,
       this.handleInteraction
     );
+  }
+
+  // Drop buffered writes and held events when the host restarts the SDK on
+  // another key or submission, so nothing from the previous session flushes
+  // into the new one.
+  private discardBufferedWork() {
+    this.debouncedSubmitCustom.cancel();
+    this.pendingCustomFieldUpdates = {};
+    this.pendingRepeatedFileKeys = new Set();
+    this._removeCustomFieldListener();
+    this.userEventQueue.clear();
+  }
+
+  public reset() {
+    this.discardBufferedWork();
+    this.generation = sessionGeneration();
+    // The old handler's replay belongs to the old session and stops itself
+    this.offlineRequestHandler = this.createOfflineRequestHandler();
+    this.submitQueue = Promise.resolve();
+    this.eventQueue = Promise.resolve();
+    this.customSubmitInFlight = {};
+    if (typeof CustomEvent !== 'undefined') {
+      featheryWindow().removeEventListener?.(
+        FEATHERY_INTERACTION_EVENT,
+        this.handleInteraction
+      );
+      featheryWindow().addEventListener?.(
+        FEATHERY_INTERACTION_EVENT,
+        this.handleInteraction
+      );
+    } else {
+      setInteractionDetected();
+    }
   }
 
   async _submitJSONData(
@@ -725,6 +775,7 @@ export default class FeatheryClient extends IntegrationClient {
       if (!response) return {};
 
       let res = await response.json();
+      if (this.isRetired()) return neverSettles<any>();
       if (res.data) {
         res = getABVariant(res);
         this._loadFormPackages(res);
@@ -791,6 +842,7 @@ export default class FeatheryClient extends IntegrationClient {
   async fetchSession(formPromise = null, block = false) {
     // Block if there's a chance user id isn't available yet
     await (block ? initFormsPromise : Promise.resolve());
+    if (this.isRetired()) return neverSettles<any>();
 
     // The token leaves the address bar as soon as the server accepts it, so a
     // reload or a new tab arrives with a plain url and nothing to read. The
@@ -849,11 +901,12 @@ export default class FeatheryClient extends IntegrationClient {
       return [];
     }
 
-    const session = await response.json().catch((reason) => {
+    const session = await response.json().catch((reason: unknown) => {
       throw new Error(
         reason + ' ' + userId + ' ' + this.formKey + response.status
       );
     });
+    if (this.isRetired()) return neverSettles<any>();
 
     // Turn form off if invalid collaborator for submission
     const collab = session.collaborator ?? {};
@@ -897,6 +950,7 @@ export default class FeatheryClient extends IntegrationClient {
       session.integrations,
       this
     );
+    if (this.isRetired()) return neverSettles<any>();
 
     const trueSession = { ...session, ...authSession };
     // Registered even when the session carries no data, since the field keys are
@@ -911,6 +965,7 @@ export default class FeatheryClient extends IntegrationClient {
     initState._internalUserId = trueSession.internal_id;
 
     const formData = await (formPromise ?? Promise.resolve());
+    if (this.isRetired()) return neverSettles<any>();
     Object.assign(
       fieldValues,
       normalizeKnownAsciiValues(fieldValues, this.formKey)
@@ -996,6 +1051,7 @@ export default class FeatheryClient extends IntegrationClient {
    * Debounceable function responsible for pinging `/api/panel/custom/submit/<version>`
    */
   async _debouncedSubmitCustom(override: boolean) {
+    if (this.isRetired()) return this.discardBufferedWork();
     if (Object.keys(this.pendingCustomFieldUpdates).length === 0) {
       // if no pending changes, no need to keep listening for unload events.
       this._removeCustomFieldListener();
@@ -1015,6 +1071,9 @@ export default class FeatheryClient extends IntegrationClient {
     }
 
     const uniqueId = uuidv4();
+    // A restart resets the default client instead of retiring it, so a flush
+    // checks its own session across each wait
+    const startedIn = sessionGeneration();
     const req = (async () => {
       // Keep the whole flush registered as in flight, including this wait and
       // value resolution, so concurrent flushers cannot mistake it for a
@@ -1025,6 +1084,8 @@ export default class FeatheryClient extends IntegrationClient {
         if (stepAnswers === stepAnswersInFlight) break;
         stepAnswers = stepAnswersInFlight;
       }
+      // The pending updates now belong to the new session, which sends them itself
+      if (startedIn !== sessionGeneration()) return;
 
       const customKeyValues = { ...this.pendingCustomFieldUpdates };
       this.pendingCustomFieldUpdates = {}; // Clear pending updates after copying them
@@ -1086,6 +1147,7 @@ export default class FeatheryClient extends IntegrationClient {
           jsonKeyVals[key] = entry;
         })
       );
+      if (startedIn !== sessionGeneration()) return;
 
       formData.set('custom_key_values', JSON.stringify(jsonKeyVals));
       if (Object.keys(fileIndices).length)
@@ -1157,6 +1219,7 @@ export default class FeatheryClient extends IntegrationClient {
    * @returns
    */
   _flushCustomFieldsBeforeUnload = (event: BeforeUnloadEvent) => {
+    if (this.isRetired()) return this.discardBufferedWork();
     // allow navigation if user has not interacted with form
     if (!isInteractionDetected()) return;
 
