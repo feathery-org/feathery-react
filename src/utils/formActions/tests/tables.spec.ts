@@ -5,8 +5,10 @@ import {
   focusTableCell,
   getTableIssues,
   getTableRows,
+  getTableSelection,
   setTableCells,
   setTableFindings,
+  setTableSelection,
   TableCellIssue,
   TableHandlers,
   TableLiveState,
@@ -58,6 +60,8 @@ describe('table form actions', () => {
     addRow: jest.fn(() => 0),
     deleteRow: jest.fn(),
     runAction: jest.fn(async () => {}),
+    getSelection: jest.fn(() => ({ rowIndexes: [], rows: [] })),
+    setSelection: jest.fn(),
     setFindings: jest.fn(() => []),
     focusCell: jest.fn(() => ({ ok: true as const })),
     getIssues: jest.fn(() => []),
@@ -99,6 +103,51 @@ describe('table form actions', () => {
   afterEach(() => {
     delete (internalState as any)[formUuid];
     markInteraction.mockRestore();
+  });
+
+  describe('row selection', () => {
+    it('reads and replaces the selection of a table with row selection on', () => {
+      const handlers = makeHandlers(liveState({ selectsRows: true }), {
+        getSelection: jest.fn(() => ({ rowIndexes: [1], rows: [ROWS[1]] }))
+      });
+      makeState(handlers);
+
+      expect(getTableSelection(formUuid, TABLE)).toEqual({
+        ok: true,
+        rowIndexes: [1],
+        rows: [ROWS[1]]
+      });
+      expect(setTableSelection(formUuid, TABLE, [1, 0, 1])).toEqual({
+        ok: true,
+        rowIndexes: [0, 1]
+      });
+      expect(handlers.setSelection).toHaveBeenLastCalledWith([0, 1]);
+      expect(setTableSelection(formUuid, TABLE, [])).toEqual({
+        ok: true,
+        rowIndexes: []
+      });
+      expect(handlers.setSelection).toHaveBeenLastCalledWith([]);
+    });
+
+    it('refuses rows the table does not have and tables without selection', () => {
+      const handlers = makeHandlers(liveState({ selectsRows: true }));
+      makeState(handlers);
+      expect(setTableSelection(formUuid, TABLE, [0, 5])).toMatchObject({
+        ok: false,
+        reason: 'unknown_row'
+      });
+      expect(handlers.setSelection).not.toHaveBeenCalled();
+
+      makeState(makeHandlers(liveState()));
+      expect(getTableSelection(formUuid, TABLE)).toMatchObject({
+        ok: false,
+        reason: 'not_allowed'
+      });
+      expect(setTableSelection(formUuid, TABLE, [0])).toMatchObject({
+        ok: false,
+        reason: 'not_allowed'
+      });
+    });
   });
 
   describe('first interaction', () => {
@@ -354,7 +403,11 @@ describe('table form actions', () => {
       );
 
       expect(getTableIssues(formUuid, TABLE, { scope: 'table' })).toMatchObject(
-        { groups: [{ fieldKey: 'ssn', rows: [{ rowIndex: 0, value: '••••6789' }] }] }
+        {
+          groups: [
+            { fieldKey: 'ssn', rows: [{ rowIndex: 0, value: '••••6789' }] }
+          ]
+        }
       );
     });
   });
@@ -525,7 +578,12 @@ describe('table form actions', () => {
       const result = setTableFindings(formUuid, TABLE, [
         { entryId: 'e9', message: 'gone' },
         { rowIndex: 1, message: 'deleted' },
-        { rowIndex: 0, fieldKey: 'name', message: 'Fix.', suggestedValue: 'Al' },
+        {
+          rowIndex: 0,
+          fieldKey: 'name',
+          message: 'Fix.',
+          suggestedValue: 'Al'
+        },
         { rowIndex: 0, fieldKey: 'phone', message: 'No column' },
         { rowIndex: 0, fieldKey: '', message: 'Whole row' }
       ]);
@@ -554,7 +612,11 @@ describe('table form actions', () => {
         {
           focusCell: jest.fn((rowIndex) =>
             rowIndex === 1
-              ? { ok: false as const, reason: 'row_hidden' as const, message: 'hidden' }
+              ? {
+                  ok: false as const,
+                  reason: 'row_hidden' as const,
+                  message: 'hidden'
+                }
               : { ok: true as const }
           )
         }
@@ -630,7 +692,11 @@ describe('table form actions', () => {
             source: 'rule',
             value: 1
           },
-          { message: 'Row looks wrong', severity: 'warning', source: 'assistant' }
+          {
+            message: 'Row looks wrong',
+            severity: 'warning',
+            source: 'assistant'
+          }
         ]
       });
 

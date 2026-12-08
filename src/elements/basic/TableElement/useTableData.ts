@@ -92,6 +92,7 @@ type UseTableDataProps = {
     properties: {
       columns: Column[];
       actions: Action[];
+      bulk_actions?: Action[];
       search: boolean;
       sort: boolean;
       pagination: number;
@@ -122,6 +123,7 @@ type UseTableDataReturn = {
   // Properties
   columns: Column[];
   actions: Action[];
+  bulkActions: Action[];
   enableSort: boolean;
   enableSearch: boolean;
   enablePagination: boolean;
@@ -131,6 +133,8 @@ type UseTableDataReturn = {
 
   // Computed data
   sortedRowIndices: number[];
+  /** Every row matching the current search, in display order, across pages. */
+  filteredRowIndices: number[];
   sortedBaseRowIndices: number[];
   paginatedRowIndices: number[];
   transposedRowIndices: number[];
@@ -167,6 +171,9 @@ export function useTableData({
 }: UseTableDataProps): UseTableDataReturn {
   const userColumns: Column[] = element.properties?.columns || [];
   const actions: Action[] = (element.properties?.actions || []).filter(
+    (action) => action.label && action.label.trim() !== ''
+  );
+  const bulkActions: Action[] = (element.properties?.bulk_actions || []).filter(
     (action) => action.label && action.label.trim() !== ''
   );
   const enableSearch = element.properties?.search ?? false;
@@ -539,6 +546,7 @@ export function useTableData({
     enablePagination,
     currentPage,
     sortedRowIndices,
+    filteredRowIndices,
     sortedBaseRowIndices,
     paginatedRowIndices,
     rowsPerPage,
@@ -546,6 +554,7 @@ export function useTableData({
 
     columns,
     actions,
+    bulkActions,
     isTransposed,
     transposedRowIndices,
     enableEditing,
