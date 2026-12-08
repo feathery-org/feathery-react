@@ -73,3 +73,55 @@ describe('Container DOM naming', () => {
     expect(container.querySelector(`[name="${name}"]`)).toBeTruthy();
   });
 });
+
+describe('Container selected state', () => {
+  const clickableNode = {
+    ...docxNode,
+    key: 'card',
+    properties: { actions: [{ type: 'store_field_value' }] },
+    styles: {
+      ...docxNode.styles,
+      hover_background_color: 'ABCDEFFF',
+      selected_background_color: '123456FF'
+    }
+  };
+  // Emotion inserts rules with insertRule, so read them off the stylesheets
+  const styleText = () =>
+    // eslint-disable-next-line no-restricted-globals
+    [...document.styleSheets]
+      .flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText))
+      .join('\n');
+  const renderCard = (selected: boolean) =>
+    render(
+      <Container
+        node={clickableNode}
+        viewport='desktop'
+        selected={selected}
+        form={{
+          formInstanceId: 'internal-form-id',
+          formSettings: { mobileBreakpoint: 480 },
+          logicRules: []
+        }}
+      />
+    );
+
+  it('applies the hover style to an unselected container', () => {
+    const { container } = renderCard(false);
+    const cls = (container.firstChild as HTMLElement).className
+      .split(' ')
+      .find((c) => c.startsWith('css-'));
+    expect(styleText()).toMatch(
+      new RegExp(`${cls}:hover\\s*\\{[^}]*#abcdefff`, 'i')
+    );
+  });
+
+  it('keeps the selected style under the pointer', () => {
+    const { container } = renderCard(true);
+    const cls = (container.firstChild as HTMLElement).className
+      .split(' ')
+      .find((c) => c.startsWith('css-'));
+    const css = styleText();
+    expect(css).toMatch(new RegExp(`${cls}\\s*\\{[^}]*#123456ff`, 'i'));
+    expect(css).not.toMatch(new RegExp(`${cls}:hover`, 'i'));
+  });
+});

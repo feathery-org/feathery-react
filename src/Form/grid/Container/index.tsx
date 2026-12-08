@@ -77,7 +77,8 @@ export const Container = ({
           transition:
             '0.2s ease opacity, color, background-color, border-width, border-color, outline, box-shadow',
           ...(selected ? cellActiveStyle : {}),
-          '&:hover': cellHoverStyle
+          // A selected container keeps its selected look under the pointer
+          '&:hover': selected ? {} : cellHoverStyle
         }
       : {};
 
