@@ -2,8 +2,51 @@ import ResponsiveStyles from '../../../elements/styles';
 import { isFill, isFit, isPx } from '../../../utils/hydration';
 import { getElementType, isTableElement } from './utils';
 import { isNum } from '../../../utils/primitives';
+import { FORM_Z_INDEX } from '../../../utils/styles';
 
 export const DEFAULT_MIN_SIZE = 50;
+// Offset from the top of the viewport a sticky container pins at, in px
+export const DEFAULT_STICKY_TOP = 16;
+
+const STICKY_KEYS = ['position', 'sticky_top', 'parent_axis'];
+
+/**
+ * Sticky containers use native position: sticky, keeping their place in the
+ * layout. A viewport that isn't sticky gets neutral values so a mobile
+ * override can undo a desktop sticky (and vice versa). Neutrals go first so
+ * later alignment rules still set alignSelf; sticky values go last to win.
+ */
+const applyStickyNeutral = (styles: ResponsiveStyles) =>
+  styles.apply('container', STICKY_KEYS, (position: any, _: any, axis: any) => {
+    if (position === 'sticky') return {};
+    const s: any = { top: 'auto' };
+    // Fixed containers have their position and stacking set by the fixed copy
+    if (position !== 'fixed') {
+      s.position = 'relative';
+      s.zIndex = 'auto';
+    }
+    if (axis === 'row') s.alignSelf = 'auto';
+    return s;
+  });
+
+const applySticky = (styles: ResponsiveStyles) =>
+  styles.apply(
+    'container',
+    STICKY_KEYS,
+    (position: any, stickyTop: any, axis: any) => {
+      if (position !== 'sticky') return {};
+      const top = isNum(stickyTop) ? parseFloat(stickyTop) : DEFAULT_STICKY_TOP;
+      const s: any = {
+        position: 'sticky',
+        top: `${top}px`,
+        // Below fixed containers, above content scrolling past
+        zIndex: FORM_Z_INDEX
+      };
+      // In a row, stretching to the row's height leaves no room to stick
+      if (axis === 'row') s.alignSelf = 'flex-start';
+      return s;
+    }
+  );
 
 export const getCellStyle = (
   cell: any,
@@ -51,6 +94,12 @@ export const getContainerStyles = (
     true,
     breakpoint
   );
+
+  // node.uuid indicates that the node is from the editor
+  const isSticky =
+    !node.uuid &&
+    [styles.styles?.position, styles.mobileStyles?.position].includes('sticky');
+  if (isSticky) applyStickyNeutral(styles);
 
   // Apply flex basis rule
   if (node.parent) {
@@ -452,6 +501,8 @@ export const getContainerStyles = (
 
     return s;
   });
+
+  if (isSticky) applySticky(styles);
 
   /**
    * Apply root container styles
