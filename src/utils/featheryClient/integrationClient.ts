@@ -1467,6 +1467,7 @@ export default class IntegrationClient {
     if (action.merged_file_name)
       payload.merged_file_name = action.merged_file_name;
     if (action.sign_method) payload.sign_method = action.sign_method;
+    if (this.draft) payload.panel_draft = true;
     // Omitted unless set, so a backend without the flag sees the old body.
     if (refreshDraft) payload.refresh_draft = true;
     if (envelopeAction === 'sign' && signerExclusions !== undefined)
