@@ -110,4 +110,31 @@ describe('fetchSession selection values', () => {
     await pending;
     expect(fieldValues.trustee).toEqual(['No']);
   });
+
+  it('reshapes values set before this session once another form already loaded data', async () => {
+    (initInfo as jest.Mock).mockReturnValue({
+      sdkKey: 'sdkKey',
+      userId: 'userId',
+      formSessions: {},
+      fieldValuesInitialized: true
+    });
+    (apiFetch as jest.Mock).mockResolvedValue({
+      status: 200,
+      json: () =>
+        Promise.resolve({ integrations: {}, servars: [], file_values: {} })
+    });
+    (findSelectionServars as jest.Mock).mockImplementation(
+      (keys: string[]) =>
+        new Map(
+          keys
+            .filter((key) => key === 'shared')
+            .map((key) => [key, { key, type: 'button_group' }])
+        )
+    );
+    fieldValues.shared = 'Yes';
+
+    await newClient().fetchSession(Promise.resolve({}));
+
+    expect(fieldValues.shared).toEqual(['Yes']);
+  });
 });

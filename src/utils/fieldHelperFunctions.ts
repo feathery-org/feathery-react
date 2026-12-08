@@ -479,14 +479,18 @@ function isEmptySelection(val: unknown): boolean {
 }
 
 // The backend accepts only strings as selections
-function toSelection(val: any): any {
+export function toSelection(val: any): any {
   return typeof val === 'number' || typeof val === 'boolean'
     ? String(val)
     : val;
 }
 
 function allowsMultipleSelections(servar: any): boolean {
-  return servar.type !== 'button_group' || Boolean(servar.metadata?.multiple);
+  if (servar.type === 'button_group') return Boolean(servar.metadata?.multiple);
+  // A dropdown_multi capped at 1 renders as a single-select (see
+  // DropdownMultiField)
+  if (servar.type === 'dropdown_multi') return Number(servar.max_length) !== 1;
+  return true;
 }
 
 function getKnownOptions(servar: any): Set<string> {
@@ -516,7 +520,11 @@ function splitSelections(servar: any, val: string): string[] {
 
 // Rules commonly assign one option (`'No'`), which becomes `['No']`
 export function toSelectionList(servar: any, val: any): any[] {
-  if (Array.isArray(val)) return val.map(toSelection);
+  // The backend rejects null entries, so they are dropped rather than sent
+  if (Array.isArray(val))
+    return val
+      .filter((entry) => entry !== null && entry !== undefined)
+      .map(toSelection);
   if (isEmptySelection(val)) return [];
   if (typeof val === 'string') return splitSelections(servar, val);
   return [toSelection(val)];

@@ -13,6 +13,7 @@ import {
   isRepeatedFileField,
   isSelectionField,
   OptionType,
+  toSelection,
   toSelectionFieldValue,
   toSelectionList
 } from '../fieldHelperFunctions';
@@ -105,14 +106,18 @@ export default class Field {
     )
       return new Proxy(fieldVal as object, {
         set: (target: any, property: any, value) => {
-          // A row of a repeated selection field holds its own selection list
+          // A row of a repeated selection field holds its own selection
+          // list, and an entry of a single list is one selection
           const selectionServar = isArrayIndex(property)
             ? this._getSelectionServar()
             : null;
-          const parsed = parseUserVal(
-            selectionServar?.repeated
+          let entry = value;
+          if (selectionServar)
+            entry = selectionServar.repeated
               ? toSelectionList(selectionServar, value)
-              : value,
+              : toSelection(value);
+          const parsed = parseUserVal(
+            entry,
             this._fieldKey,
             internalState[this._formUuid]?.client.formKey
           );

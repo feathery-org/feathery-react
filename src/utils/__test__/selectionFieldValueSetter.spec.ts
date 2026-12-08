@@ -41,6 +41,15 @@ const servarFields = [
   { servar: { key: 'colors', type: 'multiselect', repeated: false } },
   {
     servar: {
+      key: 'state',
+      type: 'dropdown_multi',
+      repeated: false,
+      max_length: 1,
+      metadata: { options: ['CA', 'NY'] }
+    }
+  },
+  {
+    servar: {
       key: 'tags',
       type: 'dropdown_multi',
       repeated: false,
@@ -107,6 +116,15 @@ describe('assigning a selection field value', () => {
     expect(assign('states', 'CA, Texas')).toEqual(['CA, Texas']);
   });
 
+  it('drops null entries from a list', () => {
+    expect(assign('colors', [null])).toEqual([]);
+    expect(assign('colors', ['Red', null, undefined])).toEqual(['Red']);
+  });
+
+  it('does not split for a dropdown capped at one selection', () => {
+    expect(assign('state', 'CA, NY')).toEqual(['CA, NY']);
+  });
+
   it('splits against option metadata that holds nulls', () => {
     expect(assign('tags', 'A, B')).toEqual(['A', 'B']);
   });
@@ -139,6 +157,16 @@ describe('assigning a selection field value', () => {
     new Field('states', FORM_UUID).value[0] = 'TX';
 
     expect(fieldValues.states).toEqual(['TX', 'NY']);
+  });
+
+  it('stores an entry written into a single list as a string', () => {
+    fieldValues.colors = ['Red'];
+
+    const colors = new Field('colors', FORM_UUID).value as any[];
+    colors[0] = 42;
+    colors.push(true);
+
+    expect(fieldValues.colors).toEqual(['42', 'true']);
   });
 
   it('uses the selection field from another loaded form', () => {
