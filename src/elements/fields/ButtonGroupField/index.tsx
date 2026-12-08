@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
   hasImageMargins,
   imgMaxSizeStyles,
@@ -12,6 +12,13 @@ import ErrorInput from '../../components/ErrorInput';
 import HiddenValueInput from '../../components/HiddenValueInput';
 import useSalesforceSync from '../../../hooks/useSalesforceSync';
 import { hasIconGlyph, IconGlyph } from '../../components/icons/iconGlyph';
+import { getInitials, resolveButtonGroupOptions } from './options';
+import OptionIndicator from './OptionIndicator';
+import { registerDynamicOptionLabels } from '../../../utils/optionLabels';
+
+// Fallback for the empty state when the form sets no text or translation for
+// it, matching the multiselect dropdown's
+const DEFAULT_NO_OPTIONS = 'No options';
 
 function ButtonGroupField({
   element,
@@ -31,6 +38,7 @@ function ButtonGroupField({
   const asciiOnly = formSettings?.asciiOnly ?? false;
   const containerRef = useRef(null);
   const servar = element.servar;
+  const properties = element.properties ?? {};
   const { dynamicOptions, loadingDynamicOptions, shouldSalesforceSync } =
     useSalesforceSync(servar, editMode, asciiOnly, formSettings?.formKey);
 
@@ -50,33 +58,50 @@ function ButtonGroupField({
     breakpoint: responsiveStyles.getMobileBreakpoint()
   });
 
-  const labels = servar.metadata.option_labels;
-  const tooltips = servar.metadata.option_tooltips;
-  let options;
-  if (shouldSalesforceSync) {
-    options = dynamicOptions.map((option: any) => ({
-      value: option.value,
-      label: option.label,
-      tooltip: ''
-    }));
-  } else if (
-    repeatIndex !== null &&
-    servar.metadata.repeat_options !== undefined &&
-    servar.metadata.repeat_options[repeatIndex] !== undefined
-  ) {
-    options = servar.metadata.repeat_options[repeatIndex];
-  } else {
-    options = servar.metadata.options.map((opt: any, index: number) => ({
-      value: opt,
-      label: labels && labels[index] ? labels[index] : opt,
-      tooltip: tooltips && tooltips[index] ? tooltips[index] : ''
-    }));
-  }
+  const { options, fromSource } = resolveButtonGroupOptions({
+    servar,
+    properties,
+    repeatIndex,
+    shouldSalesforceSync,
+    dynamicOptions,
+    editMode: !!editMode
+  });
+
+  // Field-sourced options never reach servar.metadata, so register their
+  // labels for text variables like {{field}} the way fetched options are
+  const sourceLabelsKey = fromSource
+    ? JSON.stringify(options.map(({ value, label }) => [value, label]))
+    : '';
+  useEffect(() => {
+    if (!sourceLabelsKey) return;
+    const pairs: [string, string][] = JSON.parse(sourceLabelsKey);
+    registerDynamicOptionLabels(
+      servar.key,
+      pairs.map(([value, label]) => ({ value, label }))
+    );
+  }, [servar.key, sourceLabelsKey]);
+
+  // In the builder, say where the options come from, since the canvas shows
+  // the static ones in their place
+  const sourceKey =
+    properties.options_source_field_key ||
+    (properties.options_source_field ? '' : null);
+  const editSourceNote =
+    editMode && sourceKey !== null
+      ? sourceKey
+        ? `Options from ${sourceKey}`
+        : 'Options from a field'
+      : '';
+
+  const showIndicator = !!properties.show_option_indicator;
+  const showAvatars = !!properties.show_option_avatars;
+  const indicatorType = servar.metadata?.multiple ? 'checkbox' : 'radio';
 
   const iconImgStyles = responsiveStyles.getTargets('img');
   const iconGapStyles = hasImageMargins(element)
     ? {}
     : responsiveStyles.getTarget('iconGap');
+  const fieldInactive = editMode || disabled || loadingDynamicOptions;
 
   return (
     <div
@@ -85,8 +110,7 @@ function ButtonGroupField({
         position: 'relative',
         width: '100%',
         height: '100%',
-        pointerEvents:
-          editMode || disabled || loadingDynamicOptions ? 'none' : 'auto',
+        pointerEvents: fieldInactive ? 'none' : 'auto',
         ...responsiveStyles.getTarget('fc')
       }}
     >
@@ -101,26 +125,79 @@ function ButtonGroupField({
         }}
         {...elementProps}
       >
+        {editSourceNote && (
+          <div
+            data-feathery-option-source-note=''
+            css={{
+              width: '100%',
+              fontSize: '0.85em',
+              fontStyle: 'italic',
+              opacity: 0.7
+            }}
+          >
+            {editSourceNote}
+          </div>
+        )}
+        {fromSource && !options.length && (
+          // The source field has no values yet, so there's nothing to choose
+          <div data-feathery-option-empty='' css={{ width: '100%' }}>
+            {properties.no_options_text ||
+              properties.translate?.no_options ||
+              DEFAULT_NO_OPTIONS}
+          </div>
+        )}
         {options.map((option: any, index: number) => {
           const value = option.value ?? option;
           const label = option.label ?? option;
-          const imageUrl = option.image
-            ? option.image
-            : servar.metadata.option_images[index];
+          // Static images and icons line up with the static options by
+          // index, which field-sourced options don't
+          const imageUrl =
+            option.image ||
+            (fromSource ? undefined : servar.metadata.option_images?.[index]);
           const icon =
             option.icon ??
-            (!shouldSalesforceSync && !option.image
+            (!shouldSalesforceSync && !fromSource && !option.image
               ? servar.metadata.option_icons?.[index]
               : undefined);
           const tooltip = option.tooltip ?? '';
+          const description = option.description ?? '';
+          const tag = option.tag ?? '';
+          const optionDisabled = !!option.disabled;
+          const selected = !!selectedOptMap[value];
           const optionIconGapStyles = label ? iconGapStyles : {};
+          // Options with a description, tag, indicator or avatar lay their
+          // text out as a title row over a description instead of one label
+          const initials = showAvatars ? getInitials(label) : '';
+          const rich = !!(description || tag || showIndicator || showAvatars);
+          // A disabled option can't be picked, but one already selected (e.g.
+          // prefilled) can still be removed from a multi-select
+          const optionLocked =
+            optionDisabled && !(selected && servar.metadata?.multiple);
+          const optionInactive = fieldInactive || optionLocked;
+
+          const labelNode = label && (
+            <div
+              css={{
+                display: 'flex',
+                maxWidth: '100%',
+                ...responsiveStyles.getTargets('label'),
+                // Do not highlight text when clicking the button
+                ...noTextSelectStyles,
+                pointerEvents: 'none'
+              }}
+            >
+              {label}
+            </div>
+          );
 
           return (
             <div
               role='button'
               {...errorAttributes}
-              tabIndex={editMode || disabled || loadingDynamicOptions ? -1 : 0}
-              aria-pressed={!!selectedOptMap[value]}
+              tabIndex={optionInactive ? -1 : 0}
+              aria-pressed={selected}
+              aria-disabled={optionLocked || undefined}
+              data-feathery-option-disabled={optionDisabled || undefined}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
                   event.preventDefault();
@@ -128,9 +205,7 @@ function ButtonGroupField({
                 }
               }}
               onClick={() => {
-                if (!editMode && !disabled && !loadingDynamicOptions) {
-                  onClick(value);
-                }
+                if (!optionInactive) onClick(value);
               }}
               key={`${servar.key}-${index}`}
               id={`${servar.key}-${index}`}
@@ -138,19 +213,21 @@ function ButtonGroupField({
                 position: 'relative',
                 display: 'flex',
                 justifyContent: 'center',
-                alignItems: 'center',
+                // Options with a description read top-down like a card
+                alignItems: description ? 'flex-start' : 'center',
                 boxSizing: 'border-box',
-                cursor: 'pointer',
+                cursor: optionLocked ? 'not-allowed' : 'pointer',
                 ...responsiveStyles.getTarget('field'),
+                ...(optionDisabled ? { opacity: 0.5 } : {}),
                 '&:hover': hoverStylesGuard(
-                  editMode || disabled || loadingDynamicOptions
+                  optionInactive
                     ? {}
                     : {
                         ...responsiveStyles.getTarget('hover'),
                         ...borderStyles.hover
                       }
                 ),
-                '&&': selectedOptMap[value]
+                '&&': selected
                   ? {
                       ...responsiveStyles.getTarget('active'),
                       ...borderStyles.active
@@ -159,6 +236,37 @@ function ButtonGroupField({
               }}
             >
               {customBorder}
+              {showIndicator && (
+                <OptionIndicator
+                  type={indicatorType}
+                  selected={selected}
+                  styles={responsiveStyles}
+                  alignTop={!!description}
+                />
+              )}
+              {initials && (
+                <span
+                  aria-hidden='true'
+                  data-feathery-option-avatar=''
+                  css={{
+                    flexShrink: 0,
+                    width: '2em',
+                    height: '2em',
+                    borderRadius: '50%',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '0.8em',
+                    fontWeight: 600,
+                    backgroundColor: 'rgba(0, 0, 0, 0.06)',
+                    marginInlineEnd: '8px',
+                    pointerEvents: 'none',
+                    ...responsiveStyles.getTarget('avatar')
+                  }}
+                >
+                  {initials}
+                </span>
+              )}
               {hasIconGlyph(icon?.glyph) ? (
                 <span
                   data-feathery-option-icon={icon.icon}
@@ -193,19 +301,76 @@ function ButtonGroupField({
                   />
                 )
               )}
-              {label && (
+              {rich ? (
                 <div
+                  data-feathery-option-content=''
                   css={{
                     display: 'flex',
-                    maxWidth: '100%',
-                    ...responsiveStyles.getTargets('label'),
-                    // Do not highlight text when clicking the button
-                    ...noTextSelectStyles,
-                    pointerEvents: 'none'
+                    flexDirection: 'column',
+                    flex: '1 1 auto',
+                    minWidth: 0,
+                    gap: '2px',
+                    textAlign: 'start',
+                    pointerEvents: 'none',
+                    // Follows the option label's text alignment
+                    ...responsiveStyles.getTarget('optionContent')
                   }}
                 >
-                  {label}
+                  {(label || tag) && (
+                    <div
+                      css={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        justifyContent: 'space-between',
+                        gap: '8px'
+                      }}
+                    >
+                      {/* Title wraps on its own line; the tag stays pinned right */}
+                      <div css={{ flex: '1 1 auto', minWidth: 0 }}>
+                        {labelNode}
+                      </div>
+                      {tag && (
+                        <span
+                          data-feathery-option-tag=''
+                          css={{
+                            flexShrink: 0,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            padding: '1px 6px',
+                            borderRadius: '4px',
+                            fontSize: '0.75em',
+                            lineHeight: 1.5,
+                            whiteSpace: 'nowrap',
+                            backgroundColor: 'rgba(0, 0, 0, 0.06)',
+                            ...noTextSelectStyles,
+                            ...responsiveStyles.getTarget('tag')
+                          }}
+                        >
+                          {tag}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {description && (
+                    <div
+                      data-feathery-option-description=''
+                      css={{
+                        fontSize: '0.875em',
+                        // Don't inherit the option title's weight
+                        fontWeight: 'normal',
+                        lineHeight: 1.45,
+                        opacity: 0.75,
+                        whiteSpace: 'pre-wrap',
+                        ...noTextSelectStyles,
+                        ...responsiveStyles.getTarget('description')
+                      }}
+                    >
+                      {description}
+                    </div>
+                  )}
                 </div>
+              ) : (
+                labelNode
               )}
               {tooltip && (
                 <InlineTooltip
