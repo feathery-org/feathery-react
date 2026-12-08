@@ -17,7 +17,6 @@ import {
   isAfter,
   isBefore,
   isSameDay,
-  setYear,
   startOfDay
 } from 'date-fns';
 import useBorder from '../../components/useBorder';
@@ -252,11 +251,12 @@ function DateSelectorField({
   const handleYearChange = (viewDate: Date) => {
     if (!internalDate) return;
     const year = getYear(viewDate);
-    // Only while the picked month is on screen (Feb 29 makes the view roll into March)
-    const showsPickedMonth =
-      getMonth(viewDate) === getMonth(internalDate) ||
-      isSameDay(viewDate, setYear(internalDate, year));
-    if (!showsPickedMonth) return;
+    // Only while the picked month was on screen. Read the month from before the
+    // change: a Feb 29 view rolls into March, so viewDate can name the wrong one.
+    // preSelection still holds the old view here (it follows month browsing and
+    // is only reset after this callback).
+    const previousView = pickerRef.current?.state.preSelection ?? viewDate;
+    if (getMonth(previousView) !== getMonth(internalDate)) return;
 
     // addYears clamps Feb 29 to Feb 28; setYear rolls into March
     const carried = addYears(internalDate, year - getYear(internalDate));

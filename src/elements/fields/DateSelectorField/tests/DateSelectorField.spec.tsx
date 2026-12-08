@@ -867,6 +867,33 @@ describe('DateSelectorField', () => {
       });
     });
 
+    it('leaves a March selection alone after browsing to a leap-year February', async () => {
+      // Feb 29 2024 rolls into Mar 1 2025 when the year changes, which must not
+      // count as the picked month being on screen
+      const element = createDateSelectorElement();
+      const onComplete = createStatefulOnComplete();
+      const props = createDateSelectorProps(element, {
+        value: '2024-03-29',
+        onComplete
+      });
+
+      render(<DateSelectorField {...props} />);
+
+      const { user, yearSelect } = await openCalendar();
+      await user.click(
+        document.querySelector(
+          '.react-datepicker__navigation--previous'
+        ) as HTMLElement
+      );
+      expect(getMonthSelect().value).toBe('1');
+      await user.selectOptions(yearSelect, '2025');
+
+      await user.click(document.body);
+      await waitFor(() => {
+        expect(onComplete).toHaveBeenLastCalledWith('2024-03-29');
+      });
+    });
+
     it('leaves the selection alone when the date in the new year is past max_date', async () => {
       // Jan 20 2025 is past the max even though Jan 1-10 2025 are allowed
       const element = createRestrictedDateElement({ maxDate: '2025-01-10' });
