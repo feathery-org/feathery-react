@@ -113,6 +113,9 @@ const Element = ({ node, form }: any) => {
         curDepth={curDepth}
         maxDepth={maxDepth}
         stepKey={activeStep?.key}
+        activeStep={activeStep}
+        steps={form.steps}
+        visiblePositions={visiblePositions}
         runElementActions={runElementActions}
         client={form.client}
       />

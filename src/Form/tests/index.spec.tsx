@@ -995,3 +995,28 @@ describe('URL action completion', () => {
     expect(BrowserMod._spies.location.href).toBe('https://example.com/');
   });
 });
+
+describe('navigation to a missing step', () => {
+  // A target can point at a step that was deleted or renamed after it was
+  // configured (e.g. a stepper entry). The form should stay put and leave
+  // the element clickable rather than throwing with its click lock held.
+  it('stays on the current step and releases the click lock', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const missingStepWarnings = () =>
+      warn.mock.calls.filter((call) =>
+        String(call[0]).includes('"deleted-step" does not exist')
+      ).length;
+    GridMod._spies.actions = [{ type: 'next', next_step_key: 'deleted-step' }];
+
+    render(<JSForm formId='f1' _internalId='iid-missing-step' />);
+    const trigger = await screen.findByTestId('btn');
+
+    fireEvent.click(trigger);
+    await waitFor(() => expect(missingStepWarnings()).toBe(1));
+    fireEvent.click(trigger);
+    await waitFor(() => expect(missingStepWarnings()).toBe(2));
+    expect(screen.getByTestId('btn')).toBeInTheDocument();
+
+    warn.mockRestore();
+  });
+});
