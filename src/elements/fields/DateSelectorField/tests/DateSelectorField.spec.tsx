@@ -749,6 +749,224 @@ describe('DateSelectorField', () => {
     });
   });
 
+  describe('Year Dropdown', () => {
+    const openCalendar = async () => {
+      const user = userEvent.setup();
+      await user.click(await getDatePickerInput());
+      const yearSelect = await waitFor(() => {
+        const el = document.querySelector(
+          '.react-datepicker__year-select'
+        ) as HTMLSelectElement | null;
+        if (!el) throw new Error('Year dropdown not found');
+        return el;
+      });
+      return { user, yearSelect };
+    };
+
+    const getMonthSelect = () =>
+      document.querySelector(
+        '.react-datepicker__month-select'
+      ) as HTMLSelectElement;
+
+    const getSelectedDay = () =>
+      document.querySelector(
+        '.react-datepicker__day--selected:not(.react-datepicker__day--outside-month)'
+      );
+
+    it('keeps the selected day and month when only the year changes', async () => {
+      const element = createDateSelectorElement();
+      const onComplete = createStatefulOnComplete();
+      const props = createDateSelectorProps(element, {
+        value: '2026-01-15',
+        onComplete
+      });
+
+      render(<DateSelectorField {...props} />);
+
+      const { user, yearSelect } = await openCalendar();
+      await user.selectOptions(yearSelect, '2024');
+
+      await waitFor(() => {
+        expect(getSelectedDay()).toHaveTextContent('15');
+      });
+      expect(getMonthSelect().value).toBe('0');
+
+      await user.click(document.body);
+      await waitFor(() => {
+        expect(onComplete).toHaveBeenLastCalledWith('2024-01-15');
+      });
+    });
+
+    it('moves Feb 29 to Feb 28 when the new year is not a leap year', async () => {
+      const element = createDateSelectorElement();
+      const onComplete = createStatefulOnComplete();
+      const props = createDateSelectorProps(element, {
+        value: '2024-02-29',
+        onComplete
+      });
+
+      render(<DateSelectorField {...props} />);
+
+      const { user, yearSelect } = await openCalendar();
+      await user.selectOptions(yearSelect, '2025');
+
+      // The calendar stays on February with the 28th selected, rather than
+      // following react-datepicker's own roll-over into March
+      await waitFor(() => {
+        expect(getMonthSelect().value).toBe('1');
+        expect(getSelectedDay()).toHaveTextContent('28');
+      });
+
+      await user.click(document.body);
+      await waitFor(() => {
+        expect(onComplete).toHaveBeenLastCalledWith('2025-02-28');
+      });
+    });
+
+    it('picks Feb 28, not Mar 1, when Enter is pressed after a leap-day year change', async () => {
+      const element = createDateSelectorElement();
+      const onComplete = createStatefulOnComplete();
+      const props = createDateSelectorProps(element, {
+        value: '2024-02-29',
+        onComplete
+      });
+
+      render(<DateSelectorField {...props} />);
+
+      const { user, yearSelect } = await openCalendar();
+      await user.selectOptions(yearSelect, '2025');
+      await waitFor(() => {
+        expect(getMonthSelect().value).toBe('1');
+      });
+
+      await user.click(await getDatePickerInput());
+      await user.keyboard('{Enter}');
+      await waitFor(() => {
+        expect(onComplete).toHaveBeenLastCalledWith('2025-02-28');
+      });
+    });
+
+    it('leaves a leap-day selection alone after browsing to March', async () => {
+      const element = createDateSelectorElement();
+      const onComplete = createStatefulOnComplete();
+      const props = createDateSelectorProps(element, {
+        value: '2024-02-29',
+        onComplete
+      });
+
+      render(<DateSelectorField {...props} />);
+
+      const { user, yearSelect } = await openCalendar();
+      await user.selectOptions(getMonthSelect(), '2');
+      await user.selectOptions(yearSelect, '2025');
+
+      expect(getMonthSelect().value).toBe('2');
+      await user.click(document.body);
+      await waitFor(() => {
+        expect(onComplete).toHaveBeenLastCalledWith('2024-02-29');
+      });
+    });
+
+    it('leaves the selection alone when the date in the new year is past max_date', async () => {
+      // Jan 20 2025 is past the max even though Jan 1-10 2025 are allowed
+      const element = createRestrictedDateElement({ maxDate: '2025-01-10' });
+      const onComplete = createStatefulOnComplete();
+      const props = createDateSelectorProps(element, {
+        value: '2024-01-20',
+        onComplete
+      });
+
+      render(<DateSelectorField {...props} />);
+
+      const { user, yearSelect } = await openCalendar();
+      await user.selectOptions(yearSelect, '2025');
+
+      await user.click(document.body);
+      await waitFor(() => {
+        expect(onComplete).toHaveBeenLastCalledWith('2024-01-20');
+      });
+    });
+
+    it('moves to the closest allowed day when the same day is not allowed', async () => {
+      // Jan 5 2026 is a Monday; Jan 5 2025 is a Sunday
+      const element = createRestrictedDateElement({ noWeekends: true });
+      const onComplete = createStatefulOnComplete();
+      const props = createDateSelectorProps(element, {
+        value: '2026-01-05',
+        onComplete
+      });
+
+      render(<DateSelectorField {...props} />);
+
+      const { user, yearSelect } = await openCalendar();
+      await user.selectOptions(yearSelect, '2025');
+
+      await waitFor(() => {
+        expect(getSelectedDay()).toHaveTextContent('6');
+      });
+      await user.click(document.body);
+      await waitFor(() => {
+        expect(onComplete).toHaveBeenLastCalledWith('2025-01-06');
+      });
+    });
+
+    it('leaves the selection alone after browsing to another month', async () => {
+      const element = createDateSelectorElement();
+      const onComplete = createStatefulOnComplete();
+      const props = createDateSelectorProps(element, {
+        value: '2026-01-15',
+        onComplete
+      });
+
+      render(<DateSelectorField {...props} />);
+
+      const { user, yearSelect } = await openCalendar();
+      await user.selectOptions(getMonthSelect(), '5');
+      await user.selectOptions(yearSelect, '2024');
+
+      await user.click(document.body);
+      await waitFor(() => {
+        expect(onComplete).toHaveBeenLastCalledWith('2026-01-15');
+      });
+    });
+
+    it('leaves the selection alone when the date in the new year is not allowed', async () => {
+      const element = createRestrictedDateElement({ maxDate: '2025-06-01' });
+      const onComplete = createStatefulOnComplete();
+      const props = createDateSelectorProps(element, {
+        value: '2024-12-20',
+        onComplete
+      });
+
+      render(<DateSelectorField {...props} />);
+
+      const { user, yearSelect } = await openCalendar();
+      await user.selectOptions(yearSelect, '2025');
+
+      await user.click(document.body);
+      await waitFor(() => {
+        expect(onComplete).toHaveBeenLastCalledWith('2024-12-20');
+      });
+    });
+
+    it('does not pick a date when nothing was selected yet', async () => {
+      const element = createDateSelectorElement();
+      const onComplete = createStatefulOnComplete();
+      const props = createDateSelectorProps(element, { onComplete });
+
+      render(<DateSelectorField {...props} />);
+
+      const { user, yearSelect } = await openCalendar();
+      await user.selectOptions(yearSelect, '2020');
+
+      expect(getSelectedDay()).toBeNull();
+      await user.click(document.body);
+      await waitFor(() => {
+        expect(onComplete).toHaveBeenLastCalledWith('');
+      });
+    });
+  });
+
   describe('Default Today Functionality', () => {
     it('starts with empty value by default', async () => {
       const element = createDateSelectorElement();
