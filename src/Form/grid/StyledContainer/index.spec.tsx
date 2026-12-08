@@ -637,3 +637,40 @@ describe('StyledContainer custom HTML', () => {
     expect(container.querySelector('p')).toHaveTextContent('Welcome');
   });
 });
+
+describe('StyledContainer custom HTML in repeating containers', () => {
+  afterEach(() => {
+    delete fieldValues.row_name;
+  });
+
+  it('resolves {{field}} to the value of the container row', () => {
+    setFieldValues({ row_name: ['Tim Barr', 'John Bond'] }, false, true);
+    const { container } = render(
+      <StyledContainer
+        node={{
+          ...baseNode,
+          repeat: 1,
+          properties: { custom_html: '<span class="name">{{row_name}}</span>' }
+        }}
+        breakpoint={480}
+      />
+    );
+    expect(container.querySelector('.name')?.textContent).toBe('John Bond');
+  });
+
+  it('joins every value outside a repeat', () => {
+    setFieldValues({ row_name: ['Tim Barr', 'John Bond'] }, false, true);
+    const { container } = render(
+      <StyledContainer
+        node={{
+          ...baseNode,
+          properties: { custom_html: '<span class="name">{{row_name}}</span>' }
+        }}
+        breakpoint={480}
+      />
+    );
+    expect(container.querySelector('.name')?.textContent).toBe(
+      'Tim Barr, John Bond'
+    );
+  });
+});
