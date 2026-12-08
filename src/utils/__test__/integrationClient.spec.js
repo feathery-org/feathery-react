@@ -830,7 +830,7 @@ describe('IntegrationClient', () => {
             repeatable: true
           }),
           cache: 'no-store',
-          keepalive: true
+          keepalive: false
         }
       );
       expect(result).toEqual(documentsPayload);
@@ -1580,7 +1580,7 @@ describe('IntegrationClient', () => {
             run_async: false
           }),
           cache: 'no-store',
-          keepalive: true
+          keepalive: false
         }
       );
       expect(result).toEqual({ files: ['merged.pdf'] });
