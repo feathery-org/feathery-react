@@ -1,12 +1,7 @@
 import { parse as acornParse, Program } from 'acorn';
 import { parse as acornLooseParse } from 'acorn-loose';
 import * as walk from 'acorn-walk';
-import {
-  ExtractedExportFuncInfo,
-  ExtractedExportVarInfo,
-  ExtractedSharedCodeInfo,
-  SharedCodeInfo
-} from './definitions';
+import { ExtractedSharedCodeInfo, SharedCodeInfo } from './definitions';
 import {
   httpHelpers,
   processFileValues,
@@ -67,366 +62,107 @@ function extractReferencedIdentifiers(bodyNode: any): Set<string> {
   return identifiers;
 }
 
-function isValidIdentifierName(key: string): boolean {
-  return /^[$A-Z_a-z][$\w]*$/.test(key);
-}
-
-// Convert a limited subset of AST nodes into plain JS values.
-// Handles Literal, ArrayExpression, ObjectExpression, and simple UnaryExpression.
-function astToJsValue(node: any): { ok: true; value: any } | { ok: false } {
-  switch (node.type) {
-    case 'Literal':
-      return { ok: true, value: node.value };
-    case 'ArrayExpression': {
-      const out: any[] = [];
-
-      for (const el of node.elements) {
-        if (!el) return { ok: false }; // holes not supported
-
-        const r = astToJsValue(el);
-
-        if (!r.ok) return { ok: false };
-
-        out.push(r.value);
-      }
-
-      return { ok: true, value: out };
-    }
-    case 'ObjectExpression': {
-      const obj: Record<string, any> = {};
-
-      for (const prop of node.properties) {
-        // Support standard properties only
-        if (prop.type !== 'Property' || prop.computed) return { ok: false };
-
-        // Key may be Identifier or Literal(string/number)
-        let key: string;
-
-        if (prop.key.type === 'Identifier') key = prop.key.name;
-        else if (prop.key.type === 'Literal') key = String(prop.key.value);
-        else return { ok: false };
-
-        const r = astToJsValue(prop.value);
-
-        if (!r.ok) return { ok: false };
-
-        obj[key] = r.value;
-      }
-
-      return { ok: true, value: obj };
-    }
-    case 'UnaryExpression': {
-      // Support numeric negation like -1
-      if (node.operator === '-' || node.operator === '+') {
-        const r = astToJsValue(node.argument);
-
-        if (!r.ok || typeof r.value !== 'number') return { ok: false };
-
-        return {
-          ok: true,
-          value: node.operator === '-' ? -r.value : +r.value
-        };
-      }
-
-      if (node.operator === '!') {
-        const r = astToJsValue(node.argument);
-
-        if (!r.ok) return { ok: false };
-
-        return { ok: true, value: !r.value };
-      }
-      return { ok: false };
-    }
-    case 'TemplateLiteral': {
-      // Only handle no-expr templates like `hello`
-      if (node.expressions?.length) return { ok: false };
-
-      const raw = node.quasis.map((q: any) => q.value.cooked ?? '').join('');
-
-      return { ok: true, value: raw };
-    }
+// The names a binding pattern declares, e.g. `a`, `b` and `rest` for
+// `{ a, b: [b], ...rest }`
+function getBindingNames(pattern: any): string[] {
+  switch (pattern?.type) {
+    case 'Identifier':
+      return [pattern.name];
+    case 'ObjectPattern':
+      return pattern.properties.flatMap((property: any) =>
+        getBindingNames(
+          property.type === 'RestElement' ? property.argument : property.value
+        )
+      );
+    case 'ArrayPattern':
+      return pattern.elements.flatMap((element: any) =>
+        getBindingNames(element)
+      );
+    case 'AssignmentPattern':
+      return getBindingNames(pattern.left);
+    case 'RestElement':
+      return getBindingNames(pattern.argument);
     default:
-      return { ok: false };
+      return [];
   }
 }
 
-// Serialize a JS value back to JS code (not JSON).
-// Uses single quotes for strings and preserves identifier keys unquoted.
-function printJsValue(v: any): string {
-  if (v === null) return 'null';
-
-  // Handle RegExp literals: print as `/pattern/flags`
-  if (v instanceof RegExp) {
-    return v.toString(); // e.g., `/^[^\s@]+@[^\s@]+\.[^\s@]+$/`
-  }
-
-  const t = typeof v;
-
-  if (t === 'number' || t === 'boolean') return String(v);
-
-  if (t === 'string') {
-    // escape single quotes and backslashes
-    const escaped = v.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-
-    return `'${escaped}'`;
-  }
-
-  if (Array.isArray(v)) {
-    return `[${v.map((x) => printJsValue(x)).join(', ')}]`;
-  }
-
-  if (t === 'object') {
-    const entries = Object.keys(v).map((k) => {
-      const keyCode = isValidIdentifierName(k) ? k : printJsValue(k);
-      return `${keyCode}: ${printJsValue(v[k])}`;
-    });
-
-    return `{ ${entries.join(', ')} }`;
-  }
-
-  // Fallback for unsupported types
-  return String(v);
+// Whether a module-level declaration awaits outside the functions it contains
+function awaitsAtTopLevel(node: any): boolean {
+  let awaits = false;
+  walk.recursive(node, null, {
+    Function: () => {},
+    AwaitExpression: () => {
+      awaits = true;
+    }
+  });
+  return awaits;
 }
 
-function extractJsElements(code: string): {
-  exportVariables: ExtractedExportVarInfo[];
-  exportFunctions: ExtractedExportFuncInfo[];
-} {
-  const variableMap = new Map<string, { declaration: string; value: string }>();
-  const functionMap = new Map<
-    string,
-    { signature: string; body: string; isAsync?: boolean }
-  >();
-  const exportFunctions: ExtractedExportFuncInfo[] = [];
-  const exportVariables: ExtractedExportVarInfo[] = [];
+/**
+ * Splits a shared code module into its top-level declarations, recording which
+ * other declarations each one may read and which ones it exports.
+ */
+function extractJsElements(code: string): Omit<ExtractedSharedCodeInfo, 'key'> {
+  const found: {
+    node: any;
+    code: string;
+    names: string[];
+    exported: boolean;
+  }[] = [];
 
   const parsedNodes = getAcornParsedNodes(code);
-  if (!parsedNodes) {
-    console.warn('Failed to parse logic rule code');
-    return { exportVariables, exportFunctions };
+  for (const statement of (parsedNodes?.body ?? []) as any[]) {
+    const exported = statement.type === 'ExportNamedDeclaration';
+    const node = exported ? statement.declaration : statement;
+    if (
+      (node?.type === 'FunctionDeclaration' ||
+        node?.type === 'ClassDeclaration') &&
+      node.id
+    ) {
+      found.push({
+        node,
+        code: code.slice(node.start, node.end),
+        names: [node.id.name],
+        exported
+      });
+    } else if (node?.type === 'VariableDeclaration') {
+      // Split `const a = 1, b = 2;` so each can be included on its own
+      node.declarations.forEach((declarator: any) =>
+        found.push({
+          node: declarator,
+          code: `${node.kind} ${code.slice(declarator.start, declarator.end)};`,
+          names: getBindingNames(declarator.id),
+          exported
+        })
+      );
+    }
   }
 
-  // Helper: turn a param node into its original text
-  const paramText = (p: any) => code.slice(p.start, p.end);
+  const declaringIndices = new Map<string, number[]>();
+  const exportIndices: Record<string, number> = {};
+  found.forEach(({ names, exported }, index) =>
+    names.forEach((name) => {
+      declaringIndices.set(name, [
+        ...(declaringIndices.get(name) ?? []),
+        index
+      ]);
+      if (exported) exportIndices[name] = index;
+    })
+  );
 
-  // Helper: build function signature and body from FunctionExpression or ArrowFunctionExpression
-  const buildFnParts = (fnNode: any) => {
-    const params = (fnNode.params ?? []).map((p: any) => paramText(p));
-    let body: string;
-
-    // If body is a block, take inside braces; if it's an expression, wrap in a return statement
-    if (fnNode.body?.type === 'BlockStatement') {
-      const bodyStart = fnNode.body.start + 1;
-      const bodyEnd = fnNode.body.end - 1;
-      body = code.slice(bodyStart, bodyEnd).trim();
-    } else {
-      // Expression-bodied arrow function
-      const expr = code.slice(fnNode.body.start, fnNode.body.end).trim();
-      body = `return ${expr};`;
-    }
-
-    return {
-      signature: `(${params.join(', ')})`,
-      body,
-      isAsync: fnNode?.async
-    };
+  return {
+    declarations: found.map((declaration, index) => ({
+      code: declaration.code,
+      // Every module name the declaration mentions, even where a local
+      // shadows it. Including an unneeded declaration only costs running it.
+      dependencies: [...extractReferencedIdentifiers(declaration.node)]
+        .flatMap((name) => declaringIndices.get(name) ?? [])
+        .filter((dependency) => dependency !== index),
+      awaits: awaitsAtTopLevel(declaration.node)
+    })),
+    exports: exportIndices
   };
-
-  for (const node of parsedNodes.body) {
-    // 1) Collect non-export variable declarations (and lift function expressions)
-    if (node.type === 'VariableDeclaration') {
-      const kind = node.kind; // const | let | var
-
-      for (const decl of node.declarations) {
-        if (decl.id.type !== 'Identifier') continue;
-
-        const name = decl.id.name;
-        const valueCode = code.slice(decl.start, decl.end);
-
-        // Keep full declaration text for potential dependency prelude
-        variableMap.set(name, {
-          declaration: `${kind} ${valueCode};`,
-          value: valueCode
-        });
-
-        // Lift function expressions and arrow functions (including expression-bodied)
-        if (
-          decl.init &&
-          (decl.init.type === 'ArrowFunctionExpression' ||
-            decl.init.type === 'FunctionExpression')
-        ) {
-          const { signature, body, isAsync } = buildFnParts(decl.init);
-          functionMap.set(name, { signature, body, isAsync });
-        }
-      }
-    }
-
-    // 2) Collect non-export function declarations
-    if (node.type === 'FunctionDeclaration' && node.id) {
-      const name = node.id.name;
-      const params = node.params.map((p: any) => paramText(p));
-      const bodyStart = node.body.start + 1;
-      const bodyEnd = node.body.end - 1;
-      const body = code.slice(bodyStart, bodyEnd).trim();
-      const isAsync = node.async;
-
-      functionMap.set(name, {
-        signature: `(${params.join(', ')})`,
-        body,
-        isAsync
-      });
-    }
-
-    // 3) Exported function declarations
-    if (
-      node.type === 'ExportNamedDeclaration' &&
-      node.declaration?.type === 'FunctionDeclaration'
-    ) {
-      const funcNode = node.declaration;
-      const isAsync = funcNode.async;
-      const name = funcNode.id.name;
-      const params = funcNode.params.map((p: any) => paramText(p));
-      const bodyStart = funcNode.body.start + 1;
-      const bodyEnd = funcNode.body.end - 1;
-      const body = code.slice(bodyStart, bodyEnd).trim();
-
-      // Register exported function first
-      functionMap.set(name, {
-        signature: `(${params.join(', ')})`,
-        body,
-        isAsync
-      });
-
-      // Build minimal dependency prelude
-      const used = extractReferencedIdentifiers(funcNode.body);
-      const prelude: string[] = [];
-      const seen = new Set<string>();
-
-      for (const id of used) {
-        if (id === name || seen.has(id)) continue;
-
-        const fn = functionMap.get(id);
-        if (fn) {
-          prelude.push(
-            `${fn.isAsync ? 'async ' : ''}function ${id}${fn.signature} {\n${
-              fn.body
-            }\n}`
-          );
-          seen.add(id);
-          continue;
-        }
-
-        const v = variableMap.get(id);
-        if (v) {
-          prelude.push(v.declaration);
-          seen.add(id);
-        }
-      }
-
-      exportFunctions.push({
-        name,
-        signature: `(${params.join(', ')})`,
-        body: prelude.concat([body]).join('\n'),
-        isAsync
-      });
-    }
-
-    // 4) Exported variable declarations
-    if (
-      node.type === 'ExportNamedDeclaration' &&
-      node.declaration?.type === 'VariableDeclaration'
-    ) {
-      const kind = node.declaration.kind;
-
-      for (const decl of node.declaration.declarations) {
-        if (decl.id.type !== 'Identifier') continue;
-
-        const name = decl.id.name;
-        const valueCode = code.slice(decl.start, decl.end);
-
-        // Keep full declaration for possible prelude usage
-        variableMap.set(name, {
-          declaration: `${kind} ${valueCode};`,
-          value: valueCode
-        });
-
-        // If export is a function expression or arrow function, treat it as an exported function
-        if (
-          decl.init &&
-          (decl.init.type === 'ArrowFunctionExpression' ||
-            decl.init.type === 'FunctionExpression')
-        ) {
-          const { signature, body, isAsync } = buildFnParts(decl.init);
-
-          // Register in functionMap so other exports can depend on it
-          functionMap.set(name, { signature, body, isAsync });
-
-          const used = extractReferencedIdentifiers(decl.init.body);
-          const prelude: string[] = [];
-          const seen = new Set<string>();
-
-          for (const id of used) {
-            if (id === name || seen.has(id)) continue;
-
-            const fn = functionMap.get(id);
-            if (fn) {
-              prelude.push(
-                `${fn.isAsync ? 'async ' : ''}function ${id}${
-                  fn.signature
-                } {\n${fn.body}\n}`
-              );
-              seen.add(id);
-              continue;
-            }
-
-            const v = variableMap.get(id);
-            if (v) {
-              prelude.push(v.declaration);
-              seen.add(id);
-            }
-          }
-
-          exportFunctions.push({
-            name,
-            signature,
-            body: prelude.concat([body]).join('\n'),
-            isAsync
-          });
-          continue;
-        }
-
-        // Otherwise handle exported variables as before
-        if (decl.init) {
-          if (decl.init.type === 'Literal') {
-            exportVariables.push({
-              name,
-              value: (decl.init as any).value
-            });
-          } else if (
-            decl.init.type === 'ArrayExpression' ||
-            decl.init.type === 'ObjectExpression' ||
-            decl.init.type === 'UnaryExpression' ||
-            decl.init.type === 'TemplateLiteral'
-          ) {
-            const r = astToJsValue(decl.init);
-            if (r.ok) {
-              exportVariables.push({ name, value: r.value });
-            } else {
-              const initCode = code.slice(decl.init.start, decl.init.end);
-              exportVariables.push({ name, value: initCode });
-            }
-          } else {
-            const initCode = code.slice(decl.init.start, decl.init.end);
-            exportVariables.push({ name, value: initCode });
-          }
-        } else {
-          exportVariables.push({ name, value: 'undefined' });
-        }
-      }
-    }
-  }
-
-  return { exportVariables, exportFunctions };
 }
 
 export function extractExportedCodeInfoArray(
@@ -439,76 +175,107 @@ export function extractExportedCodeInfoArray(
   }));
 }
 
-function replaceImportsWithDefinitions(
+type ImportBinding = { imported: string; local: string };
+
+const isExported = (sharedCode: ExtractedSharedCodeInfo, name: string) =>
+  Object.prototype.hasOwnProperty.call(sharedCode.exports, name);
+
+// Defines a rule's imports from one module. See replaceImportsWithDefinitions.
+function defineImports(
+  sharedCode: ExtractedSharedCodeInfo,
+  bindings: ImportBinding[]
+): string {
+  const included = new Set<number>();
+  const include = (index: number) => {
+    if (included.has(index)) return;
+    included.add(index);
+    sharedCode.declarations[index].dependencies.forEach(include);
+  };
+  bindings.forEach(({ imported }) => include(sharedCode.exports[imported]));
+
+  // Source order, so each declaration runs where it did in the module
+  const declarations = [...included]
+    .sort((a, b) => a - b)
+    .map((index) => sharedCode.declarations[index]);
+  const exported = [...new Set(bindings.map(({ imported }) => imported))];
+  const pattern = bindings.map(({ imported, local }) =>
+    imported === local ? local : `${imported}: ${local}`
+  );
+  const iife = declarations.some(({ awaits }) => awaits)
+    ? 'await (async () => {'
+    : '(() => {';
+
+  return [
+    `const { ${pattern.join(', ')} } = ${iife}`,
+    ...declarations.map(({ code }) => code),
+    `return { ${exported.join(', ')} };`,
+    '})();'
+  ].join('\n');
+}
+
+/**
+ * Rules run as function bodies, so they can't import. This replaces a rule's
+ * imports from shared code with one IIFE per module that holds every module
+ * declaration the imported names need, however indirectly, in source order:
+ *
+ *   const { format, parse: parseDate } = (() => {
+ *     const SEP = '-';
+ *     function format(date) { ... }
+ *     function parse(text) { ... }
+ *     return { format, parse };
+ *   })();
+ *
+ * Like a real module, the declarations keep their own scope, so they can't
+ * collide with each other's locals or the rule's own variables. The module
+ * code runs once per rule run: module state such as a `let` counter persists
+ * across calls and is shared by everything the rule imports from that module,
+ * then starts fresh the next time the rule runs.
+ */
+export function replaceImportsWithDefinitions(
   code: string,
   extractedSharedCodeInfo: ExtractedSharedCodeInfo[]
 ): string {
-  const lines = code.split('\n');
-  const definitions: string[] = [];
-  const importLinesToRemove = new Set<number>();
-
   const parsedNodes = getAcornParsedNodes(code);
-
   if (!parsedNodes) {
     return code;
   }
 
+  const importLinesToRemove = new Set<number>();
+  const importsByModule = new Map<ExtractedSharedCodeInfo, ImportBinding[]>();
+
   walk.simple(parsedNodes, {
     ImportDeclaration(node: any) {
-      const key = node.source.value;
-      const rule = extractedSharedCodeInfo.find((r: any) => r.key === key);
-      if (!rule) return;
+      const sharedCode = extractedSharedCodeInfo.find(
+        ({ key }) => key === node.source.value
+      );
+      if (!sharedCode) return;
 
-      const start = node.loc.start.line - 1;
-      const end = node.loc.end.line - 1;
-
-      for (let i = start; i <= end; i++) {
+      for (let i = node.loc.start.line - 1; i <= node.loc.end.line - 1; i++) {
         importLinesToRemove.add(i);
       }
 
+      const bindings = importsByModule.get(sharedCode) ?? [];
+      importsByModule.set(sharedCode, bindings);
       for (const specifier of node.specifiers) {
-        let importedName: string;
-        let localName: string;
-
-        if (specifier.type === 'ImportSpecifier') {
-          importedName = specifier.imported.name;
-          localName = specifier.local.name;
-        } else if (specifier.type === 'ImportDefaultSpecifier') {
-          importedName = specifier.local.name;
-          localName = specifier.local.name;
-        } else {
-          continue;
-        }
-
-        const matchedVar = rule.exportVariables.find(
-          (v: any) => v.name === importedName
-        );
-        if (matchedVar) {
-          // If value is a plain JS value (string/number/boolean/null/array/object),
-          // print JS code accordingly. For plain strings we output single-quoted literals.
-          const rhs = printJsValue(matchedVar.value);
-          definitions.push(`const ${localName} = ${rhs};`);
-
-          continue;
-        }
-
-        const matchedFunc = rule.exportFunctions.find(
-          (f: any) => f.name === importedName
-        );
-        if (matchedFunc) {
-          definitions.push(
-            `${matchedFunc.isAsync ? 'async ' : ''}function ${localName}${
-              matchedFunc.signature
-            } {\n${matchedFunc.body}\n}`
-          );
-        }
+        if (specifier.type === 'ImportNamespaceSpecifier') continue;
+        const local = specifier.local.name;
+        // A default import picks the export named like its local name
+        const imported =
+          specifier.type === 'ImportSpecifier'
+            ? specifier.imported.name
+            : local;
+        if (isExported(sharedCode, imported))
+          bindings.push({ imported, local });
       }
     }
   });
 
-  const remainingLines = lines.filter(
-    (_, idx) => !importLinesToRemove.has(idx)
-  );
+  const definitions = [...importsByModule]
+    .filter(([, bindings]) => bindings.length)
+    .map(([sharedCode, bindings]) => defineImports(sharedCode, bindings));
+  const remainingLines = code
+    .split('\n')
+    .filter((_, idx) => !importLinesToRemove.has(idx));
 
   return [...definitions, '', ...remainingLines].join('\n');
 }

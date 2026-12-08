@@ -10,6 +10,6 @@ describe('extractExportedCodeInfoArray', () => {
       } as any
     ]);
     expect(extracted.map((info) => info.key)).toEqual(['helpers']);
-    expect(extracted[0].exportFunctions.map((f) => f.name)).toEqual(['greet']);
+    expect(Object.keys(extracted[0].exports)).toEqual(['greet']);
   });
 });
