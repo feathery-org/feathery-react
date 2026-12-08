@@ -12,9 +12,9 @@ function hasVariable(text: string): boolean {
   return text.match(TEXT_VARIABLE_PATTERN) !== null;
 }
 
-function substitute(text: string): string {
+function substitute(text: string, repeat?: number): string {
   return text.replace(TEXT_VARIABLE_PATTERN, (variable: string) =>
-    String(replaceTextVariables(variable) ?? '')
+    String(replaceTextVariables(variable, repeat) ?? '')
   );
 }
 
@@ -28,9 +28,13 @@ function substitute(text: string): string {
  * attribute values, never by re-parsing HTML. A value therefore can't add
  * tags or attributes, or move a tag boundary. Attribute names are left alone.
  * Parsed with createContextualFragment so the author's scripts still run when
- * the fragment is inserted.
+ * the fragment is inserted. Inside a repeating container, `repeat` resolves
+ * each {{variable}} to that row's value.
  */
-export function createCustomHtmlFragment(template: string): DocumentFragment {
+export function createCustomHtmlFragment(
+  template: string,
+  repeat?: number
+): DocumentFragment {
   const doc = featheryDoc();
   const fragment = doc.createRange().createContextualFragment(template);
   applyCspNonceToTree(fragment, (el) => !hasVariable(el.outerHTML));
@@ -39,13 +43,13 @@ export function createCustomHtmlFragment(template: string): DocumentFragment {
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (node.nodeType === TEXT_NODE) {
       const text = node as Text;
-      if (hasVariable(text.data)) text.data = substitute(text.data);
+      if (hasVariable(text.data)) text.data = substitute(text.data, repeat);
       continue;
     }
     const el = node as Element;
     Array.from(el.attributes).forEach((attr) => {
       if (hasVariable(attr.value))
-        el.setAttribute(attr.name, substitute(attr.value));
+        el.setAttribute(attr.name, substitute(attr.value, repeat));
     });
   }
   return fragment;

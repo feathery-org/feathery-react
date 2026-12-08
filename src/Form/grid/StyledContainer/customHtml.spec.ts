@@ -25,6 +25,19 @@ describe('createCustomHtmlFragment', () => {
     expect(fragment.querySelector('p')?.textContent).toBe(`Hello ${INJECTED}`);
   });
 
+  it("fills in the repeat row's value inside a repeating container", () => {
+    fieldValues.name = ['Tim Barr', 'John Bond'];
+
+    const fragment = createCustomHtmlFragment(
+      '<p title="{{name}}">{{name}}</p>',
+      1
+    );
+
+    const p = fragment.querySelector('p');
+    expect(p?.textContent).toBe('John Bond');
+    expect(p?.getAttribute('title')).toBe('John Bond');
+  });
+
   it("doesn't let a match that spans tags move a value into a nonced script", () => {
     fieldValues.name = 'alert(1)';
 
