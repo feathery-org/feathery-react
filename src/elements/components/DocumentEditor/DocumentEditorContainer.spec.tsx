@@ -1,6 +1,14 @@
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
-import { fieldValues, initState } from '../../../utils/init';
+import {
+  fieldValues,
+  initState,
+  setFieldValuesByLogic
+} from '../../../utils/init';
+import {
+  getFieldsSetOnlyByLogic,
+  resetFieldValueSources
+} from '../../../utils/fieldValueSources';
 import { ACTION_GENERATE_ENVELOPES } from '../../../utils/elementActions';
 import { featheryWindow } from '../../../utils/browser';
 import { setFormInternalState } from '../../../utils/internalState';
@@ -585,6 +593,28 @@ describe('DocumentEditorContainer signing outcomes', () => {
     await waitFor(() => expect(mockSaveEnvelopeFile).toHaveBeenCalled());
     expect(mockSubmitCustom).not.toHaveBeenCalled();
     delete fieldValues.amount;
+    initState.sdkKey = sdkKey;
+  });
+
+  it('counts a document edit written back to a field logic set as a non-logic write', async () => {
+    mockSubmitCustom.mockClear();
+    const sdkKey = initState.sdkKey;
+    initState.sdkKey = 'test-key';
+    setFieldValuesByLogic({ amount: '100' }, false, true);
+    seed({});
+    const { getByTestId } = mount();
+    await waitFor(() => expect(getByTestId('save-blank-number')).toBeTruthy());
+
+    await act(async () => {
+      getByTestId('save-blank-number').click();
+    });
+
+    await waitFor(() =>
+      expect(mockSubmitCustom).toHaveBeenCalledWith({ amount: null })
+    );
+    expect(getFieldsSetOnlyByLogic(['amount'])).toEqual([]);
+    delete fieldValues.amount;
+    resetFieldValueSources();
     initState.sdkKey = sdkKey;
   });
 

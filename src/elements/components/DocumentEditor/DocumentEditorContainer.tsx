@@ -24,6 +24,7 @@ import {
 import { featheryWindow, openTab } from '../../../utils/browser';
 import useRefreshOnFocus from '../../../utils/useRefreshOnFocus';
 import { fieldValues, initState, setFieldValues } from '../../../utils/init';
+import { markFieldsSetOutsideLogic } from '../../../utils/fieldValueSources';
 import internalState from '../../../utils/internalState';
 import { ACTION_GENERATE_ENVELOPES } from '../../../utils/elementActions';
 import {
@@ -381,6 +382,9 @@ export default function DocumentEditorContainer({
       if (Object.keys(newValues).length) {
         Object.assign(pendingWritebackRef.current, newValues);
         setFieldValues(newValues, true, true);
+        // The filler's own edit, so a field logic set first keeps its
+        // field-change email
+        markFieldsSetOutsideLogic(Object.keys(newValues));
         await client.submitCustom(newValues);
         for (const [name, value] of Object.entries(newValues)) {
           if (pendingWritebackRef.current[name] === value)
