@@ -20,6 +20,12 @@ import {
   getLabelGapDefault
 } from '../utils/labelStyleResolver';
 import EditableFieldLabel from '../components/EditableFieldLabel';
+import {
+  applyFieldDecorationStyles,
+  FieldHelperText,
+  OptionalLabel,
+  showsOptionalLabel
+} from '../components/FieldDecorations';
 
 type VisiblePositions = Record<string, boolean[]>;
 
@@ -252,6 +258,8 @@ export function applyFieldStyles(field: any, styles: any) {
     'tooltipIcon',
     'fieldLabel'
   );
+  // Helper text, "Optional" label hint and leading input icon
+  applyFieldDecorationStyles(styles);
 
   // For these fields, selector font colors
   // apply to the checkmark / radio fill
@@ -736,8 +744,14 @@ Object.entries(Fields).map(([key, Field]: any) => {
         () => applyFieldStyles(element, responsiveStyles),
         [element]
       );
+      // The asterisk and the "Optional" hint both follow the field's own
+      // setting. props.required is also off on a repeat trigger's trailing
+      // row, which would otherwise read "Name * Optional".
+      const fieldRequired = !!servar?.required;
       const markRequired =
-        servar?.required && element.styles?.mark_required_asterisk;
+        fieldRequired && element.styles?.mark_required_asterisk;
+      const showOptional = showsOptionalLabel(element, fieldRequired);
+      const hasHelperText = !!element.properties?.helper_text;
       // Label editing is only enabled in the form builder canvas
       const labelEditable =
         props.editMode === 'editable' && !!labelCallbacks?.setLabel;
@@ -750,6 +764,15 @@ Object.entries(Fields).map(([key, Field]: any) => {
             display: 'inline-block',
             whiteSpace: 'pre-wrap',
             overflowWrap: 'anywhere',
+            // The "Optional" hint sits at the end of the label row
+            ...(showOptional
+              ? {
+                  display: 'flex',
+                  alignItems: 'baseline',
+                  width: '100%',
+                  ...styles.getTarget('optionalLabelRow', true)
+                }
+              : {}),
             ...styles.getTarget('fieldLabel')
           }}
         >
@@ -771,15 +794,35 @@ Object.entries(Fields).map(([key, Field]: any) => {
               *
             </span>
           )}
+          {showOptional && (
+            <OptionalLabel element={element} responsiveStyles={styles} />
+          )}
         </label>
       ) : null;
-      return (
+      const field = (
         <Field
           element={element}
           fieldLabel={fieldLabel}
           responsiveStyles={styles}
           {...props}
         />
+      );
+      // Single checkboxes show helper text under their inline label instead
+      if (!hasHelperText || servar?.type === 'checkbox') return field;
+      return (
+        <div
+          css={{
+            display: 'flex',
+            flexDirection: 'column',
+            width: '100%',
+            // Stands in for the field's own full height in the cell
+            height: '100%',
+            '& > :first-child': styles.getTarget('decoratedField')
+          }}
+        >
+          {field}
+          <FieldHelperText element={element} responsiveStyles={styles} />
+        </div>
       );
     }
   );
