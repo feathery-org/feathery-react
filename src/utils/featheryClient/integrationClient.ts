@@ -888,6 +888,7 @@ export default class IntegrationClient {
     );
 
     if (
+      this.draft ||
       openInEditor ||
       isDocusignSignAction(action) ||
       hasPolymorphicDocument ||
@@ -1156,7 +1157,8 @@ export default class IntegrationClient {
       body: JSON.stringify({
         fuser_key: userId ?? '',
         signers,
-        ...(signMethod ? { sign_method: signMethod } : {})
+        ...(signMethod ? { sign_method: signMethod } : {}),
+        ...(this.draft ? { panel_draft: true } : {})
       }),
       keepalive: false
     };
@@ -1197,7 +1199,8 @@ export default class IntegrationClient {
     const params = encodeGetParams({
       fuser_key: userId,
       document_id: documentId,
-      ...(this.formKey ? { form_key: this.formKey } : {})
+      ...(this.formKey ? { form_key: this.formKey } : {}),
+      ...(this.draft ? { panel_draft: 'true' } : {})
     });
     const url = `${API_URL}document/current-envelope/?${params}`;
     return this._fetch(url, {}, false).then(async (response) => {
@@ -1208,7 +1211,7 @@ export default class IntegrationClient {
     });
   }
 
-  private async generateEnvelopesForEditor({
+  protected async generateEnvelopesForEditor({
     documentIds,
     signers,
     repeatable,
@@ -1301,6 +1304,7 @@ export default class IntegrationClient {
       // document and pressed a button that finalize would then refuse.
       merge_docs: mergeDocs
     };
+    if (this.draft) payload.panel_draft = true;
     if (mergeGroups?.length) payload.merge_groups = mergeGroups;
     if (mergedFileName) payload.merged_file_name = mergedFileName;
     if (openInEditor || reviewBeforeSend) {
@@ -1396,7 +1400,8 @@ export default class IntegrationClient {
     // A duplicate of a running grouped request gets {}; poll the shared result.
     const duplicate =
       !!generationId && !data.documents && !Object.keys(data).length;
-    if ((!runAsync && !duplicate) || data.documents) return finish(data);
+    if ((!runAsync && !duplicate) || data.documents || data.files)
+      return finish(data);
 
     // Interpolating the raw array would stringify an object entry to
     // "[object Object]" and never match the backend's cache keys.
@@ -1635,6 +1640,7 @@ export default class IntegrationClient {
       body: JSON.stringify({
         fuser_key: userId,
         form_key: this.formKey,
+        ...(this.draft ? { panel_draft: true } : {}),
         // Polymorphic: plain UUID strings pass through; object entries are
         // sent with snake_case keys for multi-instance envelopes.
         documents: documents?.map((doc) =>
