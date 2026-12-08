@@ -108,6 +108,10 @@ function DateSelectorField({
   const servarMeta = element.servar.metadata;
 
   const pickerRef = useRef<DatePicker | null>(null);
+  // The month the open calendar shows. react-datepicker reports every view
+  // change through onMonthChange except the year dropdown, and it opens on the
+  // selected date; null until then.
+  const viewMonthRef = useRef<Date | null>(null);
   const [internalDate, setInternalDate] = useState<InternalDate>(null);
   const translation = element.properties.translate || {};
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -126,6 +130,7 @@ function DateSelectorField({
   // disables mobile devices from focusing inputs through a portal
   // https://github.com/Hacker0x01/react-datepicker/issues/2524
   const handleCalendarOpen = () => {
+    viewMonthRef.current = internalDate;
     featheryDoc().addEventListener('touchstart', stopTouchPropagation, true);
 
     if (isEmbedded && isMobile) {
@@ -249,14 +254,13 @@ function DateSelectorField({
 
   // Carry the picked day/month into the new year when the year dropdown changes
   const handleYearChange = (viewDate: Date) => {
-    if (!internalDate) return;
-    const year = getYear(viewDate);
-    // Only while the picked month was on screen. Read the month from before the
-    // change: a Feb 29 view rolls into March, so viewDate can name the wrong one.
-    // preSelection still holds the old view here (it follows month browsing and
-    // is only reset after this callback).
-    const previousView = pickerRef.current?.state.preSelection ?? viewDate;
+    // Only while the picked month was on screen. Compare the month shown before
+    // the change: a Feb 29 view rolls into March, so viewDate can name the wrong one.
+    const previousView = viewMonthRef.current ?? internalDate;
+    viewMonthRef.current = viewDate;
+    if (!internalDate || !previousView) return;
     if (getMonth(previousView) !== getMonth(internalDate)) return;
+    const year = getYear(viewDate);
 
     // addYears clamps Feb 29 to Feb 28; setYear rolls into March
     const carried = addYears(internalDate, year - getYear(internalDate));
@@ -268,6 +272,7 @@ function DateSelectorField({
     );
     if (!newDate) return;
     onDateChange(newDate);
+    viewMonthRef.current = newDate;
 
     // react-datepicker resets preSelection to viewDate after this callback; re-point it
     if (!isSameDay(newDate, viewDate)) {
@@ -375,6 +380,7 @@ function DateSelectorField({
           timeFormat={timeMask}
           maxDate={maxDate}
           minDate={minDate}
+          onMonthChange={(date) => (viewMonthRef.current = date)}
           onYearChange={handleYearChange}
           showMonthDropdown
           showYearDropdown

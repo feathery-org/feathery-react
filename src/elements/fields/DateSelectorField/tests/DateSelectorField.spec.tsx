@@ -894,6 +894,86 @@ describe('DateSelectorField', () => {
       });
     });
 
+    it('leaves the selection alone after browsing to a month past max_date', async () => {
+      // July is shown but out of range, so react-datepicker never moves its
+      // preSelection there; the displayed month still has to count
+      const element = createRestrictedDateElement({ maxDate: '2025-06-30' });
+      const onComplete = createStatefulOnComplete();
+      const props = createDateSelectorProps(element, {
+        value: '2025-05-15',
+        onComplete
+      });
+
+      render(<DateSelectorField {...props} />);
+
+      const { user, yearSelect } = await openCalendar();
+      await user.selectOptions(getMonthSelect(), '6');
+      await user.selectOptions(yearSelect, '2024');
+
+      expect(getMonthSelect().value).toBe('6');
+      await user.click(document.body);
+      await waitFor(() => {
+        expect(onComplete).toHaveBeenLastCalledWith('2025-05-15');
+      });
+    });
+
+    it('leaves the selection alone after keyboard navigation to another month', async () => {
+      const element = createDateSelectorElement();
+      const onComplete = createStatefulOnComplete();
+      const props = createDateSelectorProps(element, {
+        value: '2026-01-15',
+        onComplete
+      });
+
+      render(<DateSelectorField {...props} />);
+
+      const { user, yearSelect } = await openCalendar();
+      await user.keyboard('{ArrowDown}');
+      await user.keyboard('{PageDown}');
+      await waitFor(() => {
+        expect(getMonthSelect().value).toBe('1');
+      });
+      await user.selectOptions(yearSelect, '2024');
+
+      await user.click(document.body);
+      await waitFor(() => {
+        expect(onComplete).toHaveBeenLastCalledWith('2026-01-15');
+      });
+    });
+
+    it('carries the date after browsing away and back to the picked month', async () => {
+      const element = createDateSelectorElement();
+      const onComplete = createStatefulOnComplete();
+      const props = createDateSelectorProps(element, {
+        value: '2026-01-15',
+        onComplete
+      });
+
+      render(<DateSelectorField {...props} />);
+
+      const { user, yearSelect } = await openCalendar();
+      const next = () =>
+        document.querySelector(
+          '.react-datepicker__navigation--next'
+        ) as HTMLElement;
+      const previous = () =>
+        document.querySelector(
+          '.react-datepicker__navigation--previous'
+        ) as HTMLElement;
+      await user.click(next());
+      await user.click(previous());
+      expect(getMonthSelect().value).toBe('0');
+      await user.selectOptions(yearSelect, '2024');
+
+      await waitFor(() => {
+        expect(getSelectedDay()).toHaveTextContent('15');
+      });
+      await user.click(document.body);
+      await waitFor(() => {
+        expect(onComplete).toHaveBeenLastCalledWith('2024-01-15');
+      });
+    });
+
     it('leaves the selection alone when the date in the new year is past max_date', async () => {
       // Jan 20 2025 is past the max even though Jan 1-10 2025 are allowed
       const element = createRestrictedDateElement({ maxDate: '2025-01-10' });
