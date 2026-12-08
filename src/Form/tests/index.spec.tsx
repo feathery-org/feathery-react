@@ -28,12 +28,12 @@ import {
   UNSAVED_DOCX_MESSAGE
 } from '../../elements/components/DocxEditor/docxDirtyRegistry';
 import { hasUnsavedWork, setUnsavedWork } from '../../utils/unsavedWork';
-import { markFieldEnteredByFiller } from '../../utils/fieldValueSources';
-
-jest.mock('../../utils/fieldValueSources', () => ({
-  ...jest.requireActual('../../utils/fieldValueSources'),
-  markFieldEnteredByFiller: jest.fn()
-}));
+import {
+  getFieldsSetOnlyByLogic,
+  markFieldsSetByLogic,
+  resetFieldValueSources
+} from '../../utils/fieldValueSources';
+import { ACTION_STORE_FIELD } from '../../utils/elementActions';
 
 let originalFetchForm: any;
 
@@ -170,17 +170,62 @@ describe('validation feedback navigation', () => {
 });
 
 describe('field value sources', () => {
-  it('records a value the filler enters as entered by the filler', async () => {
-    render(<JSForm formId='f1' _internalId='iid-filler-entry' />);
-    await screen.findByTestId('btn');
+  beforeEach(() => resetFieldValueSources());
 
-    act(() => {
-      GridMod._spies.form.changeValue('Yes', {
-        servar: { key: 'TextField', type: 'text_field', metadata: {} }
+  afterEach(() => {
+    delete fieldValues.approved;
+    delete fieldValues.country;
+    delete fieldValues.options;
+  });
+
+  it('counts a store-field button as a non-logic write of a field logic set', async () => {
+    render(<JSForm formId='f1' _internalId='iid-store-field' />);
+    await screen.findByTestId('btn');
+    markFieldsSetByLogic(['approved']);
+
+    await act(async () => {
+      await GridMod._spies.form.runElementActions({
+        actions: [
+          {
+            type: ACTION_STORE_FIELD,
+            custom_store_field_key: 'approved',
+            custom_store_value: true
+          }
+        ],
+        element: { id: 'b1', properties: {} },
+        elementType: 'button',
+        submit: false
       });
     });
 
-    expect(markFieldEnteredByFiller).toHaveBeenCalledWith('TextField');
+    expect(getFieldsSetOnlyByLogic(['approved'])).toEqual([]);
+  });
+
+  it('counts writes that bypass changeValue, such as a checkbox group or an address pick', async () => {
+    render(<JSForm formId='f1' _internalId='iid-direct-write' />);
+    await screen.findByTestId('btn');
+    markFieldsSetByLogic(['country', 'options', 'untouched']);
+
+    act(() => {
+      GridMod._spies.form.updateFieldValues({ country: 'CA', options: ['b'] });
+    });
+
+    expect(
+      getFieldsSetOnlyByLogic(['country', 'options', 'untouched'])
+    ).toEqual(['untouched']);
+  });
+
+  it('counts a filler who enters the value logic already set', async () => {
+    render(<JSForm formId='f1' _internalId='iid-same-value' />);
+    await screen.findByTestId('btn');
+    fieldValues.country = 'US';
+    markFieldsSetByLogic(['country']);
+
+    act(() => {
+      GridMod._spies.form.updateFieldValues({ country: 'US' });
+    });
+
+    expect(getFieldsSetOnlyByLogic(['country'])).toEqual([]);
   });
 });
 

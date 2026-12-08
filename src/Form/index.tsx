@@ -297,7 +297,7 @@ import { useAIExtractionToast } from './components/ActionToast/useAIExtractionTo
 import { useEnvelopeGenerationToast } from './components/ActionToast/useEnvelopeGenerationToast';
 import { useTrackUserInteraction } from './hooks/useTrackUserInteraction';
 import { confirmLeavingUnsavedWork } from '../utils/unsavedWork';
-import { markFieldEnteredByFiller } from '../utils/fieldValueSources';
+import { markFieldsSetOutsideLogic } from '../utils/fieldValueSources';
 import {
   STEP_EVENT_BACK,
   STEP_EVENT_LOAD,
@@ -1254,6 +1254,9 @@ function Form({
     newFieldValues: any,
     { rerender = true, clearErrors = true, triggerErrors = true } = {}
   ) => {
+    // Logic writes go through the Field API and setFieldValues, never here, so
+    // every key written here is the filler's or the form's own
+    markFieldsSetOutsideLogic(Object.keys(newFieldValues));
     if (clearErrors) clearBrowserErrors(formRef);
     newFieldValues = normalizeAsciiFieldValues(
       newFieldValues,
@@ -2311,7 +2314,6 @@ function Form({
     let repeatRowOperation;
 
     const servar = field.servar;
-    markFieldEnteredByFiller(servar.key);
     let repeatContainer: Subgrid | undefined;
     if (servar.repeat_trigger === 'set_value') {
       const defaultValue = getDefaultFieldValue(field, formSettings.asciiOnly);

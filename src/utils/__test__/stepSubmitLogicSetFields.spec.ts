@@ -2,7 +2,7 @@ import FeatheryClient from '../featheryClient';
 import Field from '../entities/Field';
 import internalState from '../internalState';
 import {
-  markFieldEnteredByFiller,
+  markFieldsSetOutsideLogic,
   resetFieldValueSources
 } from '../fieldValueSources';
 
@@ -64,7 +64,7 @@ describe('step submit reports fields only logic set', () => {
   it('lists step fields logic set that the filler never entered', async () => {
     new Field('agree', FORM_UUID).value = true;
     // The filler typed this one, then a rule reformatted it
-    markFieldEnteredByFiller('nickname');
+    markFieldsSetOutsideLogic(['nickname']);
     new Field('nickname', FORM_UUID).value = 'Ace';
     new Field('elsewhere', FORM_UUID).value = 'not on this step';
 
