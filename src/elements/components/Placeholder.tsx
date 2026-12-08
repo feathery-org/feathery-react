@@ -5,7 +5,9 @@ export default function Placeholder({
   responsiveStyles,
   type = 'input',
   inputFocused = false,
-  repeatIndex = null
+  repeatIndex = null,
+  // Targets applied last, e.g. to clear a leading input icon
+  extraTargets = []
 }: any) {
   const props = element.properties;
   const repeatPlaceholders = props.repeat_placeholder ?? [];
@@ -30,7 +32,8 @@ export default function Placeholder({
           'placeholder',
           value ? 'placeholderFocus' : '',
           inputFocused ? 'placeholderFocus' : '',
-          inputFocused ? 'placeholderActive' : ''
+          inputFocused ? 'placeholderActive' : '',
+          ...extraTargets
         ),
         [`${type}:focus ~ &`]: focusedStyles
       }}
