@@ -5,6 +5,7 @@ import { ARRAY_FIELD_TYPES } from './fieldHelperFunctions';
 
 import React from 'react';
 import { stateFieldHasNoOptions } from './addressState';
+import { buttonGroupHasNoSourceOptions } from '../elements/fields/ButtonGroupField/options';
 import { fieldValues, initInfo } from './init';
 import { getVisibleElements, getVisiblePositions } from './hideAndRepeats';
 import { alignToSlider, getLinkedValue } from './valueBounds';
@@ -75,6 +76,9 @@ function validateElements({
         if (stateFieldHasNoOptions(element, step, fieldValues, repeat)) {
           return errors;
         }
+        // Likewise a button group whose options come from a field that has no
+        // values yet: there is nothing to pick, so it can't block the step
+        if (buttonGroupHasNoSourceOptions(element)) return errors;
         type = element.servar.type;
         key = element.servar.key;
       } else {

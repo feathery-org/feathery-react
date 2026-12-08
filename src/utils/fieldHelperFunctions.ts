@@ -277,6 +277,10 @@ export type OptionType =
       label?: string;
       image?: string;
       icon?: IconEmbedData | null;
+      // Button group only
+      description?: string;
+      tag?: string;
+      disabled?: boolean;
     };
 // TODO: remove string[] for backcompat
 export type FieldOptions = Record<string, OptionType[] | null>;
@@ -301,10 +305,20 @@ export function updateStepFieldOptions(
         servar.metadata.option_images = options.map((option) =>
           typeof option === 'object' ? option.image ?? '' : ''
         );
-        if (servar.type === 'button_group')
+        if (servar.type === 'button_group') {
           servar.metadata.option_icons = options.map((option) =>
             typeof option === 'object' ? option.icon ?? null : null
           );
+          servar.metadata.option_descriptions = options.map((option) =>
+            typeof option === 'object' ? option.description ?? null : null
+          );
+          servar.metadata.option_tags = options.map((option) =>
+            typeof option === 'object' ? option.tag ?? null : null
+          );
+          servar.metadata.option_disabled = options.map((option) =>
+            typeof option === 'object' ? !!option.disabled : false
+          );
+        }
       } else {
         if (!servar.metadata.repeat_options)
           servar.metadata.repeat_options = [];

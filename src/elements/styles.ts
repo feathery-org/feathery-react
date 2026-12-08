@@ -869,6 +869,33 @@ export default class ResponsiveStyles {
     );
   }
 
+  /**
+   * Box shadow from prefixed properties (e.g. selected_shadow_color). Unlike
+   * applyBoxShadow, nothing is applied unless a shadow color is set, and an
+   * optional spread radius allows focus-ring style outlines.
+   */
+  applyPrefixedBoxShadow(target: string, prefix: string) {
+    this.apply(
+      target,
+      [
+        `${prefix}shadow_x_offset`,
+        `${prefix}shadow_y_offset`,
+        `${prefix}shadow_blur_radius`,
+        `${prefix}shadow_spread_radius`,
+        `${prefix}shadow_color`
+      ],
+      (x: any, y: any, blur: any, spread: any, color: any) => {
+        if (!color) return {};
+        const spreadPx = spread ? ` ${spread}px` : '';
+        return {
+          boxShadow: `${x ?? 0}px ${y ?? 0}px ${
+            blur ?? 0
+          }px${spreadPx} #${color}`
+        };
+      }
+    );
+  }
+
   applyHeight(target: string, prefix = '', force = false) {
     this.apply(
       target,
