@@ -155,14 +155,11 @@ export const lookUpTrigger = (
 
 /**
  * A server-side rule can have stored a bare option string, which the backend
- * rejects when the next step save sends it back. Only `keys` are reshaped, and
- * only once a loaded form schema marks them as selection fields.
+ * rejects when the next step save sends it back. Every value is checked, but only
+ * those a loaded form schema marks as selection fields are reshaped.
  */
-export function shapeSelectionValues(
-  values: Record<string, any>,
-  keys: string[]
-) {
-  findSelectionServars(keys).forEach((servar, key) => {
+export function shapeSelectionValues(values: Record<string, any>) {
+  findSelectionServars(Object.keys(values)).forEach((servar, key) => {
     if (key in values) values[key] = toSelectionFieldValue(servar, values[key]);
   });
 }
@@ -194,10 +191,7 @@ export function updateSessionValues(session: any, formKey?: string) {
     (key) => delete transformedFieldValues[key]
   );
 
-  shapeSelectionValues(
-    transformedFieldValues,
-    Object.keys(transformedFieldValues)
-  );
+  shapeSelectionValues(transformedFieldValues);
 
   Object.assign(
     fieldValues,

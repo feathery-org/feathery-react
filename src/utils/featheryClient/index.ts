@@ -898,7 +898,7 @@ export default class FeatheryClient extends IntegrationClient {
     // The form schema can arrive after values are stored, whether they came
     // from this session, another form's session, or setFieldValues before
     // mount, so shape every stored value once it is loaded
-    shapeSelectionValues(fieldValues, Object.keys(fieldValues));
+    shapeSelectionValues(fieldValues);
     Object.assign(
       fieldValues,
       normalizeKnownAsciiValues(fieldValues, this.formKey)
