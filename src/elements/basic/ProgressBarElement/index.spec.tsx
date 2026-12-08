@@ -6,7 +6,8 @@ const responsiveStyles = {
   applyFontStyles: jest.fn(),
   apply: jest.fn(),
   applyCorners: jest.fn(),
-  getTarget: jest.fn().mockReturnValue({})
+  getTarget: jest.fn().mockReturnValue({}),
+  getMobileBreakpoint: () => 478
 };
 
 describe('ProgressBarElement DOM naming', () => {

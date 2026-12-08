@@ -74,6 +74,7 @@ import {
   getVisiblePositions
 } from '../utils/hideAndRepeats';
 import { getValueBoundReferences } from '../utils/valueBounds';
+import { getProgressBarFieldReferences } from '../utils/stepper';
 import {
   ensurePhoneValidator,
   isFieldValueEmpty,
@@ -1010,10 +1011,12 @@ function Form({
   // Same idea for fields interpolated as {{key}} into text, buttons, tooltips,
   // etc. Without this, typing only rerenders on the empty -> non-empty
   // transition, so the interpolated value appears to lag by a whole value.
+  // Progress bars read their own field keys (progress, stepper visibility, checklist)
   const textVariableFieldReferences = useMemo(() => {
-    if (activeStep)
-      return getTextVariableReferences(getAllElements(activeStep));
-    return new Set<string>();
+    if (!activeStep) return new Set<string>();
+    const refs = getTextVariableReferences(getAllElements(activeStep));
+    getProgressBarFieldReferences(activeStep).forEach((key) => refs.add(key));
+    return refs;
   }, [activeStep?.id]);
 
   // A slider's range reads its linked min/max fields while rendering, so editing
@@ -2706,6 +2709,13 @@ function Form({
       }
     } else {
       const nextStep = steps[redirectKey];
+      // A navigation target can point at a step that was since deleted or
+      // renamed. Throwing here would skip the caller's click-lock reset and
+      // leave the element unclickable, so stay on the current step instead.
+      if (!nextStep) {
+        console.warn(`Feathery: step "${redirectKey}" does not exist`);
+        return;
+      }
       const authIntegration = getAuthIntegrationMetadata(integrations);
       const complete =
         isStepTerminal(nextStep) &&

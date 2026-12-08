@@ -72,4 +72,50 @@ describe('StepperBar', () => {
     fireEvent.click(getByText('2'));
     expect(onStepClick).not.toHaveBeenCalled();
   });
+
+  it('keeps an entry current on the other steps it spans', () => {
+    const styles = { getTarget: () => ({}) };
+    const stepConfigs = [
+      { label: 'Household', step_key: 'household' },
+      {
+        label: 'People',
+        step_key: 'trust_details',
+        also_active_step_keys: ['trust_parties']
+      },
+      { label: 'Accounts', step_key: 'accounts' }
+    ];
+    const { getByText } = render(
+      <StepperBar
+        styles={styles}
+        stepConfigs={stepConfigs}
+        stepKey='trust_parties'
+        vertical
+        stepperStyle={{ activeLabelColor: 'ff0000' }}
+      />
+    );
+    const color = (text: string) =>
+      // eslint-disable-next-line no-restricted-globals -- jsdom test
+      window.getComputedStyle(getByText(text)).color;
+    expect(color('People')).toBe('rgb(255, 0, 0)');
+    expect(color('Accounts')).not.toBe('rgb(255, 0, 0)');
+  });
+
+  it('applies the current label color and weight in the horizontal layout', () => {
+    const { getByText } = render(
+      <StepperBar
+        styles={{ getTarget: () => ({}) }}
+        stepConfigs={[
+          { label: 'One', step_key: 'one' },
+          { label: 'Two', step_key: 'two' }
+        ]}
+        stepKey='two'
+        stepperStyle={{ activeLabelColor: 'ff0000', activeLabelWeight: 700 }}
+      />
+    );
+    // eslint-disable-next-line no-restricted-globals -- jsdom test
+    const style = (text: string) => window.getComputedStyle(getByText(text));
+    expect(style('Two').color).toBe('rgb(255, 0, 0)');
+    expect(style('Two').fontWeight).toBe('700');
+    expect(style('One').color).not.toBe('rgb(255, 0, 0)');
+  });
 });
