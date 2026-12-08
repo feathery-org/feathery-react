@@ -1254,8 +1254,9 @@ function Form({
     newFieldValues: any,
     { rerender = true, clearErrors = true, triggerErrors = true } = {}
   ) => {
-    // Logic writes go through the Field API and setFieldValues, never here, so
-    // every key written here is the filler's or the form's own
+    // Logic writes go through the Field API and setFieldValuesByLogic, never
+    // here, so every key written here (the filler's input, element actions,
+    // initial values and URL parameters) still sends its field-change email
     markFieldsSetOutsideLogic(Object.keys(newFieldValues));
     if (clearErrors) clearBrowserErrors(formRef);
     newFieldValues = normalizeAsciiFieldValues(
