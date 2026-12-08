@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { hoverStylesGuard, iosScrollOnFocus } from '../../../utils/browser';
 import Toggle from './variants/Toggle/Toggle';
+import { FieldHelperText } from '../../components/FieldDecorations';
 
 // Draws a checkmark, similar in dimensions to the default Chrome checkbox, in CSS
 const checkmarkClipPath =
@@ -324,7 +325,18 @@ function CheckboxField({
           }}
         />
       )}
-      {fieldLabel}
+      {element.properties?.helper_text ? (
+        // A description sits under the inline label, aligned with its text
+        <div css={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          {fieldLabel}
+          <FieldHelperText
+            element={element}
+            responsiveStyles={responsiveStyles}
+          />
+        </div>
+      ) : (
+        fieldLabel
+      )}
     </div>
   );
 }

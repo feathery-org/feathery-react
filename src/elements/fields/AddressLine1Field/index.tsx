@@ -11,6 +11,7 @@ import { DROPDOWN_Z_INDEX } from '../index';
 import { hoverStylesGuard, iosScrollOnFocus } from '../../../utils/browser';
 import { isKeydownValid } from './utils';
 import useElementSize from '../../../hooks/useElementSize';
+import { InputLeadingIcon } from '../../components/FieldDecorations';
 
 const SEARCH_DELAY_TIME_MS = 500;
 const EXIT_DELAY_TIME_MS = 200;
@@ -106,7 +107,8 @@ function AddressLine1({
             margin: 0,
             backgroundColor: 'transparent',
             ...resetStyles,
-            ...responsiveStyles.getTarget('field'),
+            // inputIconText clears room for a leading icon
+            ...responsiveStyles.getTargets('field', 'inputIconText'),
             ...(focused || value || !element.properties.placeholder
               ? {}
               : { color: 'transparent !important' })
@@ -186,11 +188,16 @@ function AddressLine1({
             ))}
           </ul>
         </Overlay>
+        <InputLeadingIcon
+          element={element}
+          responsiveStyles={responsiveStyles}
+        />
         <Placeholder
           value={value}
           element={element}
           responsiveStyles={responsiveStyles}
           repeatIndex={repeatIndex}
+          extraTargets={['inputIconPlaceholder']}
         />
         <InlineTooltip
           containerRef={containerRef}

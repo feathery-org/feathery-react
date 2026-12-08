@@ -13,6 +13,7 @@ import { FORM_Z_INDEX } from '../../../utils/styles';
 import { hoverStylesGuard, iosScrollOnFocus } from '../../../utils/browser';
 import { HideEyeIcon, ShowEyeIcon } from '../../components/icons';
 import { IMaskInput } from 'react-imask';
+import { InputLeadingIcon } from '../../components/FieldDecorations';
 import {
   getDecimalPlaces,
   getNumberMaskProps,
@@ -289,7 +290,8 @@ function TextField({
               margin: 0,
               backgroundColor: 'transparent',
               ...resetStyles,
-              ...responsiveStyles.getTarget('field'),
+              // inputIconText clears room for a leading icon
+              ...responsiveStyles.getTargets('field', 'inputIconText'),
               '&:focus': responsiveStyles.getTarget('field')['&:focus'],
               [`&:focus ~ #${borderId}`]: Object.values(borderStyles.active)[0],
               '&:not(:focus)':
@@ -381,11 +383,17 @@ function TextField({
           </div>
         )}
         {customBorder}
+        <InputLeadingIcon
+          element={element}
+          responsiveStyles={responsiveStyles}
+          zIndex={FORM_Z_INDEX}
+        />
         <Placeholder
           value={rawValue}
           element={element}
           responsiveStyles={responsiveStyles}
           repeatIndex={repeatIndex}
+          extraTargets={['inputIconPlaceholder']}
         />
         <InlineTooltip
           containerRef={containerRef}
