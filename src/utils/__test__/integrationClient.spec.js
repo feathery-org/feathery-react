@@ -2407,6 +2407,28 @@ describe('IntegrationClient', () => {
       });
       expect(requestUrl()).toContain('docusign_envelope_id=env-123');
     });
+
+    it('rejects on a proxy error page or a network failure', async () => {
+      const integrationClient = new IntegrationClient('test_form_key');
+      global.fetch.mockResolvedValue({
+        ok: false,
+        status: 502,
+        text: jest.fn().mockResolvedValue('<html>Bad Gateway</html>')
+      });
+      await expect(
+        integrationClient.getDocusignEnvelope({ envelopeId: 'env-123' })
+      ).rejects.toMatchObject({
+        name: 'DocusignEnvelopeError',
+        message: 'HTTP 502',
+        status: 502,
+        errorCode: null
+      });
+
+      global.fetch.mockRejectedValue(new TypeError('Failed to fetch'));
+      await expect(
+        integrationClient.getDocusignEnvelope({ envelopeId: 'env-123' })
+      ).rejects.toThrow('Failed to fetch');
+    });
   });
 
   describe('updateDocusignEnvelope', () => {
