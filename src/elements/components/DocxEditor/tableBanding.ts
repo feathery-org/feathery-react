@@ -24,6 +24,8 @@ import {
   bandedShadingForRow,
   collectTableAppearance,
   detectTableBanding,
+  rowShadings,
+  TableAppearance,
   TableBanding
 } from '../../../robin/document/formats/docx-sfdt/tableAppearance';
 
@@ -94,12 +96,13 @@ function setCellFill(cell: any, target: string | null): boolean {
 
 /**
  * The table as the SFDT shape tableAppearance reads: each row's header flag
- * and each cell's fill (fills only - borders do not decide banding).
+ * and each cell's fill (fills only - borders do not decide banding). The first
+ * `headerRows` rows are read as header rows whether flagged or not.
  */
-function appearanceOf(rows: any[]) {
+function appearanceOf(rows: any[], headerRows = 0) {
   return collectTableAppearance({
-    rows: rows.map((row) => ({
-      rowFormat: { isHeader: !!row?.rowFormat?.isHeader },
+    rows: rows.map((row, i) => ({
+      rowFormat: { isHeader: i < headerRows || !!row?.rowFormat?.isHeader },
       cells: cellsOf(row).map((cell) => {
         const fill = cellFill(cell);
         return {
@@ -110,14 +113,40 @@ function appearanceOf(rows: any[]) {
   });
 }
 
+/** Whether every body row carries the fill `banding` gives it (a totals row
+ * outside the stripe aside). */
+function fitsExactly(
+  appearance: TableAppearance,
+  banding: TableBanding
+): boolean {
+  const body = rowShadings(appearance).slice(banding.headerRows);
+  const last = banding.tailInBand ? body.length : body.length - 1;
+  for (let i = 0; i < last; i++)
+    if (body[i] !== banding.cycle[i % banding.period]) return false;
+  return true;
+}
+
 /**
  * The stripe a table's rows carry, or null. Strict, as for Robin's own
  * automatic insert: both fills must recur, so one highlighted row is never a
  * stripe (and a body shorter than two full cycles has none to read).
+ *
+ * The table is read BEFORE the edit, while it is intact, so the stripe must
+ * explain every body row, not just most of them. Robin's fit threshold is
+ * looser because it repairs damaged stripes; here it would misread, say, two
+ * unflagged navy header rows over a white/gray stripe as a 4-row cycle
+ * (navy, navy, white, gray) and paint body rows navy. So leading rows are taken
+ * as header one at a time until a stripe fits exactly; a table that never fits
+ * (a section-heading row mid-table, say) is left to Syncfusion.
  */
 function readStripe(rows: any[]): TableBanding | null {
-  const appearance = appearanceOf(rows);
-  return appearance ? detectTableBanding(appearance, { strict: true }) : null;
+  for (let headerRows = 0; rows.length - headerRows >= 4; headerRows++) {
+    const appearance = appearanceOf(rows, headerRows);
+    if (!appearance) return null;
+    const banding = detectTableBanding(appearance, { strict: true });
+    if (banding && fitsExactly(appearance, banding)) return banding;
+  }
+  return null;
 }
 
 /**
@@ -128,7 +157,8 @@ function readStripe(rows: any[]): TableBanding | null {
  * at either end cannot shift what counts as header or totals:
  *   - the stripe starts after the last pre-edit header row still there (or at
  *     the top if they were all deleted); rows above it, e.g. one inserted above
- *     the header, are left as they are, as is any `isHeader` row;
+ *     the header, are left as they are, as is any `isHeader` row that was
+ *     there before (a new row that copied the flag is a body row);
  *   - a totals row outside the stripe (`!tailInBand`) is found by identity, and
  *     it and anything inserted below it are left as they are.
  */
@@ -151,10 +181,18 @@ function restripeTable(
   for (const group of groups.slice(start)) {
     const first = group[0];
     if (first === tail) break;
-    if (first?.rowFormat?.isHeader) continue;
+    const fresh = !existed.has(first);
+    if (!fresh && first?.rowFormat?.isHeader) continue;
     const want = bandedShadingForRow(banding, position++);
     if (want === undefined) continue;
-    const fresh = !existed.has(first);
+    // A row inserted below a flagged header inherits its isHeader flag from
+    // Syncfusion; in the body it is a body row, not one more repeating header.
+    if (fresh)
+      for (const row of group)
+        if (row?.rowFormat?.isHeader) {
+          row.rowFormat.isHeader = false;
+          changed = true;
+        }
     for (const row of group)
       for (const cell of cellsOf(row))
         if (fresh || stripe.has(cellFill(cell)))

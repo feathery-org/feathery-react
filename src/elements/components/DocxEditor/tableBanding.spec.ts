@@ -190,6 +190,56 @@ describe('edits at the header and totals rows', () => {
   });
 });
 
+describe('header rows the stripe must not swallow', () => {
+  it('two unflagged navy header rows stay navy (not a 4-row cycle)', () => {
+    open([
+      fillRow(NAVY, 'Title', 'x'),
+      fillRow(NAVY, 'H', 'x'),
+      ...alternating(6, WHITE, GRAY).map((f, i) => fillRow(f, `${i}`, 'x'))
+    ]);
+    selectCell(ed, 3);
+    ed.editor.insertRow(false, 1);
+    expect(rowFills(ed)).toEqual([NAVY, NAVY, ...alternating(7, WHITE, GRAY)]);
+  });
+
+  it('a row inserted below a flagged header is a striped body row', () => {
+    const flagged = {
+      ...fillRow(NAVY, 'H', 'x'),
+      rowFormat: { isHeader: true }
+    };
+    open([
+      flagged,
+      ...alternating(4, undefined, GRAY).map((f, i) => fillRow(f, `${i}`, 'x'))
+    ]);
+    selectCell(ed, 0);
+    ed.editor.insertRow(false, 1);
+    expect(rowFills(ed)).toEqual([NAVY, ...alternating(5, NONE, GRAY)]);
+    expect(tableRows(ed).map((r: any) => !!r.rowFormat?.isHeader)).toEqual([
+      true,
+      ...Array(5).fill(false)
+    ]);
+  });
+
+  it('a section-heading row mid-table keeps its fill; the section below it restripes', () => {
+    open([
+      fillRow(NAVY, 'H', 'x'),
+      fillRow(WHITE, 'A', 'x'),
+      fillRow(GRAY, 'B', 'x'),
+      fillRow(NAVY, 'Section', 'x'),
+      ...alternating(4, WHITE, GRAY).map((f, i) => fillRow(f, `${i}`, 'x'))
+    ]);
+    selectCell(ed, 4);
+    ed.editor.insertRow(false, 1);
+    expect(rowFills(ed)).toEqual([
+      NAVY,
+      WHITE,
+      GRAY,
+      NAVY,
+      ...alternating(5, WHITE, GRAY)
+    ]);
+  });
+});
+
 describe('a selection from a nested table into its outer table', () => {
   it('restripes the outer table, the one Syncfusion edits', () => {
     const nested = {
