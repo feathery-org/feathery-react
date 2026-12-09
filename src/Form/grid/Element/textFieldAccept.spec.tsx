@@ -52,24 +52,32 @@ const marksOutsideLogic = (call: any[]) => call[3]?.markSetOutsideLogic ?? true;
 const marksOf = (changeValue: jest.Mock) =>
   changeValue.mock.calls.map(marksOutsideLogic);
 
+const FieldHost = ({
+  node,
+  changeValue
+}: {
+  node: any;
+  changeValue: jest.Mock;
+}) => (
+  <Element
+    node={node}
+    form={{
+      activeStep: step,
+      formSettings: {},
+      formRef: { current: null },
+      focusRef: { current: null },
+      onViewElements: [],
+      inlineErrors: {},
+      setInlineErrors: () => {},
+      changeValue,
+      fieldOnChange: () => () => {},
+      elementProps: {}
+    }}
+  />
+);
+
 const renderField = (node: any, changeValue: jest.Mock) =>
-  render(
-    <Element
-      node={node}
-      form={{
-        activeStep: step,
-        formSettings: {},
-        formRef: { current: null },
-        focusRef: { current: null },
-        onViewElements: [],
-        inlineErrors: {},
-        setInlineErrors: () => {},
-        changeValue,
-        fieldOnChange: () => () => {},
-        elementProps: {}
-      }}
-    />
-  );
+  render(<FieldHost node={node} changeValue={changeValue} />);
 
 describe('text field accepts', () => {
   const originalSdkKey = initState.sdkKey;
@@ -111,6 +119,29 @@ describe('text field accepts', () => {
     renderField(amountField, changeValue);
 
     expect(changeValue).toHaveBeenCalled();
+    expect(marksOf(changeValue)).toEqual(
+      changeValue.mock.calls.map(() => false)
+    );
+  });
+
+  it('does not count rounding on blur a value logic set while the field had focus', () => {
+    fieldValues.amount = '';
+    const changeValue = jest.fn<boolean, any[]>(() => true);
+    const { rerender } = renderField(amountField, changeValue);
+    const input = screen.getByLabelText('Amount');
+    act(() => {
+      fireEvent.focus(input);
+    });
+
+    fieldValues.amount = 100.125;
+    rerender(<FieldHost node={amountField} changeValue={changeValue} />);
+    act(() => {
+      fireEvent.blur(input);
+    });
+
+    expect(changeValue.mock.calls.map((call: any[]) => call[0])).toContain(
+      '100.13'
+    );
     expect(marksOf(changeValue)).toEqual(
       changeValue.mock.calls.map(() => false)
     );

@@ -215,7 +215,9 @@ function TextField({
   // keeping a typed radix that the unmasked value alone would not carry.
   const heldSign = rawValue ? '' : heldSignRef.current;
   // Snap to the field's configured precision when editing ends. Anything finer
-  // was only ever accepted so the radix could be typed at all.
+  // was only ever accepted so the radix could be typed at all. The snap is a
+  // reformat, so it is a mask sync: digits the filler typed were already
+  // accepted as their input.
   const commitPrecision = () => {
     if (servar.type !== 'integer_field') return;
     // Through the ref: react-imask keeps the handler it was given on mount, so
@@ -223,7 +225,7 @@ function TextField({
     const current = rawValueRef.current;
     if (isSignWithoutMagnitude(current)) return;
     const rounded = roundToDecimalPlaces(current, getDecimalPlaces(servar));
-    if (rounded !== current) onAccept(rounded, {});
+    if (rounded !== current) onAccept(rounded, {}, { isMaskSync: true });
   };
 
   const spacing = EYE_ICON_INSET(!!element.properties.tooltipText);
