@@ -96,13 +96,12 @@ function setCellFill(cell: any, target: string | null): boolean {
 
 /**
  * The table as the SFDT shape tableAppearance reads: each row's header flag
- * and each cell's fill (fills only - borders do not decide banding). The first
- * `headerRows` rows are read as header rows whether flagged or not.
+ * and each cell's fill (fills only - borders do not decide banding).
  */
-function appearanceOf(rows: any[], headerRows = 0) {
+function appearanceOf(rows: any[]) {
   return collectTableAppearance({
-    rows: rows.map((row, i) => ({
-      rowFormat: { isHeader: i < headerRows || !!row?.rowFormat?.isHeader },
+    rows: rows.map((row) => ({
+      rowFormat: { isHeader: !!row?.rowFormat?.isHeader },
       cells: cellsOf(row).map((cell) => {
         const fill = cellFill(cell);
         return {
@@ -131,22 +130,20 @@ function fitsExactly(
  * automatic insert: both fills must recur, so one highlighted row is never a
  * stripe (and a body shorter than two full cycles has none to read).
  *
- * The table is read BEFORE the edit, while it is intact, so the stripe must
- * explain every body row, not just most of them. Robin's fit threshold is
- * looser because it repairs damaged stripes; here it would misread, say, two
- * unflagged navy header rows over a white/gray stripe as a 4-row cycle
- * (navy, navy, white, gray) and paint body rows navy. So leading rows are taken
- * as header one at a time until a stripe fits exactly; a table that never fits
- * (a section-heading row mid-table, say) is left to Syncfusion.
+ * Narrower than Robin, which repairs damaged stripes and so accepts a loose
+ * fit and cycles of up to four fills. Here the table is read BEFORE the edit,
+ * while it is intact, so only an exact two-fill alternation counts: every body
+ * row must carry its fill (a totals row outside the stripe aside). Anything
+ * else is left to Syncfusion - e.g. two unflagged navy rows over a white/gray
+ * stripe (a 4-cycle to Robin), a section-heading row every few rows (a 3-cycle),
+ * or a couple of highlighted rows near the bottom.
  */
 function readStripe(rows: any[]): TableBanding | null {
-  for (let headerRows = 0; rows.length - headerRows >= 4; headerRows++) {
-    const appearance = appearanceOf(rows, headerRows);
-    if (!appearance) return null;
-    const banding = detectTableBanding(appearance, { strict: true });
-    if (banding && fitsExactly(appearance, banding)) return banding;
-  }
-  return null;
+  const appearance = appearanceOf(rows);
+  if (!appearance) return null;
+  const banding = detectTableBanding(appearance, { strict: true });
+  if (!banding || banding.period !== 2) return null;
+  return fitsExactly(appearance, banding) ? banding : null;
 }
 
 /**

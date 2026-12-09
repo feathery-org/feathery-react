@@ -190,8 +190,8 @@ describe('edits at the header and totals rows', () => {
   });
 });
 
-describe('header rows the stripe must not swallow', () => {
-  it('two unflagged navy header rows stay navy (not a 4-row cycle)', () => {
+describe('only an exact two-fill stripe is restriped', () => {
+  it('two unflagged navy rows over the stripe: not a 2-fill stripe, left to Syncfusion', () => {
     open([
       fillRow(NAVY, 'Title', 'x'),
       fillRow(NAVY, 'H', 'x'),
@@ -199,7 +199,18 @@ describe('header rows the stripe must not swallow', () => {
     ]);
     selectCell(ed, 3);
     ed.editor.insertRow(false, 1);
-    expect(rowFills(ed)).toEqual([NAVY, NAVY, ...alternating(7, WHITE, GRAY)]);
+    // Syncfusion's copy; no body row is painted navy.
+    expect(rowFills(ed)).toEqual([
+      NAVY,
+      NAVY,
+      WHITE,
+      GRAY,
+      GRAY,
+      WHITE,
+      GRAY,
+      WHITE,
+      GRAY
+    ]);
   });
 
   it('a row inserted below a flagged header is a striped body row', () => {
@@ -220,7 +231,7 @@ describe('header rows the stripe must not swallow', () => {
     ]);
   });
 
-  it('a section-heading row mid-table keeps its fill; the section below it restripes', () => {
+  it('a section-heading row mid-table: left to Syncfusion', () => {
     open([
       fillRow(NAVY, 'H', 'x'),
       fillRow(WHITE, 'A', 'x'),
@@ -235,7 +246,59 @@ describe('header rows the stripe must not swallow', () => {
       WHITE,
       GRAY,
       NAVY,
-      ...alternating(5, WHITE, GRAY)
+      WHITE,
+      WHITE,
+      GRAY,
+      WHITE,
+      GRAY
+    ]);
+  });
+
+  it('section headings every two rows (an exact 3-cycle): left to Syncfusion', () => {
+    open(
+      [0, 1, 2].flatMap((n) => [
+        fillRow(NAVY, `Section ${n}`, 'x'),
+        fillRow(WHITE, `${n}a`, 'x'),
+        fillRow(GRAY, `${n}b`, 'x')
+      ])
+    );
+    selectCell(ed, 1);
+    ed.editor.insertRow(false, 1);
+    expect(rowFills(ed)).toEqual([
+      NAVY,
+      WHITE,
+      WHITE,
+      GRAY,
+      NAVY,
+      WHITE,
+      GRAY,
+      NAVY,
+      WHITE,
+      GRAY
+    ]);
+  });
+
+  it('two highlighted rows near the bottom: left to Syncfusion', () => {
+    const YELLOW = 'FFFF00';
+    open([
+      fillRow(NAVY, 'H', 'x'),
+      ...alternating(6, WHITE, GRAY).map((f, i) => fillRow(f, `${i}`, 'x')),
+      fillRow(YELLOW, 'Y1', 'x'),
+      fillRow(YELLOW, 'Y2', 'x')
+    ]);
+    selectCell(ed, 2);
+    ed.editor.insertRow(false, 1);
+    expect(rowFills(ed)).toEqual([
+      NAVY,
+      WHITE,
+      GRAY,
+      GRAY,
+      WHITE,
+      GRAY,
+      WHITE,
+      GRAY,
+      YELLOW,
+      YELLOW
     ]);
   });
 });
