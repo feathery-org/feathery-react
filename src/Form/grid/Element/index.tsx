@@ -460,11 +460,13 @@ const Element = ({ node, form }: any) => {
           <Elements.DropdownField
             {...fieldProps}
             fieldVal={fieldVal}
-            onChange={(e: any) => {
+            onChange={(e: any, { isFormReset = false } = {}) => {
               const val = e.target.value;
               const previousVal = fieldVal;
 
-              changeValue(val, el, index);
+              changeValue(val, el, index, {
+                markSetOutsideLogic: !isFormReset
+              });
 
               // Clear related address fields when country changes
               let clearedServarIds: string[] = [];

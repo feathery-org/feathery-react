@@ -42,12 +42,24 @@ const fruitField = fieldElement(
   1
 );
 const dateField = fieldElement('start', 'Start date', 'date_selector', {}, 2);
+const stateField = fieldElement(
+  'state',
+  'State',
+  'gmap_state',
+  { default_country: 'us' },
+  3
+);
 const step = {
-  servar_fields: [amountField, fruitField, dateField],
+  servar_fields: [amountField, fruitField, dateField, stateField],
   buttons: [],
   subgrids: []
 };
-const visiblePositions = { '0': [true], '1': [true], '2': [true] };
+const visiblePositions = {
+  '0': [true],
+  '1': [true],
+  '2': [true],
+  '3': [true]
+};
 
 // Whether a changeValue call marked the field as set outside logic
 const marksOutsideLogic = (call: any[]) => call[3]?.markSetOutsideLogic ?? true;
@@ -113,6 +125,7 @@ describe('writes a field reports to changeValue', () => {
     delete fieldValues.amount;
     delete fieldValues.fruit;
     delete fieldValues.start;
+    delete fieldValues.state;
   });
 
   it('does not count the mask rounding a value logic set as a non-logic write', () => {
@@ -214,5 +227,30 @@ describe('writes a field reports to changeValue', () => {
     );
     expect(typedCalls).toHaveLength(1);
     expect(marksOutsideLogic(typedCalls[0])).toBe(true);
+  });
+
+  it('does not count clearing a state that is not in the country as a non-logic write', () => {
+    fieldValues.state = 'Ontario';
+    const changeValue = jest.fn<boolean, any[]>(() => true);
+
+    renderField(stateField, changeValue);
+
+    expect(changeValue.mock.calls.map((call: any[]) => call[0])).toEqual(['']);
+    expect(marksOf(changeValue)).toEqual([false]);
+  });
+
+  it('counts a state the filler picks as a non-logic write', () => {
+    fieldValues.state = '';
+    const changeValue = jest.fn<boolean, any[]>(() => true);
+    renderField(stateField, changeValue);
+
+    fireEvent.change(screen.getByLabelText('State'), {
+      target: { value: 'California' }
+    });
+
+    expect(changeValue.mock.calls.map((call: any[]) => call[0])).toEqual([
+      'California'
+    ]);
+    expect(marksOf(changeValue)).toEqual([true]);
   });
 });
