@@ -29,6 +29,7 @@ import {
   generateFormDocuments as apiGenerateFormDocuments,
   generateQuikEnvelopes as apiGenerateQuikEnvelopes,
   getApiUrl,
+  getDocusignEnvelope as apiGetDocusignEnvelope,
   getQuikAccountForms as apiGetQuikAccountForms,
   getQuikFormRoles as apiGetQuikFormRoles,
   getQuikForms as apiGetQuikForms,
@@ -1765,24 +1766,10 @@ export default class IntegrationClient {
     });
   }
 
-  getDocusignEnvelope({
-    envelopeId,
-    includeDocuments = true
-  }: GetDocusignEnvelopeParams) {
-    const { userId } = initInfo();
-    const params = encodeGetParams({
-      fuser_key: userId,
-      form_key: this.formKey,
-      docusign_envelope_id: envelopeId,
-      include_documents: includeDocuments
-    });
-    const url = `${API_URL}docusign/envelope/?${params}`;
-    return this._fetch(url, {}, false).then(async (response) => {
-      if (response) {
-        if (response.ok) return await response.json();
-        else throw Error(parseAPIError(await response.json()));
-      }
-    });
+  getDocusignEnvelope(params: GetDocusignEnvelopeParams) {
+    const { userId, sdkKey } = initInfo();
+    // client-utils rejects with DocusignEnvelopeError, which carries DocuSign's errorCode
+    return apiGetDocusignEnvelope(sdkKey, params, this.formKey, userId);
   }
 
   getDocusignBrands() {

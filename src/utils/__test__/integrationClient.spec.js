@@ -2380,6 +2380,35 @@ describe('IntegrationClient', () => {
     });
   });
 
+  describe('getDocusignEnvelope', () => {
+    it("rejects with DocuSign's error code when the lookup fails", async () => {
+      const integrationClient = new IntegrationClient('test_form_key');
+      global.fetch.mockResolvedValue({
+        ok: false,
+        status: 404,
+        text: jest.fn().mockResolvedValue(
+          JSON.stringify([
+            {
+              message: 'Unable to access this envelope',
+              code: 'docusign_lookup_failed',
+              error_code: 'ENVELOPE_DOES_NOT_EXIST'
+            }
+          ])
+        )
+      });
+
+      await expect(
+        integrationClient.getDocusignEnvelope({ envelopeId: 'env-123' })
+      ).rejects.toMatchObject({
+        name: 'DocusignEnvelopeError',
+        message: 'Unable to access this envelope',
+        status: 404,
+        errorCode: 'ENVELOPE_DOES_NOT_EXIST'
+      });
+      expect(requestUrl()).toContain('docusign_envelope_id=env-123');
+    });
+  });
+
   describe('updateDocusignEnvelope', () => {
     it('sends a PUT with the envelope id and status', async () => {
       const formKey = 'test_form_key';
