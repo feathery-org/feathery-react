@@ -32,7 +32,7 @@ describe('Send Email logic action', () => {
     runClientSideLogic(
       { code: 'return await feathery._sendEmail("template-1");' } as any,
       client,
-      [],
+      {},
       internalState[formUuid],
       {},
       getPrivateActions(formUuid)

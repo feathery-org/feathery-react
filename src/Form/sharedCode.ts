@@ -6,7 +6,6 @@
 // in the rule's outer scope, so they see `feathery` and the field globals but
 // not the rule's own variables.
 import { parse as acornParse, Options, Program } from 'acorn';
-import { parse as acornLooseParse } from 'acorn-loose';
 import { SharedCodeInfo } from './definitions';
 
 export interface SharedCodeImport {
@@ -88,12 +87,31 @@ function defaultExportEdits(code: string, node: any): TextEdit[] {
   if (isDeclaration) {
     // An anonymous function or class has nothing left to declare
     if (!declaration.id) return [blankOut(code, node)];
-    return [{ start: node.start, end: declaration.start, text: '' }];
+    const leadingNewlines = code
+      .slice(node.start, declaration.start)
+      .replace(/[^\n]/g, '');
+    return [
+      { start: node.start, end: declaration.start, text: leadingNewlines }
+    ];
   }
-  // Parenthesized so an object literal isn't read as a block
+  // Replace the whole node so outer parens (which Acorn excludes from
+  // declaration.start..declaration.end) don't leave a stray `)` behind, and
+  // terminate with `;` so a `[` or `(` on the next line can't attach to it.
+  const leadingNewlines = code
+    .slice(node.start, declaration.start)
+    .replace(/[^\n]/g, '');
+  const trailingNewlines = code
+    .slice(declaration.end, node.end)
+    .replace(/[^\n]/g, '');
   return [
-    { start: node.start, end: declaration.start, text: ';(' },
-    { start: declaration.end, end: declaration.end, text: ')' }
+    {
+      start: node.start,
+      end: node.end,
+      text: `${leadingNewlines};(${code.slice(
+        declaration.start,
+        declaration.end
+      )});${trailingNewlines}`
+    }
   ];
 }
 
@@ -214,21 +232,20 @@ export function compileSharedCode(
   );
 }
 
-// Rule code runs inside an async function, so top-level return and await are valid
+// Rule code runs inside a non-strict async function, so sloppy-mode syntax,
+// top-level return, and top-level await are all valid.
 function parseRule(code: string): Program | null {
   try {
     return acornParse(code, {
-      ...PARSE_OPTIONS,
+      ecmaVersion: 'latest',
+      sourceType: 'script',
+      allowImportExportEverywhere: true,
       allowReturnOutsideFunction: true,
       allowAwaitOutsideFunction: true
     });
   } catch {
     // Let the rule's own syntax error surface when it runs
-    try {
-      return acornLooseParse(code, { ecmaVersion: 'latest' }) as Program;
-    } catch {
-      return null;
-    }
+    return null;
   }
 }
 
