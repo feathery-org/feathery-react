@@ -341,6 +341,15 @@ export default function DocumentEditorContainer({
     FORCE_DOCUMENT_BINDINGS || syncfusion.bindings === true;
   // The most recent committed document-field values, read at save time.
   const bindingValuesRef = useRef<Record<string, string | null>>({});
+  // The values the bindings reported when this document opened. A binding
+  // still at that value was not edited by the filler, even when its text
+  // differs from the field's value (a decimal binding reads '100.00' as '100').
+  // Kept per opened document, so reattaching the same document keeps it.
+  const documentKey = `${envelope?.id}|${sourceUrl}|${reloadKey}`;
+  const openedBindingsRef = useRef<{
+    documentKey: string;
+    values: Record<string, string | null>;
+  } | null>(null);
   const pendingWritebackRef = useRef<Record<string, any>>({});
 
   const saveEnvelope = useCallback(
@@ -394,9 +403,18 @@ export default function DocumentEditorContainer({
       if (Object.keys(newValues).length) {
         Object.assign(pendingWritebackRef.current, newValues);
         setFieldValues(newValues, true, true);
-        // The filler's own edit, so a field logic set first keeps its
+        // The filler's own edits, so a field logic set first keeps its
         // field-change email
-        markFieldsSetOutsideLogic(Object.keys(newValues));
+        const openedBindings = openedBindingsRef.current?.values;
+        markFieldsSetOutsideLogic(
+          Object.keys(newValues).filter(
+            (name) =>
+              name === savedFileFieldKey ||
+              !openedBindings ||
+              !(name in openedBindings) ||
+              openedBindings[name] !== savedBindings[name]
+          )
+        );
         await client.submitCustom(newValues);
         for (const [name, value] of Object.entries(newValues)) {
           if (pendingWritebackRef.current[name] === value)
@@ -971,6 +989,8 @@ export default function DocumentEditorContainer({
           enabled: bindingsEnabled,
           onFieldValues: (values) => {
             bindingValuesRef.current = values;
+            if (openedBindingsRef.current?.documentKey !== documentKey)
+              openedBindingsRef.current = { documentKey, values };
           }
         }}
         onSave={saveEnvelope}

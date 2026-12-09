@@ -60,7 +60,8 @@ jest.mock('../DocxEditor', () => {
     onTerminalAction,
     onTerminalActionDraft,
     onSaved,
-    onDownloaded
+    onDownloaded,
+    bindings
   }: any) {
     mockHistory = history;
     React.useEffect(() => {
@@ -161,6 +162,13 @@ jest.mock('../DocxEditor', () => {
           onClick: () =>
             onSave(new Blob(['docx']), { bindingValues: { amount: null } })
         }),
+      // What the bindings report when the document opens
+      React.createElement('button', {
+        key: 'report-opened-bindings',
+        'data-testid': 'report-opened-bindings',
+        onClick: () =>
+          bindings?.onFieldValues?.({ amount: '100', approved: 'true' })
+      }),
       // Bindings report text, so an untouched number or checkbox reads back
       // as '100' or 'true'
       onSave &&
@@ -680,6 +688,55 @@ describe('DocumentEditorContainer signing outcomes', () => {
     ]);
     delete fieldValues.amount;
     delete fieldValues.approved;
+    resetFieldValueSources();
+    initState.sdkKey = sdkKey;
+  });
+
+  it('does not count a binding left as the document opened as a non-logic write', async () => {
+    mockSubmitCustom.mockClear();
+    const sdkKey = initState.sdkKey;
+    initState.sdkKey = 'test-key';
+    // The document shows the decimal binding as '100', its own canonical text
+    setFieldValuesByLogic({ amount: '100.00' }, false, true);
+    seed({});
+    const { getByTestId } = mount();
+    await waitFor(() =>
+      expect(getByTestId('save-untouched-bindings')).toBeTruthy()
+    );
+    fireEvent.click(getByTestId('report-opened-bindings'));
+
+    await act(async () => {
+      getByTestId('save-untouched-bindings').click();
+    });
+
+    await waitFor(() =>
+      expect(mockSubmitCustom).toHaveBeenCalledWith({ amount: '100' })
+    );
+    expect(getFieldsSetOnlyByLogic(['amount'])).toEqual(['amount']);
+    delete fieldValues.amount;
+    resetFieldValueSources();
+    initState.sdkKey = sdkKey;
+  });
+
+  it('counts a binding the filler changed since the document opened as a non-logic write', async () => {
+    mockSubmitCustom.mockClear();
+    const sdkKey = initState.sdkKey;
+    initState.sdkKey = 'test-key';
+    setFieldValuesByLogic({ amount: '100' }, false, true);
+    seed({});
+    const { getByTestId } = mount();
+    await waitFor(() => expect(getByTestId('save-blank-number')).toBeTruthy());
+    fireEvent.click(getByTestId('report-opened-bindings'));
+
+    await act(async () => {
+      getByTestId('save-blank-number').click();
+    });
+
+    await waitFor(() =>
+      expect(mockSubmitCustom).toHaveBeenCalledWith({ amount: null })
+    );
+    expect(getFieldsSetOnlyByLogic(['amount'])).toEqual([]);
+    delete fieldValues.amount;
     resetFieldValueSources();
     initState.sdkKey = sdkKey;
   });
