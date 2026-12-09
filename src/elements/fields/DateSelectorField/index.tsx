@@ -8,7 +8,17 @@ import DateSelectorStyles, {
   PORTAL_CONTAINER_CLASS
 } from './styles';
 import { inputBoxAttrs, resetStyles } from '../../styles';
-import { parseISO, add } from 'date-fns';
+import {
+  parseISO,
+  add,
+  addYears,
+  getMonth,
+  getYear,
+  isAfter,
+  isBefore,
+  isSameDay,
+  startOfDay
+} from 'date-fns';
 import useBorder from '../../components/useBorder';
 import {
   featheryDoc,
@@ -17,7 +27,7 @@ import {
   isMobile as _isMobile
 } from '../../../utils/browser';
 import { useCustomDateLocale } from './useDateLocale';
-import { formatDateString } from './utils';
+import { closestDayInMonth, formatDateString } from './utils';
 import DatePicker from 'react-datepicker';
 import { IMask, IMaskInput } from 'react-imask';
 
@@ -97,7 +107,11 @@ function DateSelectorField({
 }: DateSelectorProps) {
   const servarMeta = element.servar.metadata;
 
-  const pickerRef = useRef<any>(undefined);
+  const pickerRef = useRef<DatePicker | null>(null);
+  // The month the open calendar shows. react-datepicker reports every view
+  // change through onMonthChange except the year dropdown, and it opens on the
+  // selected date; null until then.
+  const viewMonthRef = useRef<Date | null>(null);
   const [internalDate, setInternalDate] = useState<InternalDate>(null);
   const translation = element.properties.translate || {};
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -116,6 +130,7 @@ function DateSelectorField({
   // disables mobile devices from focusing inputs through a portal
   // https://github.com/Hacker0x01/react-datepicker/issues/2524
   const handleCalendarOpen = () => {
+    viewMonthRef.current = internalDate;
     featheryDoc().addEventListener('touchstart', stopTouchPropagation, true);
 
     if (isEmbedded && isMobile) {
@@ -222,6 +237,49 @@ function DateSelectorField({
     if (isComplete) onComplete(formatDateString(newDate, servarMeta));
   };
 
+  const maxDate = editMode
+    ? undefined
+    : parseDateConfig(servarMeta.max_date) ??
+      (servarMeta.no_future ? new Date() : undefined);
+  const minDate = editMode
+    ? undefined
+    : parseDateConfig(servarMeta.min_date) ??
+      (servarMeta.no_past ? new Date() : undefined);
+
+  const isInRange = (date: Date) => {
+    const day = startOfDay(date);
+    if (minDate && isBefore(day, startOfDay(minDate))) return false;
+    return !(maxDate && isAfter(day, startOfDay(maxDate)));
+  };
+
+  // Carry the picked day/month into the new year when the year dropdown changes
+  const handleYearChange = (viewDate: Date) => {
+    // Only while the picked month was on screen. Compare the month shown before
+    // the change: a Feb 29 view rolls into March, so viewDate can name the wrong one.
+    const previousView = viewMonthRef.current ?? internalDate;
+    viewMonthRef.current = viewDate;
+    if (!internalDate || !previousView) return;
+    if (getMonth(previousView) !== getMonth(internalDate)) return;
+    const year = getYear(viewDate);
+
+    // addYears clamps Feb 29 to Feb 28; setYear rolls into March
+    const carried = addYears(internalDate, year - getYear(internalDate));
+    if (!isInRange(carried)) return;
+    // A weekend or disabled date moves to the closest allowed day
+    const newDate = closestDayInMonth(
+      carried,
+      (date) => isInRange(date) && filterPassedDate(date)
+    );
+    if (!newDate) return;
+    onDateChange(newDate);
+    viewMonthRef.current = newDate;
+
+    // react-datepicker resets preSelection to viewDate after this callback; re-point it
+    if (!isSameDay(newDate, viewDate)) {
+      setTimeout(() => pickerRef.current?.setPreSelection(newDate));
+    }
+  };
+
   const { borderStyles, customBorder } = useBorder({
     element,
     error: inlineError,
@@ -320,18 +378,10 @@ function DateSelectorField({
           timeIntervals={servarMeta.time_interval || 30}
           dateFormat={dateMask}
           timeFormat={timeMask}
-          maxDate={
-            editMode
-              ? undefined
-              : parseDateConfig(servarMeta.max_date) ??
-                (servarMeta.no_future ? new Date() : undefined)
-          }
-          minDate={
-            editMode
-              ? undefined
-              : parseDateConfig(servarMeta.min_date) ??
-                (servarMeta.no_past ? new Date() : undefined)
-          }
+          maxDate={maxDate}
+          minDate={minDate}
+          onMonthChange={(date) => (viewMonthRef.current = date)}
+          onYearChange={handleYearChange}
           showMonthDropdown
           showYearDropdown
           forceShowMonthNavigation={false}
