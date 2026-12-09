@@ -511,7 +511,7 @@ const Element = ({ node, form }: any) => {
             {...fieldProps}
             fieldVal={fieldVal}
             onChange={(val: any) => {
-              const change = changeValue(val, el, index, false);
+              const change = changeValue(val, el, index, { rerender: false });
               if (change)
                 debouncedOnChange({
                   submitData: autosubmit && val.length === el.servar.max_length
@@ -742,18 +742,13 @@ const Element = ({ node, form }: any) => {
               const isOrWasEmpty = !newVal || !fieldVal;
               const rerender =
                 isOrWasEmpty || (servar.metadata.options ?? []).length > 0;
-              // The mask reformatting a stored value, such as one logic set,
-              // is not the filler's input
-              const markSetOutsideLogic = !isMaskSync;
               // Revalidation updates feedback without reopening native popups.
-              const change = changeValue(
-                val,
-                el,
-                index,
+              const change = changeValue(val, el, index, {
                 rerender,
-                true,
-                markSetOutsideLogic
-              );
+                // The mask reformatting a stored value, such as one logic
+                // set, is not the filler's input
+                markSetOutsideLogic: !isMaskSync
+              });
               if (change) {
                 const submitData =
                   autosubmit && textFieldShouldSubmit(servar, val);

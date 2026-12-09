@@ -2319,9 +2319,7 @@ function Form({
     value: any,
     field: any,
     index: number | null = null,
-    rerender = true,
-    triggerErrors = true,
-    markSetOutsideLogic = true
+    { rerender = true, triggerErrors = true, markSetOutsideLogic = true } = {}
   ) => {
     const updateValues = {};
     let repeatRowOperation;

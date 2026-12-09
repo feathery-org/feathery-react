@@ -47,9 +47,10 @@ const step = {
 };
 const visiblePositions = { '0': [true], '1': [true] };
 
-// Whether each changeValue call marked the field as set outside logic
+// Whether a changeValue call marked the field as set outside logic
+const marksOutsideLogic = (call: any[]) => call[3]?.markSetOutsideLogic ?? true;
 const marksOf = (changeValue: jest.Mock) =>
-  changeValue.mock.calls.map((call: any[]) => call[5] ?? true);
+  changeValue.mock.calls.map(marksOutsideLogic);
 
 const renderField = (node: any, changeValue: jest.Mock) =>
   render(
@@ -130,7 +131,7 @@ describe('text field accepts', () => {
       (call: any[]) => call[0] === '42'
     );
     expect(typedCalls).toHaveLength(1);
-    expect(typedCalls[0][5] ?? true).toBe(true);
+    expect(marksOutsideLogic(typedCalls[0])).toBe(true);
   });
 
   it('counts an autocomplete pick as a non-logic write', () => {
@@ -145,6 +146,6 @@ describe('text field accepts', () => {
       (call: any[]) => call[0] === 'Apple'
     );
     expect(pickedCalls).toHaveLength(1);
-    expect(pickedCalls[0][5] ?? true).toBe(true);
+    expect(marksOutsideLogic(pickedCalls[0])).toBe(true);
   });
 });

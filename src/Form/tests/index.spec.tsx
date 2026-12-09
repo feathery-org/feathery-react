@@ -274,7 +274,9 @@ describe('field value sources', () => {
     const field = { servar: { key: 'country', type: 'text_field' } };
 
     act(() => {
-      GridMod._spies.form.changeValue('CA', field, null, true, true, false);
+      GridMod._spies.form.changeValue('CA', field, null, {
+        markSetOutsideLogic: false
+      });
     });
 
     expect(fieldValues.country).toBe('CA');
