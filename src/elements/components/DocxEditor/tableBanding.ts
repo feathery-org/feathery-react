@@ -40,22 +40,24 @@ const cellsOf = (row: any): any[] =>
 
 /**
  * Rows of a table in order, one group per logical row: a row split across a
- * page break renders as several widgets, and each needs the row's fill.
+ * page break renders as several widgets, and each needs the row's fill. The
+ * pieces are matched by their split chain, not rowIndex: rowIndex counts from
+ * 0 again on every page of a split table.
  */
 function rowGroups(table: any): any[][] {
   const parts: any[] = table?.getSplitWidgets?.() ?? [table];
   const groups: any[][] = [];
-  const byIndex = new Map<number, any[]>();
+  const byFirst = new Map<any, any[]>();
   for (const part of parts) {
     for (const row of part?.childWidgets ?? []) {
       if (!row?.rowFormat) continue;
-      const index = typeof row.rowIndex === 'number' ? row.rowIndex : NaN;
-      const group = Number.isNaN(index) ? undefined : byIndex.get(index);
+      const first = row.getSplitWidgets?.()[0] ?? row;
+      const group = byFirst.get(first);
       if (group) group.push(row);
       else {
         const fresh = [row];
         groups.push(fresh);
-        if (!Number.isNaN(index)) byIndex.set(index, fresh);
+        byFirst.set(first, fresh);
       }
     }
   }
@@ -113,44 +115,70 @@ function appearanceOf(rows: any[]) {
  * automatic insert: both fills must recur, so one highlighted row is never a
  * stripe (and a body shorter than two full cycles has none to read).
  */
-export function readStripe(rows: any[]): TableBanding | null {
+function readStripe(rows: any[]): TableBanding | null {
   const appearance = appearanceOf(rows);
   return appearance ? detectTableBanding(appearance, { strict: true }) : null;
 }
 
 /**
  * Restripe `table` to `banding`, read before the edit from `before` (its rows
- * then). Exported for tests.
+ * then, one per logical row).
+ *
+ * Rows are matched to the pre-edit table by identity, not position, so an edit
+ * at either end cannot shift what counts as header or totals:
+ *   - the stripe starts after the last pre-edit header row still there (or at
+ *     the top if they were all deleted); rows above it, e.g. one inserted above
+ *     the header, are left as they are, as is any `isHeader` row;
+ *   - a totals row outside the stripe (`!tailInBand`) is found by identity, and
+ *     it and anything inserted below it are left as they are.
  */
-export function restripeTable(
+function restripeTable(
   table: any,
   banding: TableBanding,
   before: any[]
 ): boolean {
   const groups = rowGroups(table);
   const existed = new Set(before);
+  const header = new Set(before.slice(0, banding.headerRows));
+  const tail = banding.tailInBand ? undefined : before[before.length - 1];
   const stripe = new Set(banding.cycle);
-  const lastBody = groups.length - 1;
-  let changed = false;
+  let start = 0;
   groups.forEach((group, i) => {
-    const want = bandedShadingForRow(banding, i);
-    if (want === undefined) return;
-    // A last row outside the stripe (a totals row) keeps its own look.
-    if (i === lastBody && !banding.tailInBand && existed.has(group[0])) return;
-    const fresh = !existed.has(group[0]);
+    if (header.has(group[0])) start = i + 1;
+  });
+  let position = banding.headerRows;
+  let changed = false;
+  for (const group of groups.slice(start)) {
+    const first = group[0];
+    if (first === tail) break;
+    if (first?.rowFormat?.isHeader) continue;
+    const want = bandedShadingForRow(banding, position++);
+    if (want === undefined) continue;
+    const fresh = !existed.has(first);
     for (const row of group)
       for (const cell of cellsOf(row))
         if (fresh || stripe.has(cellFill(cell)))
           changed = setCellFill(cell, want) || changed;
-  });
+  }
   return changed;
 }
 
 // --- Edits ------------------------------------------------------------------
 
+/**
+ * The table a row edit will change, found the way Syncfusion's insertRow and
+ * deleteRow find it (getOwnerCell): a selection running from a nested table out
+ * into its outer table edits the outer one.
+ */
 function tableAtSelection(ed: any): any {
-  const cell = ed?.selection?.start?.paragraph?.containerWidget;
-  const table = cell?.ownerTable ?? cell?.ownerRow?.ownerTable;
+  const editorModule = ed?.editorModule;
+  const selection = ed?.selection;
+  if (!selection?.start?.paragraph?.isInsideTable) return null;
+  const cell =
+    typeof editorModule?.getOwnerCell === 'function'
+      ? editorModule.getOwnerCell(selection.isForward)
+      : selection.start.paragraph.associatedCell;
+  const table = (cell?.getSplitWidgets?.()[0] ?? cell)?.ownerTable;
   return table ? rootOf(table) : null;
 }
 

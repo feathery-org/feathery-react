@@ -151,6 +151,101 @@ describe('white/gray rows with a Total row', () => {
   });
 });
 
+describe('edits at the header and totals rows', () => {
+  it('deleting the header row keeps the body stripe in step', () => {
+    open([
+      fillRow(NAVY, 'H', 'x'),
+      ...alternating(4, WHITE, GRAY).map((f, i) => fillRow(f, `${i}`, 'x'))
+    ]);
+    selectCell(ed, 0);
+    ed.editor.deleteRow();
+    expect(rowFills(ed)).toEqual(alternating(4, WHITE, GRAY));
+  });
+
+  it('a row inserted above the header leaves the header and body alone', () => {
+    open([
+      fillRow(NAVY, 'H', 'x'),
+      ...alternating(4, WHITE, GRAY).map((f, i) => fillRow(f, `${i}`, 'x'))
+    ]);
+    selectCell(ed, 0);
+    ed.editor.insertRow(true, 1);
+    expect(rowFills(ed)).toEqual([NAVY, NAVY, ...alternating(4, WHITE, GRAY)]);
+  });
+
+  it('a gray totals row out of step keeps its fill when a row goes below it', () => {
+    // Body W G W G, then a gray Total where the stripe would put white.
+    open([
+      fillRow(NAVY, 'H', 'x'),
+      ...alternating(4, WHITE, GRAY).map((f, i) => fillRow(f, `${i}`, 'x')),
+      fillRow(GRAY, 'Total', 'x')
+    ]);
+    selectCell(ed, 5);
+    ed.editor.insertRow(false, 1);
+    expect(rowFills(ed)).toEqual([
+      NAVY,
+      ...alternating(4, WHITE, GRAY),
+      GRAY,
+      GRAY
+    ]);
+  });
+});
+
+describe('a selection from a nested table into its outer table', () => {
+  it('restripes the outer table, the one Syncfusion edits', () => {
+    const nested = {
+      tableFormat: {},
+      rows: [fillRow(undefined, 'n1'), fillRow(undefined, 'n2')]
+    };
+    const withNested = {
+      ...filled('A', WHITE),
+      blocks: [nested, para(textRun('A'))]
+    };
+    open([
+      fillRow(NAVY, 'H', 'x'),
+      row(withNested, filled('1', WHITE)),
+      fillRow(GRAY, 'B', 'x'),
+      fillRow(WHITE, 'C', 'x'),
+      fillRow(GRAY, 'D', 'x')
+    ]);
+    // From the nested table's first cell out to the outer row of 'C'.
+    ed.selection.select('0;1;1;0;0;0;0;0;0', '0;1;3;0;0;0');
+    ed.editor.insertRow(false, 1);
+    expect(rowFills(ed)).toEqual([NAVY, ...alternating(5, WHITE, GRAY)]);
+  });
+});
+
+describe('a table split across pages', () => {
+  it('restripes rows on every page, keeping the Total row', () => {
+    // Tall rows, so the table runs over several pages without text metrics.
+    const tall = (r: any) => ({
+      ...r,
+      rowFormat: { height: 100, heightType: 'Exactly' }
+    });
+    const body = 20;
+    open(
+      [
+        fillRow(NAVY, 'H', 'x'),
+        ...alternating(body, WHITE, GRAY).map((f, i) =>
+          fillRow(f, `${i}`, 'x')
+        ),
+        fillRow(TOTAL, 'Total', 'x')
+      ].map(tall)
+    );
+    selectCell(ed, 2);
+    const table = ed.selection.start.paragraph.associatedCell.ownerTable;
+    const pages = table.getSplitWidgets();
+    expect(pages.length).toBeGreaterThan(1);
+    // The premise of the bug: rowIndex restarts on each page.
+    expect(pages[1].childWidgets[0].rowIndex).toBe(0);
+    ed.editor.insertRow(false, 1);
+    expect(rowFills(ed)).toEqual([
+      NAVY,
+      ...alternating(body + 1, WHITE, GRAY),
+      TOTAL
+    ]);
+  });
+});
+
 describe('Hilb shape: unfilled/gray rows under a navy header', () => {
   it('restripes a long table', () => {
     open([
