@@ -1,11 +1,12 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import Element from '.';
 import { preloadStepFields } from '../../../elements/fields';
 import { featheryWindow } from '../../../utils/browser';
 import { fieldValues, initState } from '../../../utils/init';
 
-const textFieldElement = (
+const fieldElement = (
   key: string,
   label: string,
   type: string,
@@ -26,26 +27,27 @@ const textFieldElement = (
   servar: { key, name: label, type, required: false, repeated: false, metadata }
 });
 
-const amountField = textFieldElement(
+const amountField = fieldElement(
   'amount',
   'Amount',
   'integer_field',
   { decimal_places: 2 },
   0
 );
-const fruitField = textFieldElement(
+const fruitField = fieldElement(
   'fruit',
   'Fruit',
   'text_field',
   { options: ['Apple', 'Banana'] },
   1
 );
+const dateField = fieldElement('start', 'Start date', 'date_selector', {}, 2);
 const step = {
-  servar_fields: [amountField, fruitField],
+  servar_fields: [amountField, fruitField, dateField],
   buttons: [],
   subgrids: []
 };
-const visiblePositions = { '0': [true], '1': [true] };
+const visiblePositions = { '0': [true], '1': [true], '2': [true] };
 
 // Whether a changeValue call marked the field as set outside logic
 const marksOutsideLogic = (call: any[]) => call[3]?.markSetOutsideLogic ?? true;
@@ -79,7 +81,7 @@ const FieldHost = ({
 const renderField = (node: any, changeValue: jest.Mock) =>
   render(<FieldHost node={node} changeValue={changeValue} />);
 
-describe('text field accepts', () => {
+describe('writes a field reports to changeValue', () => {
   const originalSdkKey = initState.sdkKey;
   const originalResizeObserver = global.ResizeObserver;
 
@@ -110,6 +112,7 @@ describe('text field accepts', () => {
     initState.sdkKey = originalSdkKey;
     delete fieldValues.amount;
     delete fieldValues.fruit;
+    delete fieldValues.start;
   });
 
   it('does not count the mask rounding a value logic set as a non-logic write', () => {
@@ -178,5 +181,38 @@ describe('text field accepts', () => {
     );
     expect(pickedCalls).toHaveLength(1);
     expect(marksOutsideLogic(pickedCalls[0])).toBe(true);
+  });
+
+  it('does not count closing a date calendar without an edit as a non-logic write', async () => {
+    fieldValues.start = '2024-05-01';
+    const changeValue = jest.fn<boolean, any[]>(() => true);
+    renderField(dateField, changeValue);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('textbox'));
+    await user.tab();
+
+    expect(changeValue).toHaveBeenCalled();
+    expect(marksOf(changeValue)).toEqual(
+      changeValue.mock.calls.map(() => false)
+    );
+  });
+
+  it('counts a date the filler types as a non-logic write', async () => {
+    fieldValues.start = '';
+    const changeValue = jest.fn<boolean, any[]>(() => true);
+    renderField(dateField, changeValue);
+    const user = userEvent.setup();
+
+    const input = screen.getByRole('textbox');
+    await user.click(input);
+    await user.type(input, '05/02/2024');
+    await user.tab();
+
+    const typedCalls = changeValue.mock.calls.filter((call: any[]) =>
+      String(call[0]).startsWith('2024-05-02')
+    );
+    expect(typedCalls).toHaveLength(1);
+    expect(marksOutsideLogic(typedCalls[0])).toBe(true);
   });
 });

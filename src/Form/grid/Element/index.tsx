@@ -319,8 +319,11 @@ const Element = ({ node, form }: any) => {
           <Elements.DateSelectorField
             {...fieldProps}
             value={fieldVal}
-            onComplete={(val: any) => {
-              const change = changeValue(val, el, index);
+            onComplete={(val: any, { isEdited }: { isEdited: boolean }) => {
+              // Closing the calendar without an edit is not the filler's input
+              const change = changeValue(val, el, index, {
+                markSetOutsideLogic: isEdited
+              });
               if (change) onChange();
             }}
             setRef={(ref: any) => {
