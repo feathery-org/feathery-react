@@ -317,7 +317,8 @@ export default function DocumentEditorContainer({
   // The loaded editor is authoritative. If a generate action contains several
   // documents, the envelope actually displayed here wins over the action's
   // first-document loading default.
-  const activeDocumentId = envelope?.document ?? documentId;
+  const activeDocumentId =
+    envelope?.source_document ?? envelope?.document ?? documentId;
   // Signed envelopes are always read-only. Otherwise the Generate Documents
   // action that targets this container owns editability via
   // `editor_read_only` (default: editable).

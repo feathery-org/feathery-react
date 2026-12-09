@@ -1664,18 +1664,32 @@ export default class FeatheryClient extends IntegrationClient {
     hubAssociation?: HubAssociation;
   }) {
     const { userId, sdkKey } = initInfo();
-    const payload = await apiGenerateFormDocuments({
-      sdkKey,
-      formId: this.formKey,
-      documentIds,
-      userId,
-      envelopeAction: 'fill',
-      mergeDocuments: merge,
-      repeatable,
-      mergedFileName,
-      hubAssociation
-    });
-    if (payload.status === 'error') throw Error(payload.message);
+    const payload = this.draft
+      ? await this.generateEnvelopesForEditor({
+          documentIds,
+          signers: [],
+          repeatable,
+          runAsync: true,
+          toolbarActions: [],
+          mergeDocs: merge,
+          mergedFileName,
+          openInEditor: false,
+          envelopeAction: 'fill',
+          hubAssociation
+        })
+      : await apiGenerateFormDocuments({
+          sdkKey,
+          formId: this.formKey,
+          documentIds,
+          userId,
+          envelopeAction: 'fill',
+          mergeDocuments: merge,
+          repeatable,
+          mergedFileName,
+          hubAssociation
+        });
+    if (!payload || payload.status === 'error')
+      throw Error(payload?.message || 'Document generation failed');
 
     const files = payload?.files;
     if (download) await downloadAllFileUrls(files, zipName);
