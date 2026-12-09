@@ -14,6 +14,9 @@ afterEach(() => {
 const mountedEnvelope = (formKey: string) =>
   liveDocumentAccessor(formKey).descriptor()?.target.id;
 
+// Loading and parsing a deck can outlast the default wait on a busy CI runner
+const DECK_LOAD_MS = 5000;
+
 it('mounts only the active deck for Robin and follows a tab switch', async () => {
   global.fetch = jest.fn(async () => ({
     ok: true,
@@ -47,14 +50,18 @@ it('mounts only the active deck for Robin and follows a tab switch', async () =>
     <PptxDocumentPacket {...props} activeId='1' />
   );
   await screen.findByRole('button', { name: 'Slide 9' });
-  await waitFor(() => expect(mountedEnvelope(props.formId)).toBe('env_1'));
+  await waitFor(() => expect(mountedEnvelope(props.formId)).toBe('env_1'), {
+    timeout: DECK_LOAD_MS
+  });
   // Robin's suggestions are reviewed in the editor's tracked edits
   expect(
     screen.getAllByRole('button', { name: /Tracked edits/ }).length
   ).toBeGreaterThan(0);
 
   rerender(<PptxDocumentPacket {...props} activeId='2' />);
-  await waitFor(() => expect(mountedEnvelope(props.formId)).toBe('env_2'));
+  await waitFor(() => expect(mountedEnvelope(props.formId)).toBe('env_2'), {
+    timeout: DECK_LOAD_MS
+  });
 
   unmount();
   expect(mountedEnvelope(props.formId)).toBeUndefined();

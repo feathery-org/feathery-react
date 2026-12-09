@@ -455,6 +455,7 @@ jest.mock('../../utils/featheryClient', () => {
     };
 
     submitStep = submitStepSpy;
+    submitCustom = jest.fn();
     registerEvent = registerEventSpy;
     runAIExtraction = jest.fn();
     forwardInboxEmail = jest.fn();

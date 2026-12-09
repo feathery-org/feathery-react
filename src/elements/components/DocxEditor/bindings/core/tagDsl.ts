@@ -404,6 +404,9 @@ export function parseTag(tag: unknown): Definition | null {
   };
 }
 
+/** A content control's title is its tag cut to this many characters (all 84 flagship controls) */
+export const TITLE_CAP = 60;
+
 /**
  * Canonical serialization: key order is fixed and default-valued keys are
  * omitted, so semantically equal definitions produce byte-identical tags.

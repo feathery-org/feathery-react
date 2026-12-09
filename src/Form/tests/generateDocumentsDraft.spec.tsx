@@ -1,4 +1,4 @@
-import { BrowserMod, GridMod } from './testMocks';
+import { BrowserMod, ClientMod, GridMod } from './testMocks';
 import {
   act,
   cleanup,
@@ -87,6 +87,60 @@ it('clears only the former container when generation falls back to PDF overlay',
       detail: { containerId: 'old-container', documents: [], envelopes: [] }
     })
   );
+});
+
+it('submits upload sources before a container action generates', async () => {
+  // A container can't render an upload, so the server falls back to the
+  // overlay and reads the upload saved on the server.
+  const upload = { id: 'f1', key: 'upload', type: 'file_upload' };
+  ClientMod._spies.state.steps = [
+    {
+      key: 'step-1',
+      id: 's1',
+      servar_fields: [{ servar: upload, properties: {} }],
+      buttons: [],
+      next_conditions: []
+    }
+  ];
+  const id = 'container-upload';
+  try {
+    render(<JSForm formId='f1' _internalId={id} />);
+    await screen.findByTestId('btn');
+    const state = (setFormInternalState as jest.Mock).mock.calls.find(
+      ([formId, values]) => formId === id && values.generateEnvelopeFlow
+    )[1];
+    state.client.submitFiles = jest.fn().mockResolvedValue(undefined);
+    state.client.generateEnvelopes = jest.fn().mockResolvedValue({
+      editor_mode: 'overlay',
+      documents: [],
+      envelopes: [],
+      expires_at: '2999-01-01T00:00:00Z'
+    });
+    GridMod._spies.actions = [
+      {
+        type: ACTION_GENERATE_ENVELOPES,
+        envelope_action: 'open_in_editor',
+        editor_mode: 'container-abc',
+        documents: ['a', { kind: 'file_upload', field_id: 'f1' }]
+      }
+    ];
+    fireEvent.click(screen.getByTestId('btn'));
+
+    await waitFor(() =>
+      expect(state.client.generateEnvelopes).toHaveBeenCalled()
+    );
+    expect(state.client.submitFiles).toHaveBeenCalledWith([
+      expect.objectContaining({
+        servar: expect.objectContaining({ key: 'upload' }),
+        stepKey: 'step-1'
+      })
+    ]);
+    expect(state.client.submitFiles.mock.invocationCallOrder[0]).toBeLessThan(
+      state.client.generateEnvelopes.mock.invocationCallOrder[0]
+    );
+  } finally {
+    ClientMod._spies.state.steps = null;
+  }
 });
 
 it('sends the clicked button as the source element', async () => {

@@ -297,6 +297,7 @@ import { useAIExtractionToast } from './components/ActionToast/useAIExtractionTo
 import { useEnvelopeGenerationToast } from './components/ActionToast/useEnvelopeGenerationToast';
 import { useTrackUserInteraction } from './hooks/useTrackUserInteraction';
 import { confirmLeavingUnsavedWork } from '../utils/unsavedWork';
+import { markFieldsSetOutsideLogic } from '../utils/fieldValueSources';
 import {
   STEP_EVENT_BACK,
   STEP_EVENT_LOAD,
@@ -641,8 +642,6 @@ function Form({
   // Force-submit the file upload fields a Generate Documents action includes,
   // regardless of the button's submit toggle, so the backend has the files.
   const submitDocumentSourceFiles = async (action: Record<string, any>) => {
-    // A container rejects upload sources, so there's nothing to send.
-    if (editorContainerId(action)) return;
     const fileEntries = documentSourceUploadFields(action.documents, steps).map(
       ({ servar, step }) => fileSubmitEntry(servar, step)
     );
@@ -1253,8 +1252,21 @@ function Form({
   // debounced render for hideIf dependencies (perf), and validation if auto-validate is enabled.
   const updateFieldValues = (
     newFieldValues: any,
-    { rerender = true, clearErrors = true, triggerErrors = true } = {}
+    {
+      rerender = true,
+      clearErrors = true,
+      triggerErrors = true,
+      markSetOutsideLogic = true
+    } = {}
   ) => {
+    // Logic sets values through the Field API and setFieldValuesByLogic. A key
+    // written here counts as set outside logic and keeps its field-change
+    // email: the filler's input, element actions, initial values and URL
+    // parameters, and document, extraction and agent results, even when a
+    // rule started them. The form's own resets opt out: they are neither the
+    // filler's nor logic's
+    if (markSetOutsideLogic)
+      markFieldsSetOutsideLogic(Object.keys(newFieldValues));
     if (clearErrors) clearBrowserErrors(formRef);
     newFieldValues = normalizeAsciiFieldValues(
       newFieldValues,
@@ -2062,7 +2074,9 @@ function Form({
         }
       });
       if (Object.keys(newFieldVals).length) {
-        updateFieldValues(newFieldVals);
+        // The form's own reset, not the filler's input, so a field logic set
+        // that shows again and is set by logic again still skips its email
+        updateFieldValues(newFieldVals, { markSetOutsideLogic: false });
         client.submitCustom(newFieldVals);
       }
     }
@@ -2305,8 +2319,7 @@ function Form({
     value: any,
     field: any,
     index: number | null = null,
-    rerender = true,
-    triggerErrors = true
+    { rerender = true, triggerErrors = true, markSetOutsideLogic = true } = {}
   ) => {
     const updateValues = {};
     let repeatRowOperation;
@@ -2354,7 +2367,11 @@ function Form({
         ? value
         : justInsert(fieldValues[servar.key] || [], value, index, field);
 
-    const change = updateFieldValues(updateValues, { rerender, triggerErrors });
+    const change = updateFieldValues(updateValues, {
+      rerender,
+      triggerErrors,
+      markSetOutsideLogic
+    });
     if (repeatRowOperation === 'add' && repeatContainer)
       addRepeatedRow(repeatContainer);
     return change;

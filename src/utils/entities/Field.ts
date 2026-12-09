@@ -24,6 +24,7 @@ import {
 } from '../logic';
 import { dataURLToFile, isBase64Image } from '../image';
 import internalState from '../internalState';
+import { markFieldsSetByLogic } from '../fieldValueSources';
 
 /**
  * Represents a field in a form.  Part of the SDK coding model.
@@ -62,6 +63,8 @@ export default class Field {
   }
 
   _runFieldUpdate() {
+    // The Field API is how logic rules and host code write values
+    markFieldsSetByLogic([this._fieldKey]);
     debouncedFormRerender();
     const source = internalState[this._formUuid]?.steps
       ? this._getSourceField()

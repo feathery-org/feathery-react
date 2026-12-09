@@ -930,6 +930,35 @@ export function installExportContentControlRecovery(editor: LiveEditor): void {
   };
 }
 
+const ROW_HEIGHT_KEPT_INSTALLED = '__robinRowHeightKept';
+
+// Vendored override, 34.1.31: setting heightType resets the row height, so a type-only write or its undo loses it
+export function installRowHeightKeptOnTypeChange(editor: LiveEditor): void {
+  const module: any = (editor as any).editorModule;
+  if (!module || typeof module.applyRowPropertyValue !== 'function') return;
+  if (module[ROW_HEIGHT_KEPT_INSTALLED]) return;
+  module[ROW_HEIGHT_KEPT_INSTALLED] = true;
+  const original = module.applyRowPropertyValue.bind(module);
+  module.applyRowPropertyValue = (
+    selection: any,
+    property: any,
+    value: any,
+    row: any
+  ): any => {
+    const format = row?.rowFormat;
+    const height = format?.height;
+    const out = original(selection, property, value, row);
+    if (
+      property === 'heightType' &&
+      (format?.heightType === 'AtLeast' || format?.heightType === 'Exactly') &&
+      height > 0 &&
+      format.height !== height
+    )
+      format.height = height;
+    return out;
+  };
+}
+
 const PASTE_ICON_RESET_INSTALLED = '__robinPasteIconReset';
 
 // Vendored override, 34.1.31: open keeps lastElementForPasteIcon, and the next contents rebuild reads its destroyed line
