@@ -303,6 +303,60 @@ describe('only an exact two-fill stripe is restriped', () => {
   });
 });
 
+describe('left alone', () => {
+  const striped = () => [
+    fillRow(NAVY, 'H', 'x'),
+    ...alternating(4, WHITE, GRAY).map((f, i) => fillRow(f, `${i}`, 'x'))
+  ];
+
+  it('while track changes is on (fills are not tracked)', () => {
+    open(striped());
+    ed.enableTrackChanges = true;
+    try {
+      selectCell(ed, 2);
+      ed.editor.insertRow(false, 1);
+      expect(rowFills(ed)).toEqual([NAVY, WHITE, GRAY, GRAY, WHITE, GRAY]);
+    } finally {
+      ed.enableTrackChanges = false;
+    }
+  });
+
+  it('a table with a vertically merged cell', () => {
+    const rows: any[] = striped();
+    rows[1] = {
+      ...rows[1],
+      cells: [
+        {
+          ...rows[1].cells[0],
+          cellFormat: { ...rows[1].cells[0].cellFormat, rowSpan: 2 }
+        },
+        rows[1].cells[1]
+      ]
+    };
+    rows[2] = { ...rows[2], cells: [rows[2].cells[1]] };
+    open(rows);
+    selectCell(ed, 3);
+    ed.editor.insertRow(false, 1);
+    expect(rowFills(ed).slice(3)).toEqual([WHITE, WHITE, GRAY]);
+  });
+});
+
+it('a flagged row in the middle of the body counts as a body row', () => {
+  const flag = (r: any) => ({ ...r, rowFormat: { isHeader: true } });
+  open([
+    flag(fillRow(NAVY, 'H', 'x')),
+    fillRow(WHITE, 'A', 'x'),
+    fillRow(GRAY, 'B', 'x'),
+    flag(fillRow(WHITE, 'C', 'x')),
+    fillRow(GRAY, 'D', 'x'),
+    fillRow(WHITE, 'E', 'x'),
+    fillRow(GRAY, 'F', 'x')
+  ]);
+  selectCell(ed, 1);
+  ed.editor.insertRow(false, 1);
+  expect(rowFills(ed)).toEqual([NAVY, ...alternating(7, WHITE, GRAY)]);
+});
+
 describe('a selection from a nested table into its outer table', () => {
   it('restripes the outer table, the one Syncfusion edits', () => {
     const nested = {

@@ -4,24 +4,26 @@
 // Syncfusion's insertRow copies the cell formats of the row it inserts from, so
 // a new row repeats its neighbor's fill and every row below it is out of step;
 // deleting a row leaves the same mismatch. Robin already restripes after its own
-// row edits (finalizers/appearance.ts); this applies the same banding rules from
-// tableAppearance.ts to edits made by hand:
+// row edits (finalizers/appearance.ts); this reads the stripe with the same
+// tableAppearance.ts rules for edits made by hand, but only touches a table
+// that is a clean two-fill stripe under its header, with an optional totals row:
 //
 //   - the stripe is read from the table's cell fills BEFORE the edit, while it
-//     is still intact, with detectTableBanding (header rows inferred, a cycle of
-//     fills, strict so one highlighted row is not mistaken for a stripe);
-//   - after the edit, body rows take the fill bandedShadingForRow gives their
-//     position. Only cells already wearing a stripe fill (and new rows) change:
-//     a header, a totals row outside the stripe, or any custom fill keeps its
-//     own look.
+//     is still intact (detectTableBanding, strict, period 2, and every body row
+//     must match it exactly - see readStripe);
+//   - after the edit, every body row takes the stripe fill for its position.
+//     The header rows and a totals row outside the stripe keep their own look;
+//     a table that is anything else (custom fills, merged rows, more than two
+//     fills) is left to Syncfusion.
 //
 // It runs inside the edit, just before the table is laid out again, so the
-// layout and the undo/redo history both see the final fills.
+// layout and the undo/redo history both see the final fills. It does nothing
+// while track changes is on: fills are not tracked, so rejecting a tracked row
+// insert would leave the restriped fills on the rows below.
 //
 // A new column needs nothing here: tableColumnInsertFix gives each new cell
 // its row's fill.
 import {
-  bandedShadingForRow,
   collectTableAppearance,
   detectTableBanding,
   rowShadings,
@@ -139,6 +141,11 @@ function fitsExactly(
  * or a couple of highlighted rows near the bottom.
  */
 function readStripe(rows: any[]): TableBanding | null {
+  // A vertically merged cell sits in two bands at once: not a clean stripe.
+  const merged = rows.some((row) =>
+    cellsOf(row).some((cell) => (cell?.cellFormat?.rowSpan ?? 1) > 1)
+  );
+  if (merged) return null;
   const appearance = appearanceOf(rows);
   if (!appearance) return null;
   const banding = detectTableBanding(appearance, { strict: true });
@@ -154,8 +161,9 @@ function readStripe(rows: any[]): TableBanding | null {
  * at either end cannot shift what counts as header or totals:
  *   - the stripe starts after the last pre-edit header row still there (or at
  *     the top if they were all deleted); rows above it, e.g. one inserted above
- *     the header, are left as they are, as is any `isHeader` row that was
- *     there before (a new row that copied the flag is a body row);
+ *     the header, are left as they are. Below it every row is a body row - one
+ *     inserted under a flagged header copies the flag from Syncfusion, and it
+ *     is cleared, so the row does not repeat as a header on every page;
  *   - a totals row outside the stripe (`!tailInBand`) is found by identity, and
  *     it and anything inserted below it are left as they are.
  */
@@ -168,32 +176,24 @@ function restripeTable(
   const existed = new Set(before);
   const header = new Set(before.slice(0, banding.headerRows));
   const tail = banding.tailInBand ? undefined : before[before.length - 1];
-  const stripe = new Set(banding.cycle);
   let start = 0;
   groups.forEach((group, i) => {
     if (header.has(group[0])) start = i + 1;
   });
-  let position = banding.headerRows;
+  let position = 0;
   let changed = false;
   for (const group of groups.slice(start)) {
     const first = group[0];
     if (first === tail) break;
-    const fresh = !existed.has(first);
-    if (!fresh && first?.rowFormat?.isHeader) continue;
-    const want = bandedShadingForRow(banding, position++);
-    if (want === undefined) continue;
-    // A row inserted below a flagged header inherits its isHeader flag from
-    // Syncfusion; in the body it is a body row, not one more repeating header.
-    if (fresh)
-      for (const row of group)
-        if (row?.rowFormat?.isHeader) {
-          row.rowFormat.isHeader = false;
-          changed = true;
-        }
-    for (const row of group)
+    const want = banding.cycle[position++ % banding.period];
+    for (const row of group) {
+      if (!existed.has(first) && row?.rowFormat?.isHeader) {
+        row.rowFormat.isHeader = false;
+        changed = true;
+      }
       for (const cell of cellsOf(row))
-        if (fresh || stripe.has(cellFill(cell)))
-          changed = setCellFill(cell, want) || changed;
+        changed = setCellFill(cell, want) || changed;
+    }
   }
   return changed;
 }
@@ -221,6 +221,18 @@ interface PendingEdit {
   table: any;
   rows: any[];
   banding: TableBanding;
+}
+
+/** The table about to be edited and its stripe, or null to leave it alone. */
+function pendingEdit(ed: any): PendingEdit | null {
+  try {
+    const table = tableAtSelection(ed);
+    const rows = table ? rowGroups(table).map((group) => group[0]) : [];
+    const banding = rows.length ? readStripe(rows) : null;
+    return banding ? { table, rows, banding } : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -264,16 +276,9 @@ export function installTableBanding(ed: any) {
     editorModule[name] = function (...args: unknown[]) {
       hookLayout();
       const outer = pending;
-      let next: PendingEdit | null = null;
-      try {
-        const table = tableAtSelection(ed);
-        const rows = table ? rowGroups(table).map((group) => group[0]) : [];
-        const banding = rows.length ? readStripe(rows) : null;
-        if (banding) next = { table, rows, banding };
-      } catch {
-        next = null;
-      }
-      pending = next;
+      // Fills are not tracked: with track changes on, rejecting the row edit
+      // would leave restriped fills behind, so the edit is left as it is.
+      pending = ed.enableTrackChanges ? null : pendingEdit(ed);
       try {
         return original.apply(this, args);
       } finally {
