@@ -4,6 +4,7 @@ import { themeFonts } from '../model/theme';
 import { resolveListProps } from '../model/resolve';
 import type { Deck } from '../model/types';
 import { embeddedFontFamily, loadEmbeddedFonts } from './embeddedFonts';
+import { applyCspNonce } from '../../../../../utils/csp';
 
 // A trailing weight word is a style, not part of the family name: Google serves
 // one family with a weight axis (e.g. "DM Sans Medium" = DM Sans @ 500).
@@ -246,7 +247,7 @@ export async function ensureDeckFontsLoaded(deck: Deck): Promise<void> {
       )
         continue;
       for (const italic of [false, true]) {
-        const link = doc.createElement('link');
+        const link = applyCspNonce(doc.createElement('link'));
         link.rel = 'stylesheet';
         link.href = googleFontHref(family, missing, italic);
         link.dataset.pptxFont = family;

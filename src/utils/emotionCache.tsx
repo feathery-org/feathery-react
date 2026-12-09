@@ -1,9 +1,11 @@
-import { PropsWithChildren } from 'react';
+import { PropsWithChildren, useSyncExternalStore } from 'react';
 import createCache, { EmotionCache } from '@emotion/cache';
 import { CacheProvider } from '@emotion/react';
 import { featheryDoc, runningInClient } from './browser';
+import { getCspNonce, subscribeCspNonce } from './csp';
 
 let cache: EmotionCache | undefined;
+let cacheNonce = '';
 
 // Emotion-generated rules and user CSS class selectors (e.g.
 // `.feathery-table-cell`) have equal specificity, so whichever stylesheet
@@ -13,8 +15,12 @@ let cache: EmotionCache | undefined;
 // CSS resets on host pages still lose to the class-level default styles.
 //
 // Only called in the browser — see FeatheryCacheProvider.
+//
+// Rebuilt if the nonce changes, so a Form rendered before init() picks it up
+// on its next render instead of staying blocked.
 function getFeatheryCache(): EmotionCache {
-  if (!cache) {
+  const nonce = getCspNonce();
+  if (!cache || cacheNonce !== nonce) {
     const doc = featheryDoc();
     let insertionPoint: HTMLElement | undefined =
       doc.querySelector('meta[name="feathery-emotion-insertion-point"]') ??
@@ -24,7 +30,12 @@ function getFeatheryCache(): EmotionCache {
       insertionPoint.setAttribute('name', 'feathery-emotion-insertion-point');
       doc.head.insertBefore(insertionPoint, doc.head.firstChild);
     }
-    cache = createCache({ key: 'feathery', insertionPoint });
+    cache = createCache({
+      key: 'feathery',
+      insertionPoint,
+      nonce: nonce || undefined
+    });
+    cacheNonce = nonce;
   }
   return cache;
 }
@@ -37,6 +48,8 @@ export function FeatheryCacheProvider({
   // a module-level singleton cache would mark styles as inserted after the
   // first request and stop emitting them. Stylesheet ordering only matters in
   // the browser anyway.
+  // Subscribed so a Form rendered before init() re-renders with a nonced cache
+  useSyncExternalStore(subscribeCspNonce, getCspNonce, getCspNonce);
   if (!runningInClient()) return <>{children}</>;
   return <CacheProvider value={getFeatheryCache()}>{children}</CacheProvider>;
 }

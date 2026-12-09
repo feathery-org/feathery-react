@@ -589,9 +589,10 @@ describe('IntegrationClient', () => {
       for (const envelopeAction of ['open_in_editor', 'sign']) {
         signers[1].email =
           envelopeAction === 'sign' ? 'mary@example.com' : 'shared@example.com';
-        global.fetch.mockResolvedValue({
+        global.fetch.mockImplementation(async (_url, options) => ({
           ok: true,
           json: jest.fn().mockResolvedValue({
+            generation_id: JSON.parse(options.body).generation_id,
             documents: [
               { envelope_id: 'agreement-copy' },
               { envelope_id: 'internal-copy' }
@@ -604,7 +605,7 @@ describe('IntegrationClient', () => {
               }
             ]
           })
-        });
+        }));
         await client.generateEnvelopes({
           documents: [
             {
@@ -616,6 +617,10 @@ describe('IntegrationClient', () => {
             'aaf'
           ],
           repeatable: true,
+          merge_groups: [['aaf']],
+          cc_recipients: [
+            { email: 'cc@example.com', excluded_packets: ['advisory'] }
+          ],
           draft: envelopeAction === 'sign',
           sign_method: 'docusign',
           envelope_action: envelopeAction,
@@ -647,6 +652,17 @@ describe('IntegrationClient', () => {
               excluded_envelope_ids: ['internal-copy']
             }
           ]);
+        expect(body.merge_groups).toEqual([['aaf']]);
+        // Review and the direct-send preflight both need the scoped ID.
+        expect(body.generation_id).toMatch(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+        );
+        expect(body.cc_recipients[0].excluded_packets).toEqual(['advisory']);
+        if (envelopeAction === 'sign') {
+          expect(
+            JSON.parse(calls[calls.length - 1][1].body).cc_recipients
+          ).toEqual([{ email: 'cc@example.com' }]);
+        }
         expect(body.repeatable).toBe(true);
         if (envelopeAction === 'sign') {
           expect(body).not.toHaveProperty('draft');
@@ -814,7 +830,7 @@ describe('IntegrationClient', () => {
             repeatable: true
           }),
           cache: 'no-store',
-          keepalive: true
+          keepalive: false
         }
       );
       expect(result).toEqual(documentsPayload);
@@ -1564,7 +1580,7 @@ describe('IntegrationClient', () => {
             run_async: false
           }),
           cache: 'no-store',
-          keepalive: true
+          keepalive: false
         }
       );
       expect(result).toEqual({ files: ['merged.pdf'] });
@@ -1642,7 +1658,14 @@ describe('IntegrationClient', () => {
         { draft: false }
       ]) {
         await client.finalizeEnvelopeReview(
-          { run_async: false, sign_method: 'docusign' },
+          {
+            run_async: false,
+            sign_method: 'docusign',
+            merge_groups: [['agreement']],
+            cc_recipients: [
+              { email: 'cc@example.com', excluded_packets: ['advisory'] }
+            ]
+          },
           {
             envelopes: [
               { envelopeId: 'agreement-copy' },
@@ -1658,6 +1681,175 @@ describe('IntegrationClient', () => {
           JSON.parse(calls[calls.length - 1][1].body).signer_exclusions
         ).toEqual(signerExclusions);
       }
+    });
+
+    it('isolates merged review polling and refuses another request or an old server response', async () => {
+      const client = new IntegrationClient('test_form_key');
+      const options = {
+        documentIds: ['agreement', 'internal'],
+        signers: [
+          { email: 'client@example.com', excluded_documents: ['internal'] }
+        ],
+        mergeGroups: [['agreement']],
+        signMethod: 'docusign',
+        envelopeAction: 'sign',
+        toolbarActions: ['draft'],
+        repeatable: false,
+        mergeDocs: false,
+        openInEditor: true
+      };
+      for (const echoedId of [undefined, 'another-request']) {
+        global.fetch.mockClear();
+        global.fetch.mockResolvedValue({
+          ok: true,
+          json: async () => ({
+            documents: [{ envelope_id: 'wrong' }],
+            generation_id: echoedId
+          })
+        });
+        await expect(
+          client.generateEnvelopesForEditor({ ...options, runAsync: false })
+        ).resolves.toMatchObject({
+          status: 'error',
+          message: expect.stringContaining('did not match')
+        });
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+      }
+      let generationId;
+      global.fetch.mockImplementation(async (_url, init) => {
+        generationId = JSON.parse(init.body).generation_id;
+        return { ok: true, json: async () => ({}) };
+      });
+      const poll = jest
+        .spyOn(client, 'pollUntilComplete')
+        .mockImplementation(async () => ({
+          generation_id: generationId,
+          documents: [{ envelope_id: 'right' }],
+          signer_exclusions: [
+            { email: 'client@example.com', excluded_envelope_ids: ['internal'] }
+          ]
+        }));
+      await expect(
+        client.generateEnvelopesForEditor({ ...options, runAsync: true })
+      ).resolves.toMatchObject({ documents: [{ envelope_id: 'right' }] });
+      expect(poll.mock.calls[0][0]).toContain(`&generation_id=${generationId}`);
+      poll.mockRestore();
+    });
+
+    it('derives the grouped generation id from the request so duplicates still share the lock', async () => {
+      const client = new IntegrationClient('test_form_key');
+      const sentIds = [];
+      global.fetch.mockImplementation(async (url, init) => {
+        const id = JSON.parse(init.body).generation_id;
+        if (url.includes('/generate/')) sentIds.push(id);
+        return {
+          ok: true,
+          json: async () => ({
+            generation_id: id,
+            documents: [{ envelope_id: 'copy' }],
+            signer_exclusions: [
+              { email: 'client@example.com', excluded_envelope_ids: ['copy'] }
+            ]
+          })
+        };
+      });
+      const options = {
+        documentIds: ['agreement', 'internal'],
+        signers: [
+          { email: 'client@example.com', excluded_documents: ['internal'] }
+        ],
+        mergeGroups: [['agreement']],
+        signMethod: 'docusign',
+        envelopeAction: 'sign',
+        toolbarActions: ['draft'],
+        repeatable: false,
+        mergeDocs: false,
+        openInEditor: true,
+        runAsync: false
+      };
+      await client.generateEnvelopesForEditor(options);
+      await client.generateEnvelopesForEditor({ ...options });
+      await client.generateEnvelopesForEditor({
+        ...options,
+        signers: [
+          { email: 'client@example.com', excluded_documents: ['agreement'] }
+        ]
+      });
+      await client.generateEnvelopesForEditor({
+        ...options,
+        signers: [],
+        openInEditor: false
+      });
+      // Direct sends with exclusions: Draft and Send must not share a result.
+      await client.generateEnvelopesForEditor({
+        ...options,
+        openInEditor: false,
+        draft: true
+      });
+      await client.generateEnvelopesForEditor({
+        ...options,
+        openInEditor: false,
+        draft: false
+      });
+      expect(sentIds[0]).toBeDefined();
+      expect(sentIds[1]).toBe(sentIds[0]);
+      expect(sentIds[2]).not.toBe(sentIds[0]);
+      // A direct grouped send with no exclusions has no review to scope.
+      expect(sentIds[3]).toBeUndefined();
+      expect(sentIds[4]).toBeDefined();
+      expect(sentIds[5]).toBeDefined();
+      expect(sentIds[4]).not.toBe(sentIds[5]);
+      await client.generateEnvelopesForEditor({
+        ...options,
+        signers: [
+          { excluded_documents: ['internal'], email: 'client@example.com' }
+        ]
+      });
+      await client.generateEnvelopesForEditor({
+        ...options,
+        mergeGroups: [['internal']]
+      });
+      await client.generateEnvelopesForEditor({
+        ...options,
+        ccRecipients: [
+          { email: 'cc@example.com', excluded_packets: ['advisory'] }
+        ]
+      });
+      expect(sentIds[6]).toBe(sentIds[0]);
+      expect(sentIds[7]).not.toBe(sentIds[0]);
+      expect(sentIds[8]).not.toBe(sentIds[0]);
+    });
+
+    it('polls the shared result when a duplicate grouped call loses the lock', async () => {
+      const client = new IntegrationClient('test_form_key');
+      let generationId;
+      global.fetch.mockImplementation(async (_url, init) => {
+        generationId = JSON.parse(init.body).generation_id;
+        // The backend answers {} while an identical request is running.
+        return { ok: true, json: async () => ({}) };
+      });
+      const poll = jest
+        .spyOn(client, 'pollUntilComplete')
+        .mockImplementation(async () => ({
+          generation_id: generationId,
+          documents: [{ envelope_id: 'shared' }]
+        }));
+      await expect(
+        client.generateEnvelopesForEditor({
+          documentIds: ['agreement'],
+          signers: [],
+          mergeGroups: [['agreement']],
+          signMethod: 'docusign',
+          envelopeAction: 'sign',
+          toolbarActions: ['draft'],
+          repeatable: false,
+          mergeDocs: false,
+          openInEditor: true,
+          runAsync: false
+        })
+      ).resolves.toMatchObject({ documents: [{ envelope_id: 'shared' }] });
+      expect(poll.mock.calls[0][0]).toContain(`&generation_id=${generationId}`);
+      poll.mockRestore();
     });
 
     it('omits exclusions on Download and refuses review or direct send against an old backend', async () => {

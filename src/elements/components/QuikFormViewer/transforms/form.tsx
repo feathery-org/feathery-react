@@ -1,3 +1,5 @@
+import { applyCspNonce } from '../../../../utils/csp';
+
 const FORM_STYLES = `
   #QFVFormPage {
     display: flex;
@@ -204,7 +206,7 @@ export function generateFormElement(
 }
 
 function injectFormStyles(doc: Document): void {
-  const customFormStyle = doc.createElement('style');
+  const customFormStyle = applyCspNonce(doc.createElement('style'));
   customFormStyle.innerHTML = FORM_STYLES;
   doc.head.appendChild(customFormStyle);
 }
@@ -251,7 +253,7 @@ const PAGE_SCALE_SCRIPT = `
 `;
 
 function injectPageScaleScript(doc: Document): void {
-  const script = doc.createElement('script');
+  const script = applyCspNonce(doc.createElement('script'));
   script.textContent = PAGE_SCALE_SCRIPT;
   doc.body.appendChild(script);
 }

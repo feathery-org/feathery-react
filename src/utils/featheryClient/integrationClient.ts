@@ -1,3 +1,4 @@
+import { v5 as uuidv5 } from 'uuid';
 import { fieldValues, initFormsPromise, initInfo, initState } from '../init';
 import { encodeGetParams } from '../primitives';
 import { API_URL, STATIC_URL } from '.';
@@ -140,6 +141,8 @@ const envelopeErrorMessage = (payload: any) => {
 };
 
 const QUIK_DYNAMIC_ATTACHMENTS_OPTION = '__quik_dynamic_attachments__';
+// Fixed namespace for request-derived grouped review generation IDs.
+const GENERATION_ID_NAMESPACE = '86d04536-b824-4b8f-8cd1-a6d3d78fdb2e';
 // Backend 400s meaning another tab closed, superseded or finalized the session.
 const SESSION_CONFLICT =
   /session is (no longer current|already closed)|artifacts are already finalized/i;
@@ -1365,11 +1368,30 @@ export default class IntegrationClient {
     if (repeatable) payload.repeatable = repeatable;
     if (hubAssociation)
       payload.hub_association = hubAssociationPayload(hubAssociation);
+    // Derived from the request: a duplicate still hits the backend's running
+    // lock, while a different grouping, visibility or draft gets its own cache.
+    const generationId =
+      mergeGroups?.length && (openInEditor || reviewBeforeSend)
+        ? uuidv5(
+            JSON.stringify({ ...payload, draft }, (_key, value) =>
+              value && typeof value === 'object' && !Array.isArray(value)
+                ? Object.fromEntries(
+                    Object.keys(value)
+                      .sort()
+                      .map((key) => [key, value[key]])
+                  )
+                : value
+            ),
+            GENERATION_ID_NAMESPACE
+          )
+        : undefined;
+    if (generationId) payload.generation_id = generationId;
 
     const url = `${getApiUrl()}document/form/generate/`;
     const options = {
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
+      keepalive: false,
       body: JSON.stringify(payload)
     };
     const response = await this._fetch(url, options, false);
@@ -1378,6 +1400,16 @@ export default class IntegrationClient {
     if (!response.ok)
       return { status: 'error', message: envelopeErrorMessage(data) };
     const finish = async (result: any) => {
+      if (
+        result?.status !== 'error' &&
+        generationId !== result?.generation_id
+      ) {
+        return {
+          status: 'error',
+          message:
+            'Document review did not match this generation request. Nothing was sent. Generate the documents again.'
+        };
+      }
       if (
         hasExclusions &&
         result?.status !== 'error' &&
@@ -1405,12 +1437,17 @@ export default class IntegrationClient {
         }
       );
     };
-    if (!runAsync || data.documents) return finish(data);
+    // A duplicate of a running grouped request gets {}; poll the shared result.
+    const duplicate =
+      !!generationId && !data.documents && !Object.keys(data).length;
+    if ((!runAsync && !duplicate) || data.documents) return finish(data);
 
     // Interpolating the raw array would stringify an object entry to
     // "[object Object]" and never match the backend's cache keys.
     const dids = documentIds.map(documentRefCacheKey).join(',');
-    const pollUrl = `${getApiUrl()}document/form/generate/poll/?fid=${userId}&dids=${dids}`;
+    const pollUrl = `${getApiUrl()}document/form/generate/poll/?fid=${userId}&dids=${dids}${
+      generationId ? `&generation_id=${generationId}` : ''
+    }`;
     return finish(
       await this.pollUntilComplete(
         pollUrl,
@@ -1483,7 +1520,26 @@ export default class IntegrationClient {
     if (action.source_element_id)
       payload.source_element_id = action.source_element_id;
     if (action.cc_recipients !== undefined)
-      payload.cc_recipients = action.cc_recipients;
+      // Named packet exclusions were persisted with the reviewed source PDFs.
+      // Finalize restores their positions from that saved grouping.
+      payload.cc_recipients = action.merge_groups?.length
+        ? action.cc_recipients.map(
+            (
+              cc:
+                | string
+                | {
+                    email: string;
+                    name?: string;
+                    excluded_packets?: string[];
+                  }
+            ) => {
+              if (typeof cc === 'string') return cc;
+              const recipient = { ...cc };
+              delete recipient.excluded_packets;
+              return recipient;
+            }
+          )
+        : action.cc_recipients;
     if (action.custom_fields !== undefined)
       payload.custom_fields = action.custom_fields;
 
@@ -1491,6 +1547,7 @@ export default class IntegrationClient {
     const options = {
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
+      keepalive: false,
       body: JSON.stringify(payload)
     };
     const response = await this._fetch(url, options, false);
