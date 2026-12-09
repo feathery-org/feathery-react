@@ -629,6 +629,33 @@ describe('DocumentEditorContainer signing outcomes', () => {
     initState.sdkKey = sdkKey;
   });
 
+  it('counts a save to a field logic set as a non-logic write when the file keeps its URL', async () => {
+    mockSubmitCustom.mockClear();
+    const sdkKey = initState.sdkKey;
+    initState.sdkKey = 'test-key';
+    const fileUrl = `https://example.com/${CONTAINER}.docx`;
+    setFieldValuesByLogic({ doc_url_field: fileUrl }, false, true);
+    seed({
+      editor_toolbar_actions: ['save'],
+      save_document_field_key: 'doc_url_field'
+    });
+    const { getByTestId } = mount();
+    const saveId = `save:${fileUrl}`;
+    await waitFor(() => expect(getByTestId(saveId)).toBeTruthy());
+
+    await act(async () => {
+      getByTestId(saveId).click();
+    });
+
+    await waitFor(() =>
+      expect(mockSubmitCustom).toHaveBeenCalledWith({ doc_url_field: fileUrl })
+    );
+    expect(getFieldsSetOnlyByLogic(['doc_url_field'])).toEqual([]);
+    delete fieldValues.doc_url_field;
+    resetFieldValueSources();
+    initState.sdkKey = sdkKey;
+  });
+
   it('leaves a number or checkbox binding the filler did not touch as set by logic', async () => {
     mockSubmitCustom.mockClear();
     const sdkKey = initState.sdkKey;

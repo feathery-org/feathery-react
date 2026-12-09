@@ -368,13 +368,11 @@ export default function DocumentEditorContainer({
         );
       }
       const newValues: Record<string, any> = {};
-      if (
-        savesToField &&
-        targetAction?.save_document_field_key &&
-        savedFileUrl
-      ) {
-        newValues[targetAction.save_document_field_key] = savedFileUrl;
-      }
+      const savedFileFieldKey =
+        savesToField && savedFileUrl
+          ? targetAction?.save_document_field_key
+          : undefined;
+      if (savedFileFieldKey) newValues[savedFileFieldKey] = savedFileUrl;
       // Document-level bindings write back to form fields of the same name, and
       // ONLY to fields the form already has - a binding in a template is not
       // permission to invent a field. Pushed here with the save rather than on
@@ -383,6 +381,9 @@ export default function DocumentEditorContainer({
         if (name in fieldValues) newValues[name] = value;
       }
       for (const name of Object.keys(newValues)) {
+        // The saved file always goes to its field, even when it keeps its URL:
+        // the save is the filler's, like a deck Save
+        if (name === savedFileFieldKey) continue;
         if (
           asBindingValue(fieldValues[name]) ===
             asBindingValue(newValues[name]) &&
