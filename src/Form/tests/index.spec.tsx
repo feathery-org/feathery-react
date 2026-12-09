@@ -173,6 +173,7 @@ describe('field value sources', () => {
   beforeEach(() => resetFieldValueSources());
 
   afterEach(() => {
+    jest.restoreAllMocks();
     delete fieldValues.approved;
     delete fieldValues.country;
     delete fieldValues.options;
@@ -226,6 +227,44 @@ describe('field value sources', () => {
     });
 
     expect(getFieldsSetOnlyByLogic(['country'])).toEqual([]);
+  });
+
+  it('leaves a field logic set as set by logic when a hide-if rule resets it', async () => {
+    jest
+      .spyOn(FormHelperMod, 'mapFormSettingsResponse')
+      .mockReturnValue({ clearHideIfFields: true });
+    jest
+      .spyOn(FieldHelperMod, 'getFieldValue')
+      .mockReturnValue({ value: 'yes', valueList: undefined });
+    ClientMod._spies.state.steps = [
+      {
+        key: 'step-1',
+        id: 's1',
+        servar_fields: [
+          {
+            id: 'field-0',
+            position: [0],
+            properties: {},
+            servar: {
+              id: 'servar-0',
+              key: 'approved',
+              type: 'text_field',
+              metadata: {}
+            }
+          }
+        ],
+        buttons: [],
+        next_conditions: []
+      }
+    ];
+    HideAndRepeatsMod._spies.visiblePositions = { k: [false] };
+    markFieldsSetByLogic(['approved']);
+
+    render(<JSForm formId='f1' _internalId='iid-hide-if-reset' />);
+    await screen.findByTestId('btn');
+
+    expect(fieldValues.approved).toBe('');
+    expect(getFieldsSetOnlyByLogic(['approved'])).toEqual(['approved']);
   });
 });
 

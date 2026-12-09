@@ -1252,12 +1252,19 @@ function Form({
   // debounced render for hideIf dependencies (perf), and validation if auto-validate is enabled.
   const updateFieldValues = (
     newFieldValues: any,
-    { rerender = true, clearErrors = true, triggerErrors = true } = {}
+    {
+      rerender = true,
+      clearErrors = true,
+      triggerErrors = true,
+      markSetOutsideLogic = true
+    } = {}
   ) => {
     // Logic writes go through the Field API and setFieldValuesByLogic, never
-    // here, so every key written here (the filler's input, element actions,
-    // initial values and URL parameters) still sends its field-change email
-    markFieldsSetOutsideLogic(Object.keys(newFieldValues));
+    // here, so a key written here (the filler's input, element actions,
+    // initial values and URL parameters) still sends its field-change email.
+    // The form's own resets opt out: they are neither the filler's nor logic's
+    if (markSetOutsideLogic)
+      markFieldsSetOutsideLogic(Object.keys(newFieldValues));
     if (clearErrors) clearBrowserErrors(formRef);
     newFieldValues = normalizeAsciiFieldValues(
       newFieldValues,
@@ -2065,7 +2072,9 @@ function Form({
         }
       });
       if (Object.keys(newFieldVals).length) {
-        updateFieldValues(newFieldVals);
+        // The form's own reset, not the filler's input, so a field logic set
+        // that shows again and is set by logic again still skips its email
+        updateFieldValues(newFieldVals, { markSetOutsideLogic: false });
         client.submitCustom(newFieldVals);
       }
     }
