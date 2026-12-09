@@ -5,6 +5,7 @@ import DocumentsPanel from './DocumentsPanel';
 import { color, fontSize, shadow } from '../tokens';
 import { iconButtonCss } from '../buttonStyles';
 import { MenuIcon, CloseIcon } from '../icons';
+import { SigningRecipient } from '../SigningTags';
 
 const SIDEBAR_WIDTH = 240;
 
@@ -15,6 +16,9 @@ interface ViewerSidebarProps {
   activeKey: string;
   onNavigate: (pdfUrl: string, pageIndex: number) => void;
   isNarrow: boolean;
+  signers: SigningRecipient[];
+  visibilitySigners: number[];
+  visibilityStale: boolean;
 }
 
 export default function ViewerSidebar({
@@ -23,9 +27,14 @@ export default function ViewerSidebar({
   pdfProxies,
   activeKey,
   onNavigate,
-  isNarrow
+  isNarrow,
+  signers,
+  visibilitySigners,
+  visibilityStale
 }: ViewerSidebarProps) {
   const [tab, setTab] = useState<'pages' | 'documents'>('pages');
+  // Kept here so switching tabs doesn't reset it
+  const [viewAs, setViewAs] = useState<number | null>(null);
   const [collapsed, setCollapsed] = useState(true);
   const expanded = !isNarrow || !collapsed;
 
@@ -114,7 +123,15 @@ export default function ViewerSidebar({
                 onNavigate={onNavigate}
               />
             ) : (
-              <DocumentsPanel documents={documents} onNavigate={onNavigate} />
+              <DocumentsPanel
+                documents={documents}
+                signers={signers}
+                visibilitySigners={visibilitySigners}
+                visibilityStale={visibilityStale}
+                viewAs={viewAs}
+                onViewAs={setViewAs}
+                onNavigate={onNavigate}
+              />
             )}
           </div>
         </aside>

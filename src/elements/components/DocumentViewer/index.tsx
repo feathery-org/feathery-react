@@ -107,6 +107,9 @@ export interface ViewerDocument {
   // Where DocuSign's recipients sign this document, when the toolbar signs
   // through DocuSign.
   signing_tags?: SigningTag[];
+  // Positions in `signers` of the recipients who can open this document once
+  // sent. Null when the backend couldn't work it out.
+  visible_to?: number[] | null;
 }
 
 // With `editor_close_on_action: false` a closing action leaves the screen open,
@@ -213,6 +216,8 @@ export interface DocumentViewerPayload {
   signer_exclusions?: ReviewSignerExclusion[];
   // The packet's DocuSign recipients, named by position in `signing_tags`.
   signers?: SigningRecipient[];
+  // Positions in `signers` DocuSign delivers to, so paper signers are left out.
+  visibility_signers?: number[] | null;
   expires_at: string;
 }
 
@@ -645,6 +650,9 @@ export default function DocumentViewer({
           activeKey={activeKey}
           onNavigate={onNavigate}
           isNarrow={isNarrow}
+          signers={payload.signers ?? []}
+          visibilitySigners={payload.visibility_signers ?? []}
+          visibilityStale={session.editRevision > 0}
         />
         <div
           css={{
