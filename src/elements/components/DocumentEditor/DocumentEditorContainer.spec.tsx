@@ -161,6 +161,17 @@ jest.mock('../DocxEditor', () => {
           onClick: () =>
             onSave(new Blob(['docx']), { bindingValues: { amount: null } })
         }),
+      // Bindings report text, so an untouched number or checkbox reads back
+      // as '100' or 'true'
+      onSave &&
+        React.createElement('button', {
+          key: 'save-untouched-bindings',
+          'data-testid': 'save-untouched-bindings',
+          onClick: () =>
+            onSave(new Blob(['docx']), {
+              bindingValues: { amount: '100', approved: 'true' }
+            })
+        }),
       React.createElement('button', {
         'data-testid': 'report-error',
         onClick: () => onError?.('Save failed; retry')
@@ -614,6 +625,34 @@ describe('DocumentEditorContainer signing outcomes', () => {
     );
     expect(getFieldsSetOnlyByLogic(['amount'])).toEqual([]);
     delete fieldValues.amount;
+    resetFieldValueSources();
+    initState.sdkKey = sdkKey;
+  });
+
+  it('leaves a number or checkbox binding the filler did not touch as set by logic', async () => {
+    mockSubmitCustom.mockClear();
+    const sdkKey = initState.sdkKey;
+    initState.sdkKey = 'test-key';
+    setFieldValuesByLogic({ amount: 100, approved: true }, false, true);
+    seed({});
+    const { getByTestId } = mount();
+    await waitFor(() =>
+      expect(getByTestId('save-untouched-bindings')).toBeTruthy()
+    );
+
+    await act(async () => {
+      getByTestId('save-untouched-bindings').click();
+    });
+
+    await waitFor(() => expect(mockSaveEnvelopeFile).toHaveBeenCalled());
+    expect(mockSubmitCustom).not.toHaveBeenCalled();
+    expect(fieldValues).toMatchObject({ amount: 100, approved: true });
+    expect(getFieldsSetOnlyByLogic(['amount', 'approved'])).toEqual([
+      'amount',
+      'approved'
+    ]);
+    delete fieldValues.amount;
+    delete fieldValues.approved;
     resetFieldValueSources();
     initState.sdkKey = sdkKey;
   });

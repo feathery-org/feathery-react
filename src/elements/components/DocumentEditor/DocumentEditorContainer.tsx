@@ -98,6 +98,16 @@ function sentMethod(
 
 const storedFile = (url?: string | null) => url?.split('?')[0] ?? null;
 
+// A field's value as a document binding reports it: bindings hold text, so a
+// number field's 100 reads back as '100' and a checkbox's true as 'true', and a
+// blank field holds '' where a blank number binding holds null
+function asBindingValue(value: unknown): unknown {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number' || typeof value === 'boolean')
+    return String(value);
+  return value;
+}
+
 /**
  * FLIP THIS TO TEST DOCUMENT BINDINGS. Ships false.
  *
@@ -372,9 +382,9 @@ export default function DocumentEditorContainer({
         if (name in fieldValues) newValues[name] = value;
       }
       for (const name of Object.keys(newValues)) {
-        // A blank field holds '' and a blank number binding null, the same value
         if (
-          (fieldValues[name] ?? '') === (newValues[name] ?? '') &&
+          asBindingValue(fieldValues[name]) ===
+            asBindingValue(newValues[name]) &&
           !(name in pendingWritebackRef.current)
         )
           delete newValues[name];
