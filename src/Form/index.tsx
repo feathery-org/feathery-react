@@ -1259,10 +1259,12 @@ function Form({
       markSetOutsideLogic = true
     } = {}
   ) => {
-    // Logic writes go through the Field API and setFieldValuesByLogic, never
-    // here, so a key written here (the filler's input, element actions,
-    // initial values and URL parameters) still sends its field-change email.
-    // The form's own resets opt out: they are neither the filler's nor logic's
+    // Logic sets values through the Field API and setFieldValuesByLogic. A key
+    // written here counts as set outside logic and keeps its field-change
+    // email: the filler's input, element actions, initial values and URL
+    // parameters, and document, extraction and agent results, even when a
+    // rule started them. The form's own resets opt out: they are neither the
+    // filler's nor logic's
     if (markSetOutsideLogic)
       markFieldsSetOutsideLogic(Object.keys(newFieldValues));
     if (clearErrors) clearBrowserErrors(formRef);
