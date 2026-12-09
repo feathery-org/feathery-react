@@ -13,7 +13,7 @@ import {
   initInfo,
   initState,
   restoredFileKeys,
-  setFieldValues,
+  setFieldValuesByLogic,
   normalizeKnownAsciiValues
 } from './init';
 import throttle from 'lodash.throttle';
@@ -573,7 +573,7 @@ export function httpHelpers(client: any, connectorFields: string[] = []) {
     (fieldValues) => {
       // skip server submit when setting field values here
       // because these values were just created on the server
-      setFieldValues(fieldValues, true, true);
+      setFieldValuesByLogic(fieldValues, true, true);
     },
     client.offlineRequestHandler.runOrSaveRequest.bind(
       client.offlineRequestHandler

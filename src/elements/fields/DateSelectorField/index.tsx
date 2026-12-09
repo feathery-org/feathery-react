@@ -40,7 +40,9 @@ export interface DateSelectorProps {
   disabled?: boolean;
   repeatIndex?: number;
   editMode?: boolean;
-  onComplete: (value: string) => void;
+  // isEdited is false when the calendar closed without the filler picking or
+  // typing a date: the value is then the field's own, at most reformatted
+  onComplete: (value: string, completion: { isEdited: boolean }) => void;
   onEnter: any;
   setRef: any;
   value: string;
@@ -102,6 +104,8 @@ function DateSelectorField({
   const translation = element.properties.translate || {};
   const containerRef = useRef<HTMLDivElement | null>(null);
   const shouldRestoreCalendarRef = useRef(false);
+  // Whether the filler picked or typed a date since the calendar last closed
+  const editedRef = useRef(false);
 
   const locale = useCustomDateLocale({
     monthNames: translation.months,
@@ -219,7 +223,14 @@ function DateSelectorField({
   const onDateChange = (newDate: InternalDate, isComplete = false) => {
     newDate = newDate ?? null;
     setInternalDate(newDate);
-    if (isComplete) onComplete(formatDateString(newDate, servarMeta));
+    if (!isComplete) {
+      editedRef.current = true;
+      return;
+    }
+    onComplete(formatDateString(newDate, servarMeta), {
+      isEdited: editedRef.current
+    });
+    editedRef.current = false;
   };
 
   const { borderStyles, customBorder } = useBorder({
