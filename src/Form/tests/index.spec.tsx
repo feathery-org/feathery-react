@@ -266,6 +266,20 @@ describe('field value sources', () => {
     expect(fieldValues.approved).toBe('');
     expect(getFieldsSetOnlyByLogic(['approved'])).toEqual(['approved']);
   });
+
+  it('leaves a field logic set as set by logic when a change opts out of marking', async () => {
+    render(<JSForm formId='f1' _internalId='iid-unmarked-change' />);
+    await screen.findByTestId('btn');
+    markFieldsSetByLogic(['country']);
+    const field = { servar: { key: 'country', type: 'text_field' } };
+
+    act(() => {
+      GridMod._spies.form.changeValue('CA', field, null, true, true, false);
+    });
+
+    expect(fieldValues.country).toBe('CA');
+    expect(getFieldsSetOnlyByLogic(['country'])).toEqual(['country']);
+  });
 });
 
 describe('submit field snapshot', () => {

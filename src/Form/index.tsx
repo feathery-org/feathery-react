@@ -2320,7 +2320,8 @@ function Form({
     field: any,
     index: number | null = null,
     rerender = true,
-    triggerErrors = true
+    triggerErrors = true,
+    markSetOutsideLogic = true
   ) => {
     const updateValues = {};
     let repeatRowOperation;
@@ -2368,7 +2369,11 @@ function Form({
         ? value
         : justInsert(fieldValues[servar.key] || [], value, index, field);
 
-    const change = updateFieldValues(updateValues, { rerender, triggerErrors });
+    const change = updateFieldValues(updateValues, {
+      rerender,
+      triggerErrors,
+      markSetOutsideLogic
+    });
     if (repeatRowOperation === 'add' && repeatContainer)
       addRepeatedRow(repeatContainer);
     return change;

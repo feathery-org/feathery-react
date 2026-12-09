@@ -728,7 +728,11 @@ const Element = ({ node, form }: any) => {
         return (
           <Elements.TextField
             {...fieldProps}
-            onAccept={(val: any, mask: any) => {
+            onAccept={(
+              val: any,
+              mask: any,
+              { isMaskSync = false }: { isMaskSync?: boolean } = {}
+            ) => {
               // This logic should be here and not inside the text field component
               // It was causing issues with typing in embedded forms on Android
               // PR (#1225)
@@ -738,8 +742,18 @@ const Element = ({ node, form }: any) => {
               const isOrWasEmpty = !newVal || !fieldVal;
               const rerender =
                 isOrWasEmpty || (servar.metadata.options ?? []).length > 0;
+              // The mask reformatting a stored value, such as one logic set,
+              // is not the filler's input
+              const markSetOutsideLogic = !isMaskSync;
               // Revalidation updates feedback without reopening native popups.
-              const change = changeValue(val, el, index, rerender);
+              const change = changeValue(
+                val,
+                el,
+                index,
+                rerender,
+                true,
+                markSetOutsideLogic
+              );
               if (change) {
                 const submitData =
                   autosubmit && textFieldShouldSubmit(servar, val);

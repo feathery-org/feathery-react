@@ -194,14 +194,20 @@ function TextField({
   // this controlled input, and pushing the emptied value down would wipe the
   // sign along with it — backspacing the last digit off "-0.1" would blank the
   // field instead of leaving "-0.".
-  const handleAccept = (value: any, ...rest: any[]) => {
+  //
+  // imask passes an input event only for the filler's typing. Without one, the
+  // mask is reformatting a value it was given, such as one logic set, or
+  // finishing an edit the filler already typed, so the accept is reported as
+  // a mask sync rather than as the filler's input.
+  const handleAccept = (value: any, mask: any, inputEvent?: InputEvent) => {
+    const accept = { isMaskSync: !inputEvent };
     if (servar.type === 'integer_field' && isSignWithoutMagnitude(value)) {
       heldSignRef.current = value;
-      if (rawValue) onAccept('', ...rest);
+      if (rawValue) onAccept('', mask, accept);
       return;
     }
     heldSignRef.current = '';
-    onAccept(value, ...rest);
+    onAccept(value, mask, accept);
   };
   // The sign to render in place of the empty stored value. Exactly what imask
   // last reported as its unmasked value, so react-imask — which compares the
