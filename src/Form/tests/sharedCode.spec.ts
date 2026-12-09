@@ -271,7 +271,12 @@ export const double = (x) => helper(x);`
     const defaults = [
       'export default init()',
       'export default { a: feathery.calls++, b: 2 };',
-      'export default function () {}'
+      'export default function () {}',
+      'export default (1 + 2);',
+      'export default (\n  1 + 2\n);',
+      'export default ({ a: feathery.calls++, b: 2 });',
+      'export default (function () {});',
+      'export default (class {});'
     ];
     for (const statement of defaults) {
       const modules = {
@@ -285,7 +290,20 @@ export const kept = 1;`
         })
       ).resolves.toBe(1);
     }
-    expect(feathery.calls).toBe(2);
+    expect(feathery.calls).toBe(3);
+  });
+
+  it('links rules using sloppy-mode syntax and surfaces syntax errors on malformed imports', async () => {
+    const modules = { M: 'export const add = (a, b) => a + b;' };
+    await expect(
+      runRule(
+        `import { add } from 'M';\nconst package = add(1, 2);\nreturn package;`,
+        modules
+      )
+    ).resolves.toBe(3);
+    await expect(runRule(`import { add } from M;\nreturn add;`, modules)).rejects.toThrow(
+      SyntaxError
+    );
   });
 
   it('names the module whatever it throws', async () => {
