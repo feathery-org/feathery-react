@@ -1352,6 +1352,7 @@ export default class IntegrationClient {
     const options = {
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
+      keepalive: false,
       body: JSON.stringify(payload)
     };
     const response = await this._fetch(url, options, false);
@@ -1509,6 +1510,7 @@ export default class IntegrationClient {
     const options = {
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
+      keepalive: false,
       body: JSON.stringify(payload)
     };
     const response = await this._fetch(url, options, false);

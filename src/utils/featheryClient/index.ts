@@ -76,6 +76,7 @@ import {
   parseAPIError,
   pollForCompletion,
   setEnvironment,
+  setLocalBackendUrl,
   setRequestHeaderProvider,
   URL_ENUM
 } from '@feathery/client-utils';
@@ -108,6 +109,13 @@ export let CDN_URL = getCdnUrl();
 export let STATIC_URL = getStaticUrl();
 export let S3_URL = getS3Url();
 
+const refreshApiUrls = () => {
+  API_URL = getApiUrl();
+  CDN_URL = getCdnUrl();
+  STATIC_URL = getStaticUrl();
+  S3_URL = getS3Url();
+};
+
 export const updateRegionApiUrls = (region: string) => {
   const environmentMap: Record<string, URL_ENUM> = {
     au: 'productionAU',
@@ -118,10 +126,12 @@ export const updateRegionApiUrls = (region: string) => {
   if (!environmentMap[region]) return;
 
   setEnvironment(environmentMap[region]);
-  API_URL = getApiUrl();
-  CDN_URL = getCdnUrl();
-  STATIC_URL = getStaticUrl();
-  S3_URL = getS3Url();
+  refreshApiUrls();
+};
+
+export const updateLocalBackendUrl = (url?: string | null) => {
+  setLocalBackendUrl(url);
+  refreshApiUrls();
 };
 
 // An event held until the user interacts, with the submit queue it follows
