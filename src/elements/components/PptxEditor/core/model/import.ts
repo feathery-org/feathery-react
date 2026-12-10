@@ -32,6 +32,8 @@ function imageUrl(
       ? 'image/jpeg'
       : ext === 'gif'
       ? 'image/gif'
+      : ext === 'webp'
+      ? 'image/webp'
       : ext === 'svg'
       ? 'image/svg+xml'
       : 'image/png';

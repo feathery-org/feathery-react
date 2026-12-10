@@ -43,6 +43,12 @@ import {
 } from './toolbarStyles';
 import { B, ColorControl, CommitColorInput } from './toolbarControls';
 import { MenuButton, SubMenu } from './toolbarMenus';
+import { ImageInsertMenu } from './ImageInsertMenu';
+import {
+  fitImageToDefaultBox,
+  readImageFromFile,
+  type LoadedImageAsset
+} from './imageUtils';
 
 export function Toolbar({
   devJson = false,
@@ -53,6 +59,7 @@ export function Toolbar({
   rightActions?: React.ReactNode;
 }) {
   const imgRef = useRef<HTMLInputElement>(null);
+  const insertOffsetRef = useRef(0);
   const store = usePptxEditorStore();
   const state = usePptxEditorState();
   const {
@@ -267,7 +274,9 @@ export function Toolbar({
       'Crop picture'
     );
   };
-  const applyPictureGeometry = (value: 'rect' | 'ellipse' | 'circle') => {
+  const applyPictureGeometry = (
+    value: 'rect' | 'roundRect' | 'ellipse' | 'circle'
+  ) => {
     if (!deck || !slide || !sh || sh.type !== 'pic' || !pictureCrop) return;
     const size =
       value === 'circle' && sh.xfrm
@@ -280,7 +289,12 @@ export function Toolbar({
         shapeId: sh.id,
         crop: {
           ...pictureCrop,
-          clipGeometry: value === 'rect' ? 'rect' : 'ellipse'
+          clipGeometry:
+            value === 'rect'
+              ? 'rect'
+              : value === 'roundRect'
+              ? 'roundRect'
+              : 'ellipse'
         },
         ...(size !== undefined ? { geometry: { cx: size, cy: size } } : {})
       },
@@ -388,35 +402,45 @@ export function Toolbar({
     );
   };
 
-  const onImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !deck || !slide) return;
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const ext = (file.name.split('.').pop() || 'png').toLowerCase();
-    const url = URL.createObjectURL(
-      new Blob([bytes], { type: file.type || 'image/png' })
+  const insertLoadedImage = (asset: LoadedImageAsset) => {
+    if (!deck || !slide) return;
+    const { cx, cy } = fitImageToDefaultBox(asset.naturalSize);
+    const step = (insertOffsetRef.current++ % 5) * 182880;
+    const x = Math.max(
+      182880,
+      Math.min(
+        deck.size.cx - cx - 182880,
+        Math.round((deck.size.cx - cx) / 2) + step - 274320
+      )
     );
-    const img = new Image();
-    await new Promise((resolve) => {
-      img.onload = resolve;
-      img.onerror = resolve;
-      img.src = url;
-    });
-    URL.revokeObjectURL(url);
-    const maxW = 4 * 914400;
-    let cx = (img.naturalWidth || 400) * 9525;
-    let cy = (img.naturalHeight || 300) * 9525;
-    if (cx > maxW) {
-      const k = maxW / cx;
-      cx *= k;
-      cy *= k;
-    }
+    const y = Math.max(
+      182880,
+      Math.min(
+        deck.size.cy - cy - 182880,
+        Math.round((deck.size.cy - cy) / 2) + step - 274320
+      )
+    );
     insertShape(
-      { kind: 'image', bytes, extension: ext, x: 914400, y: 914400, cx, cy },
+      {
+        kind: 'image',
+        bytes: asset.bytes,
+        extension: asset.extension,
+        x,
+        y,
+        cx,
+        cy
+      },
       'Insert image',
       true
     );
+  };
+
+  const onImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
     e.target.value = '';
+    if (!file || !deck || !slide) return;
+    const asset = await readImageFromFile(file);
+    insertLoadedImage(asset);
   };
 
   // background controls
@@ -733,6 +757,10 @@ export function Toolbar({
               </>
             )}
           </MenuButton>
+          <ImageInsertMenu
+            disabled={!slide}
+            onInsertImage={insertLoadedImage}
+          />
           <span css={styles.sep} />
           <div css={styles.contextual}>
             {hasSel ? (
@@ -1180,7 +1208,11 @@ export function Toolbar({
                       }
                       onChange={(event) =>
                         applyPictureGeometry(
-                          event.target.value as 'rect' | 'ellipse' | 'circle'
+                          event.target.value as
+                            | 'rect'
+                            | 'roundRect'
+                            | 'ellipse'
+                            | 'circle'
                         )
                       }
                       css={styles.select}
@@ -1188,6 +1220,7 @@ export function Toolbar({
                       aria-label='Crop shape'
                     >
                       <option value='rect'>Rectangle</option>
+                      <option value='roundRect'>Rounded</option>
                       <option value='ellipse'>Ellipse</option>
                       <option value='circle'>Circle</option>
                     </select>

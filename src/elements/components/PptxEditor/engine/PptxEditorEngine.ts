@@ -36,10 +36,14 @@ import {
   removeTableColumn,
   removeTableRow,
   reorderShape,
+  replaceImage,
   setParagraphAlign,
   setParagraphAlignAt,
   setParagraphBullet,
+  setPictureAltText,
+  setPictureCornerRadius,
   setPictureCrop,
+  setPictureFitMode,
   setShapeFillColor,
   setShapeLineColor,
   setShapeGeometry,
@@ -490,6 +494,73 @@ export class PptxEditorEngine {
           { kind: 'shapes', slideId: slide.path, shapeIds: [shape.id] }
         ];
         defaultLabel = 'Crop picture';
+        break;
+      }
+      case 'replace-image': {
+        const slide = this.requireSlide(command.slideId);
+        const shape = this.requireShape(slide, command.shapeId);
+        if (shape.type !== 'pic')
+          throw new Error(
+            `Picture ${command.shapeId} was not found on ${slide.path}`
+          );
+        replaceImage(deck, slide, shape, command.bytes, command.extension, {
+          fitMode: command.fitMode,
+          naturalSize: command.naturalSize,
+          altText: command.altText
+        });
+        invalidations = [
+          { kind: 'shapes', slideId: slide.path, shapeIds: [shape.id] }
+        ];
+        defaultLabel = 'Replace image';
+        break;
+      }
+      case 'set-picture-fit-mode': {
+        const slide = this.requireSlide(command.slideId);
+        const shape = this.requireShape(slide, command.shapeId);
+        if (shape.type !== 'pic')
+          throw new Error(
+            `Picture ${command.shapeId} was not found on ${slide.path}`
+          );
+        setPictureFitMode(
+          deck,
+          slide,
+          shape,
+          command.mode,
+          command.naturalSize
+        );
+        invalidations = [
+          { kind: 'shapes', slideId: slide.path, shapeIds: [shape.id] }
+        ];
+        defaultLabel =
+          command.mode === 'fill' ? 'Fill image frame' : 'Fit image in frame';
+        break;
+      }
+      case 'set-picture-corner-radius': {
+        const slide = this.requireSlide(command.slideId);
+        const shape = this.requireShape(slide, command.shapeId);
+        if (shape.type !== 'pic')
+          throw new Error(
+            `Picture ${command.shapeId} was not found on ${slide.path}`
+          );
+        setPictureCornerRadius(deck, slide, shape, command.radius);
+        invalidations = [
+          { kind: 'shapes', slideId: slide.path, shapeIds: [shape.id] }
+        ];
+        defaultLabel = 'Change image corners';
+        break;
+      }
+      case 'set-picture-alt-text': {
+        const slide = this.requireSlide(command.slideId);
+        const shape = this.requireShape(slide, command.shapeId);
+        if (shape.type !== 'pic')
+          throw new Error(
+            `Picture ${command.shapeId} was not found on ${slide.path}`
+          );
+        setPictureAltText(deck, slide, shape, command.altText);
+        invalidations = [
+          { kind: 'shapes', slideId: slide.path, shapeIds: [shape.id] }
+        ];
+        defaultLabel = 'Edit image alt text';
         break;
       }
       case 'edit-table': {

@@ -10,10 +10,20 @@ import {
 } from '../core/render/svg';
 import {
   readPictureCrop,
+  type PictureCornerRadiusPreset,
   type PictureCrop,
+  type PictureFitMode,
   type RichPara,
   type RichRun
 } from '../core/model/edit';
+import { FloatingImageBar } from './FloatingImageBar';
+import {
+  firstImageFileFromDataTransfer,
+  fitImageToDefaultBox,
+  measurePictureInDeck,
+  readImageFromFile,
+  type LoadedImageAsset
+} from './imageUtils';
 import {
   tableCell,
   tableCellGridSpan,
@@ -716,6 +726,16 @@ export function SvgSlide({
     h: number;
   } | null>(null);
   const [cropPreview, setCropPreview] = useState<PictureCrop | null>(null);
+  const [dragOverStage, setDragOverStage] = useState(false);
+  const [dragOverPic, setDragOverPic] = useState<{
+    shapeId: string;
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    rot: number;
+  } | null>(null);
+  const dragDepthRef = useRef(0);
 
   // active gesture lives in one ref so the window listeners (installed once) never
   // go stale, and re-renders during a drag don't churn them.
@@ -741,6 +761,10 @@ export function SvgSlide({
     selectedShapes.length === 1 &&
     selectedShapes[0].type === 'pic' &&
     pictureCropModeId === selectedShapes[0].id
+      ? selectedShapes[0]
+      : null;
+  const selectedPic =
+    !readOnly && selectedShapes.length === 1 && selectedShapes[0].type === 'pic'
       ? selectedShapes[0]
       : null;
 
@@ -2338,6 +2362,275 @@ export function SvgSlide({
     setPictureCropMode
   ]);
 
+  // Clipboard image paste (Cmd+V / Ctrl+V) on the slide stage.
+  useEffect(() => {
+    if (readOnly || !deck || !slide) return;
+    const host = hostRef.current;
+    if (!host) return;
+    const onPaste = (e: ClipboardEvent) => {
+      if (editingId || editingCell) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('[contenteditable="true"], input, textarea')) {
+        return;
+      }
+      const file = firstImageFileFromDataTransfer(e.clipboardData);
+      if (!file) return;
+      e.preventDefault();
+      readImageFromFile(file).then((asset) => {
+        const curDeck = store.getState().deck;
+        const curSlide = curDeck?.slides[store.getState().activeSlide];
+        if (!curDeck || !curSlide) return;
+        const { cx, cy } = fitImageToDefaultBox(asset.naturalSize);
+        const x = Math.max(0, Math.round((curDeck.size.cx - cx) / 2));
+        const y = Math.max(0, Math.round((curDeck.size.cy - cy) / 2));
+        const res = store.executeCommand(
+          {
+            type: 'insert-shape',
+            slideId: curSlide.path,
+            shape: {
+              kind: 'image',
+              bytes: asset.bytes,
+              extension: asset.extension,
+              x,
+              y,
+              cx,
+              cy
+            }
+          },
+          'Paste image'
+        );
+        const createdId = res?.createdShapeIds[0];
+        if (createdId) select(createdId);
+      });
+    };
+    host.addEventListener('paste', onPaste);
+    return () => host.removeEventListener('paste', onPaste);
+  }, [readOnly, deck, slide, editingId, editingCell, store, select]);
+
+  const hitPictureAtClientPoint = (clientX: number, clientY: number) => {
+    const svgEl = svgHostRef.current?.querySelector('svg');
+    const hostEl = hostRef.current;
+    if (!svgEl || !hostEl || !slide || !slideSize) return null;
+    const svgRect = svgEl.getBoundingClientRect();
+    if (!svgRect.width || !svgRect.height) return null;
+    const scale = svgRect.width / slideSize.cx;
+    const emuX = (clientX - svgRect.left) / scale;
+    const emuY = (clientY - svgRect.top) / scale;
+    const hostRect = hostEl.getBoundingClientRect();
+    const originX = svgRect.left - hostRect.left + hostEl.scrollLeft;
+    const originY = svgRect.top - hostRect.top + hostEl.scrollTop;
+    for (let i = slide.shapes.length - 1; i >= 0; i--) {
+      const candidate = slide.shapes[i];
+      if (candidate.type !== 'pic' || !candidate.xfrm) continue;
+      const { x, y, cx, cy, rot } = candidate.xfrm;
+      if (emuX >= x && emuX <= x + cx && emuY >= y && emuY <= y + cy) {
+        return {
+          shape: candidate,
+          emuX,
+          emuY,
+          overlay: {
+            shapeId: candidate.id,
+            left: originX + x * scale,
+            top: originY + y * scale,
+            width: cx * scale,
+            height: cy * scale,
+            rot
+          }
+        };
+      }
+    }
+    return { shape: null, emuX, emuY, overlay: null };
+  };
+
+  const hasDraggedFiles = (dt: DataTransfer | null | undefined) => {
+    if (!dt) return false;
+    if (dt.files?.length) return true;
+    const types = Array.from(dt.types || []);
+    return types.includes('Files');
+  };
+
+  const onStageDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
+    if (readOnly || !deck || !slide || !hasDraggedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setDragOverStage(true);
+    const hit = hitPictureAtClientPoint(e.clientX, e.clientY);
+    setDragOverPic(hit?.overlay ?? null);
+  };
+
+  const onStageDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (readOnly || !deck || !slide || !hasDraggedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    if (!dragOverStage) setDragOverStage(true);
+    const hit = hitPictureAtClientPoint(e.clientX, e.clientY);
+    const nextOverlay = hit?.overlay ?? null;
+    setDragOverPic((prev) =>
+      prev?.shapeId === nextOverlay?.shapeId ? prev : nextOverlay
+    );
+  };
+
+  const onStageDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (readOnly || !dragOverStage) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setDragOverStage(false);
+      setDragOverPic(null);
+    }
+  };
+
+  const onStageDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    if (readOnly || !deck || !slide) return;
+    const file = firstImageFileFromDataTransfer(e.dataTransfer);
+    dragDepthRef.current = 0;
+    setDragOverStage(false);
+    setDragOverPic(null);
+    if (!file) return;
+    e.preventDefault();
+    const hit = hitPictureAtClientPoint(e.clientX, e.clientY);
+    const targetPicId = hit?.shape?.id ?? null;
+    const dropEmu = hit ? { x: hit.emuX, y: hit.emuY } : null;
+    const slidePath = slide.path;
+    readImageFromFile(file).then((asset) => {
+      const curDeck = store.getState().deck;
+      const curSlide = curDeck?.slides.find((s) => s.path === slidePath);
+      if (!curDeck || !curSlide) return;
+      if (targetPicId) {
+        store.executeCommand(
+          {
+            type: 'replace-image',
+            slideId: curSlide.path,
+            shapeId: targetPicId,
+            bytes: asset.bytes,
+            extension: asset.extension,
+            fitMode: 'fill',
+            naturalSize: asset.naturalSize || undefined
+          },
+          'Replace image'
+        );
+        select(targetPicId);
+        return;
+      }
+      const { cx, cy } = fitImageToDefaultBox(asset.naturalSize);
+      const rawX = dropEmu ? dropEmu.x - cx / 2 : (curDeck.size.cx - cx) / 2;
+      const rawY = dropEmu ? dropEmu.y - cy / 2 : (curDeck.size.cy - cy) / 2;
+      const x = Math.max(0, Math.min(curDeck.size.cx - cx, Math.round(rawX)));
+      const y = Math.max(0, Math.min(curDeck.size.cy - cy, Math.round(rawY)));
+      const res = store.executeCommand(
+        {
+          type: 'insert-shape',
+          slideId: curSlide.path,
+          shape: {
+            kind: 'image',
+            bytes: asset.bytes,
+            extension: asset.extension,
+            x,
+            y,
+            cx,
+            cy
+          }
+        },
+        'Insert image'
+      );
+      const createdId = res?.createdShapeIds[0];
+      if (createdId) select(createdId);
+    });
+  };
+
+  const handleFloatingReplaceImage = (
+    asset: LoadedImageAsset,
+    fitMode: PictureFitMode
+  ) => {
+    if (!slide || !selectedPic) return;
+    store.executeCommand(
+      {
+        type: 'replace-image',
+        slideId: slide.path,
+        shapeId: selectedPic.id,
+        bytes: asset.bytes,
+        extension: asset.extension,
+        fitMode,
+        naturalSize: asset.naturalSize || undefined
+      },
+      'Replace image'
+    );
+  };
+
+  const handleFloatingToggleFit = (nextMode: PictureFitMode) => {
+    if (!deck || !slide || !selectedPic) return;
+    const picId = selectedPic.id;
+    const slidePath = slide.path;
+    measurePictureInDeck(deck, slide, selectedPic).then((naturalSize) => {
+      store.executeCommand(
+        {
+          type: 'set-picture-fit-mode',
+          slideId: slidePath,
+          shapeId: picId,
+          mode: nextMode,
+          naturalSize: naturalSize || undefined
+        },
+        nextMode === 'fill' ? 'Fill image frame' : 'Fit image in frame'
+      );
+    });
+  };
+
+  const handleFloatingCornerRadius = (preset: PictureCornerRadiusPreset) => {
+    if (!slide || !selectedPic) return;
+    store.executeCommand(
+      {
+        type: 'set-picture-corner-radius',
+        slideId: slide.path,
+        shapeId: selectedPic.id,
+        radius: preset
+      },
+      'Change image corners'
+    );
+  };
+
+  const handleFloatingSaveAltText = (altText: string) => {
+    if (!slide || !selectedPic) return;
+    store.executeCommand(
+      {
+        type: 'set-picture-alt-text',
+        slideId: slide.path,
+        shapeId: selectedPic.id,
+        altText
+      },
+      'Edit image alt text'
+    );
+  };
+
+  const handleFloatingResetCrop = () => {
+    if (!slide || !selectedPic) return;
+    const cur = readPictureCrop(selectedPic);
+    store.executeCommand(
+      {
+        type: 'set-picture-crop',
+        slideId: slide.path,
+        shapeId: selectedPic.id,
+        crop: {
+          clipGeometry: cur.clipGeometry,
+          cropPct: { left: 0, top: 0, right: 0, bottom: 0 }
+        }
+      },
+      'Reset picture crop'
+    );
+  };
+
+  const handleFloatingDeleteImage = () => {
+    if (!slide || !selectedPic) return;
+    store.executeCommand(
+      {
+        type: 'delete-shapes',
+        slideId: slide.path,
+        shapeIds: [selectedPic.id]
+      },
+      'Delete image'
+    );
+    select(null);
+  };
+
   if (!deck)
     return (
       <div style={styles.empty}>
@@ -2355,6 +2648,10 @@ export function SvgSlide({
       onClick={onHostClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
+      onDragEnter={onStageDragEnter}
+      onDragOver={onStageDragOver}
+      onDragLeave={onStageDragLeave}
+      onDrop={onStageDrop}
     >
       <div ref={svgHostRef} style={{ ...styles.frame, width: `${zoom}%` }} />
       {tableMenu && (
@@ -3136,6 +3433,109 @@ export function SvgSlide({
               </div>
             </>
           )}
+        </div>
+      )}
+      {selectedPic && box && !editingId && !editingCell && (
+        <FloatingImageBar
+          shape={selectedPic}
+          box={box}
+          stageWidth={hostRef.current?.clientWidth || 960}
+          isCropping={!!cropShape}
+          onReplaceImage={handleFloatingReplaceImage}
+          onToggleCrop={() =>
+            setPictureCropMode(cropShape ? null : selectedPic.id)
+          }
+          onResetCrop={handleFloatingResetCrop}
+          onToggleFitMode={handleFloatingToggleFit}
+          onSelectCornerRadius={handleFloatingCornerRadius}
+          onSaveAltText={handleFloatingSaveAltText}
+          onDelete={handleFloatingDeleteImage}
+        />
+      )}
+      {dragOverStage && !dragOverPic && (
+        <div
+          data-overlay
+          data-stage-drop-overlay
+          style={{
+            position: 'absolute',
+            inset: 12,
+            borderRadius: 10,
+            border: '2px dashed #2563eb',
+            background: 'rgba(37, 99, 235, 0.08)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 50,
+            pointerEvents: 'none'
+          }}
+        >
+          <div
+            style={{
+              padding: '9px 16px',
+              borderRadius: 99,
+              background: '#2563eb',
+              color: '#fff',
+              fontSize: 13,
+              fontWeight: 600,
+              boxShadow: '0 8px 24px rgba(37, 99, 235, 0.34)'
+            }}
+          >
+            Drop image to insert on slide
+          </div>
+        </div>
+      )}
+      {dragOverPic && (
+        <div
+          data-overlay
+          data-image-drop-replace-halo={dragOverPic.shapeId}
+          style={{
+            position: 'absolute',
+            left: dragOverPic.left,
+            top: dragOverPic.top,
+            width: dragOverPic.width,
+            height: dragOverPic.height,
+            transform: dragOverPic.rot
+              ? `rotate(${dragOverPic.rot}deg)`
+              : undefined,
+            transformOrigin: 'center',
+            background: 'rgba(37, 99, 235, 0.78)',
+            border: '2.5px dashed #ffffff',
+            borderRadius: 6,
+            boxSizing: 'border-box',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 5,
+            color: '#ffffff',
+            textAlign: 'center',
+            padding: 12,
+            zIndex: 50,
+            pointerEvents: 'none'
+          }}
+        >
+          <svg
+            width={22}
+            height={22}
+            viewBox='0 0 24 24'
+            style={{
+              fill: 'none',
+              stroke: '#ffffff',
+              strokeWidth: 2,
+              strokeLinecap: 'round',
+              strokeLinejoin: 'round'
+            }}
+          >
+            <polyline points='23 4 23 10 17 10' />
+            <polyline points='1 20 1 14 7 14' />
+            <path d='M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15' />
+          </svg>
+          <strong style={{ fontSize: 14, fontWeight: 700 }}>
+            Drop to replace image
+          </strong>
+          <span style={{ fontSize: 11.5, opacity: 0.92 }}>
+            Preserves frame size &amp; Fill mode
+          </span>
         </div>
       )}
     </div>

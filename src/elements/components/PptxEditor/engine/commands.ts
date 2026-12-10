@@ -1,5 +1,8 @@
 import type {
+  ImageDimensions,
+  PictureCornerRadiusPreset,
   PictureCrop,
+  PictureFitMode,
   RichPara,
   TableBorderTarget,
   TableCellRange,
@@ -144,6 +147,35 @@ export type EditorCommand =
       shapeId: string;
       crop: PictureCrop;
       geometry?: Partial<Xfrm>;
+    }
+  | {
+      type: 'replace-image';
+      slideId: string;
+      shapeId: string;
+      bytes: Uint8Array;
+      extension: string;
+      fitMode?: PictureFitMode;
+      naturalSize?: ImageDimensions;
+      altText?: string;
+    }
+  | {
+      type: 'set-picture-fit-mode';
+      slideId: string;
+      shapeId: string;
+      mode: PictureFitMode;
+      naturalSize?: ImageDimensions;
+    }
+  | {
+      type: 'set-picture-corner-radius';
+      slideId: string;
+      shapeId: string;
+      radius: PictureCornerRadiusPreset;
+    }
+  | {
+      type: 'set-picture-alt-text';
+      slideId: string;
+      shapeId: string;
+      altText: string;
     }
   | {
       type: 'edit-table';
