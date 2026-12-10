@@ -27,6 +27,7 @@ jest.mock('../init', () => ({
   restoredFileKeys: new Set(),
   setFieldValues: () => {},
   normalizeKnownAsciiValues: (values: Record<string, any>) => values,
+  findSelectionServars: () => new Map(),
   markStepCompleted: () => {},
   registerKnownFieldKeys: () => {},
   registerTextVariableFields: () => {}

@@ -2,6 +2,7 @@ import {
   defaultClient,
   FeatheryFieldTypes,
   fieldValues,
+  findSelectionServars,
   normalizeKnownAsciiValues
 } from '../init';
 import debounce from 'lodash.debounce';
@@ -10,7 +11,11 @@ import {
   FieldStyles,
   getDefaultFormFieldValue,
   isRepeatedFileField,
-  OptionType
+  isSelectionField,
+  OptionType,
+  toSelection,
+  toSelectionFieldValue,
+  toSelectionList
 } from '../fieldHelperFunctions';
 import {
   evalComparisonRule,
@@ -104,8 +109,18 @@ export default class Field {
     )
       return new Proxy(fieldVal as object, {
         set: (target: any, property: any, value) => {
+          // A row of a repeated selection field holds its own selection
+          // list, and an entry of a single list is one selection
+          const selectionServar = isArrayIndex(property)
+            ? this._getSelectionServar()
+            : null;
+          let entry = value;
+          if (selectionServar)
+            entry = selectionServar.repeated
+              ? toSelectionList(selectionServar, value)
+              : toSelection(value);
           const parsed = parseUserVal(
-            value,
+            entry,
             this._fieldKey,
             internalState[this._formUuid]?.client.formKey
           );
@@ -125,12 +140,28 @@ export default class Field {
   // set raw field value
   set value(val: FeatheryFieldTypes) {
     const formKey = internalState[this._formUuid]?.client.formKey;
-    const next = Array.isArray(val)
-      ? val.map((entry) => parseUserVal(entry, this._fieldKey, formKey))
-      : parseUserVal(val, this._fieldKey, formKey);
+    const selectionServar = this._getSelectionServar();
+    const shaped = selectionServar
+      ? toSelectionFieldValue(selectionServar, val)
+      : val;
+    const next = Array.isArray(shaped)
+      ? shaped.map((entry) => parseUserVal(entry, this._fieldKey, formKey))
+      : parseUserVal(shaped, this._fieldKey, formKey);
     realignFilePathMap(this._fieldKey, fieldValues[this._fieldKey], next);
     fieldValues[this._fieldKey] = next;
     this._runFieldUpdate();
+  }
+
+  // The servar when this field is a selection field. fieldValues is shared by
+  // every loaded form, so a key that is not on this form is looked up on the
+  // others.
+  _getSelectionServar(): any {
+    if (this._hiddenField) return null;
+    const servar = internalState[this._formUuid]?.steps
+      ? this._getSourceField()?.servar
+      : null;
+    if (servar) return isSelectionField(servar) ? servar : null;
+    return findSelectionServars([this._fieldKey]).get(this._fieldKey) ?? null;
   }
 
   _getFormSpecificProps(): {
