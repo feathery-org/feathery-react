@@ -560,6 +560,77 @@ it('formats escaped percent number codes without multiplying by 100 while scalin
   expect(renderPieLabel(25, '0\\%')).not.toContain('2500%');
   expect(renderPieLabel(25, '0.0"%"')).toContain('25.0%');
   expect(renderPieLabel(0.25, '0%')).toContain('25%');
+
+  // Conditional multi-section format: select matching section before percent scaling
+  expect(renderPieLabel(25, '[>=1]0\\%;0%')).toContain('25%');
+  expect(renderPieLabel(25, '[>=1]0\\%;0%')).not.toContain('2500%');
+  expect(renderPieLabel(0.25, '[>=1]0\\%;0%')).toContain('25%');
+  expect(renderPieLabel(25, '[>=1.0]0\\%;0.0%')).toContain('25%');
+  expect(renderPieLabel(0.255, '[>=1.0]0\\%;0.0%')).toContain('25.5%');
+
+  // Positional multi-section format (positive;negative;zero) on a bar chart
+  deck.pkg.setXmlPart(chartPart, [
+    el('c:chartSpace', undefined, [
+      el('c:chart', undefined, [
+        el('c:plotArea', undefined, [
+          el('c:barChart', undefined, [
+            el('c:barDir', { val: 'col' }),
+            el('c:grouping', { val: 'clustered' }),
+            el('c:ser', undefined, [
+              el('c:idx', { val: '0' }),
+              el('c:order', { val: '0' }),
+              el('c:dLbls', undefined, [
+                el('c:numFmt', { formatCode: '0%;0\\%;0', sourceLinked: '0' }),
+                el('c:showVal', { val: '1' })
+              ]),
+              el('c:cat', undefined, [
+                el('c:strRef', undefined, [
+                  el('c:strCache', undefined, [
+                    el('c:pt', { idx: '0' }, [el('c:v', undefined, [{ '#text': 'Pos' }])]),
+                    el('c:pt', { idx: '1' }, [el('c:v', undefined, [{ '#text': 'Neg' }])]),
+                    el('c:pt', { idx: '2' }, [el('c:v', undefined, [{ '#text': 'Zero' }])])
+                  ])
+                ])
+              ]),
+              el('c:val', undefined, [
+                el('c:numRef', undefined, [
+                  el('c:numCache', undefined, [
+                    el('c:pt', { idx: '0' }, [el('c:v', undefined, [{ '#text': '0.25' }])]),
+                    el('c:pt', { idx: '1' }, [el('c:v', undefined, [{ '#text': '-25' }])]),
+                    el('c:pt', { idx: '2' }, [el('c:v', undefined, [{ '#text': '0' }])])
+                  ])
+                ])
+              ])
+            ]),
+            el('c:axId', { val: '1' }),
+            el('c:axId', { val: '2' })
+          ]),
+          el('c:catAx', undefined, [
+            el('c:axId', { val: '1' }),
+            el('c:delete', { val: '0' }),
+            el('c:axPos', { val: 'b' }),
+            el('c:crossAx', { val: '2' })
+          ]),
+          el('c:valAx', undefined, [
+            el('c:axId', { val: '2' }),
+            el('c:delete', { val: '0' }),
+            el('c:axPos', { val: 'l' }),
+            el('c:crossAx', { val: '1' })
+          ])
+        ])
+      ])
+    ])
+  ]);
+  const barLabels = [
+    ...renderSlideSvg(deck, slide).querySelectorAll(
+      `[data-shape-id="${shape.id}"] [data-chart] text`
+    )
+  ].map((node) => node.textContent);
+  expect(barLabels).toContain('25%');
+  expect(barLabels).toContain('-25%');
+  expect(barLabels).not.toContain('-2500%');
+  expect(barLabels).toContain('0');
+  expect(barLabels).not.toContain('0%');
 });
 
 it('renders both value and percentage on pie data labels using the configured or default separator', () => {

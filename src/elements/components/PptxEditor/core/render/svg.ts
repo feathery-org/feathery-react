@@ -1932,23 +1932,136 @@ function renderChartMarks(
     g.appendChild(group);
   };
 
-  const formatChartNum = (value: number, format?: string): string => {
-    if (!format) return Number(value.toFixed(2)).toString();
-    // Strip quoted literals ("...") and backslash-escaped chars (\.) so literal
-    // percent tokens (e.g. `0\%`, `0.0"%"`) do not trigger the 100x scaling rule.
-    let stripped = '';
-    let hasLiteralPercent = false;
+  const selectChartNumFormatSection = (
+    value: number,
+    format: string
+  ): string | undefined => {
+    const sections: string[] = [];
+    let current = '';
     for (let i = 0; i < format.length; i++) {
       const ch = format[i];
       if (ch === '\\' && i + 1 < format.length) {
-        if (format[i + 1] === '%') hasLiteralPercent = true;
+        current += ch + format[i + 1];
         i += 1;
         continue;
       }
       if (ch === '"') {
         const end = format.indexOf('"', i + 1);
         if (end >= 0) {
-          if (format.slice(i + 1, end).includes('%')) hasLiteralPercent = true;
+          current += format.slice(i, end + 1);
+          i = end;
+          continue;
+        }
+      }
+      if (ch === ';') {
+        sections.push(current);
+        current = '';
+        continue;
+      }
+      current += ch;
+    }
+    sections.push(current);
+
+    const numericSections = sections.slice(0, 3);
+    const parsed = numericSections.map((section) => {
+      const conditions: Array<{ op: string; threshold: number }> = [];
+      for (let i = 0; i < section.length; i++) {
+        const ch = section[i];
+        if (ch === '\\' && i + 1 < section.length) {
+          i += 1;
+          continue;
+        }
+        if (ch === '"') {
+          const end = section.indexOf('"', i + 1);
+          if (end >= 0) {
+            i = end;
+            continue;
+          }
+        }
+        if (ch === '[') {
+          const end = section.indexOf(']', i + 1);
+          if (end >= 0) {
+            const token = section.slice(i, end + 1);
+            const match = token.match(
+              /^\[(<=|>=|<>|<|>|=)\s*([+-]?\d+(?:\.\d+)?)\]$/
+            );
+            if (match) {
+              conditions.push({ op: match[1], threshold: Number(match[2]) });
+            }
+            i = end;
+          }
+        }
+      }
+      return { section, conditions };
+    });
+
+    const matchesCond = (op: string, threshold: number): boolean => {
+      switch (op) {
+        case '<':
+          return value < threshold;
+        case '<=':
+          return value <= threshold;
+        case '>':
+          return value > threshold;
+        case '>=':
+          return value >= threshold;
+        case '=':
+          return value === threshold;
+        case '<>':
+          return value !== threshold;
+        default:
+          return false;
+      }
+    };
+
+    if (parsed.some((entry) => entry.conditions.length > 0)) {
+      const matched = parsed.find(
+        (entry) =>
+          entry.conditions.length > 0 &&
+          entry.conditions.every((cond) => matchesCond(cond.op, cond.threshold))
+      );
+      if (matched) return matched.section;
+      const fallback = parsed.find((entry) => entry.conditions.length === 0);
+      return fallback?.section;
+    }
+
+    if (numericSections.length === 1) return numericSections[0];
+    if (numericSections.length === 2) {
+      return value < 0 ? numericSections[1] : numericSections[0];
+    }
+    if (value > 0) return numericSections[0];
+    if (value < 0) return numericSections[1];
+    return numericSections[2];
+  };
+
+  const formatChartNum = (value: number, format?: string): string => {
+    if (!format) return Number(value.toFixed(2)).toString();
+    const section = selectChartNumFormatSection(value, format);
+    if (section === undefined) return Number(value.toFixed(2)).toString();
+    if (section === '') return '';
+    // Strip quoted literals ("..."), backslash-escaped chars (\.), and bracket
+    // tokens ([>=1], [Red], etc.) so literal percent signs or condition decimals
+    // do not trigger the 100x scaling or decimal-precision rules.
+    let stripped = '';
+    let hasLiteralPercent = false;
+    for (let i = 0; i < section.length; i++) {
+      const ch = section[i];
+      if (ch === '\\' && i + 1 < section.length) {
+        if (section[i + 1] === '%') hasLiteralPercent = true;
+        i += 1;
+        continue;
+      }
+      if (ch === '"') {
+        const end = section.indexOf('"', i + 1);
+        if (end >= 0) {
+          if (section.slice(i + 1, end).includes('%')) hasLiteralPercent = true;
+          i = end;
+          continue;
+        }
+      }
+      if (ch === '[') {
+        const end = section.indexOf(']', i + 1);
+        if (end >= 0) {
           i = end;
           continue;
         }
