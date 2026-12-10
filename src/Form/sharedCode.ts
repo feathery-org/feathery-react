@@ -6,7 +6,9 @@
 // in the rule's outer scope, so they see `feathery` and the field globals but
 // not the rule's own variables.
 import { parse as acornParse, Options, Program } from 'acorn';
-import { SharedCodeInfo } from './definitions';
+import type { SharedCodeInfo } from './definitions';
+
+export type SharedCodeSource = Pick<SharedCodeInfo, 'key' | 'code'>;
 
 export interface SharedCodeImport {
   key: string;
@@ -171,7 +173,7 @@ function declarationNames(declaration: any): string[] {
   return declaration.id ? [declaration.id.name] : [];
 }
 
-function compileModule({ key, code }: SharedCodeInfo): SharedCodeModule {
+function compileModule({ key, code }: SharedCodeSource): SharedCodeModule {
   let program: Program;
   try {
     program = acornParse(code ?? '', {
@@ -225,7 +227,7 @@ function compileModule({ key, code }: SharedCodeInfo): SharedCodeModule {
 
 /** Compiles a form's shared code once, for every rule run to link against. */
 export function compileSharedCode(
-  sharedCodes: SharedCodeInfo[]
+  sharedCodes: SharedCodeSource[]
 ): SharedCodeModules {
   return Object.fromEntries(
     sharedCodes.map((sharedCode) => [sharedCode.key, compileModule(sharedCode)])
