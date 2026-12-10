@@ -21,6 +21,12 @@
       "import": "./dist/thumbnail-renderer.js",
       "require": "./cjs/thumbnail-renderer.js",
       "default": "./cjs/thumbnail-renderer.js"
+    },
+    "./shared-code": {
+      "types": "./dist/Form/sharedCode.d.ts",
+      "import": "./dist/shared-code.js",
+      "require": "./cjs/shared-code.js",
+      "default": "./cjs/shared-code.js"
     }
   },
   "engines": {
