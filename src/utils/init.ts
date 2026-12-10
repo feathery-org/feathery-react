@@ -1,7 +1,10 @@
 import FingerprintJS from '@fingerprintjs/fingerprintjs';
 import { v4 as uuidv4 } from 'uuid';
 
-import FeatheryClient, { updateRegionApiUrls } from './featheryClient';
+import FeatheryClient, {
+  updateLocalBackendUrl,
+  updateRegionApiUrls
+} from './featheryClient';
 import * as errors from './error';
 import {
   featheryWindow,
@@ -60,6 +63,7 @@ type InitOptions = {
   // iframes, so forms render under a strict CSP without 'unsafe-inline'.
   cspNonce?: string;
   _enterpriseRegion?: string;
+  _localBackendUrl?: string;
 };
 
 type InitState = {
@@ -167,6 +171,7 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
   initState.sdkKey = sdkKey;
   if (options._enterpriseRegion)
     initState.region = options._enterpriseRegion.toLowerCase();
+  updateLocalBackendUrl(options._localBackendUrl);
   updateRegionApiUrls(initState.region);
 
   if (options.userId) {

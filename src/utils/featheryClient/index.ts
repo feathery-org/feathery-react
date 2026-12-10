@@ -94,7 +94,6 @@ declare const __PACKAGE_VERSION__: string;
 setEnvironment('production');
 try {
   setEnvironment((process.env.BACKEND_ENV || 'production') as URL_ENUM);
-  setLocalBackendUrl(process.env.NEXT_PUBLIC_BACKEND_URL);
 } catch (e) {} // process.env won't exist in production build
 
 // client-utils builds the requests behind its own API helpers, so the SDK hands
@@ -109,6 +108,13 @@ export let CDN_URL = getCdnUrl();
 export let STATIC_URL = getStaticUrl();
 export let S3_URL = getS3Url();
 
+const refreshApiUrls = () => {
+  API_URL = getApiUrl();
+  CDN_URL = getCdnUrl();
+  STATIC_URL = getStaticUrl();
+  S3_URL = getS3Url();
+};
+
 export const updateRegionApiUrls = (region: string) => {
   const environmentMap: Record<string, URL_ENUM> = {
     au: 'productionAU',
@@ -119,10 +125,12 @@ export const updateRegionApiUrls = (region: string) => {
   if (!environmentMap[region]) return;
 
   setEnvironment(environmentMap[region]);
-  API_URL = getApiUrl();
-  CDN_URL = getCdnUrl();
-  STATIC_URL = getStaticUrl();
-  S3_URL = getS3Url();
+  refreshApiUrls();
+};
+
+export const updateLocalBackendUrl = (url?: string | null) => {
+  setLocalBackendUrl(url);
+  refreshApiUrls();
 };
 
 // An event held until the user interacts, with the submit queue it follows
