@@ -7,7 +7,7 @@ import {
   startsEndsWithQuotes
 } from '../utils/primitives';
 import { getFontFallback, isGenericFamily } from '../utils/fonts';
-import { isDirectionColumn } from '../utils/styles';
+import { getImageColorStyles, isDirectionColumn } from '../utils/styles';
 import { CSSProperties } from 'react';
 
 export const DEFAULT_MOBILE_BREAKPOINT = 478;
@@ -596,6 +596,10 @@ export const borderColorProps = [
   'border_left_color'
 ];
 
+// Style colors are stored as hex without the '#', except 'transparent'.
+export const cssColor = (color: string) =>
+  color === 'transparent' ? color : `#${color}`;
+
 /**
  * Handles the translation of server-side properties into responsive CSS
  * attributes
@@ -735,6 +739,21 @@ export default class ResponsiveStyles {
       (a: any, b: any) => ({
         [isDirectionColumn(b) ? 'alignItems' : 'justifyContent']: a
       })
+    );
+  }
+
+  // Shared by Button, button_group and Tabs: the image/icon size, gap and color.
+  applyImageStyles() {
+    this.applyWidth('img', 'image_');
+    this.applyMargin('img', 'image_');
+    this.applyColor('img', 'icon_color', 'color');
+    this.apply('img', 'image_color', getImageColorStyles);
+    this.apply('iconGap', 'flex_direction', nativeIconGapStyles);
+  }
+
+  applyImageStateColor(target: string, prefix: string, selector: string) {
+    this.apply(target, `${prefix}image_color`, (color: string) =>
+      color ? { [selector]: getImageColorStyles(color) } : {}
     );
   }
 
@@ -928,7 +947,7 @@ export default class ResponsiveStyles {
   applyColor(target: string, jsonProp: any, cssProp: any, important = false) {
     this.apply(target, jsonProp, (color: any) => {
       if (!color) return {};
-      color = `${color === 'transparent' ? color : `#${color}`}`;
+      color = cssColor(color);
       if (important) color = `${color} !important`;
       return { [cssProp]: color };
     });

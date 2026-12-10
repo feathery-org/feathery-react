@@ -3,16 +3,80 @@ import React, { useMemo } from 'react';
 import useMobileViewport from '../../hooks/useMobileViewport';
 import { hoverStylesGuard } from '../../utils/browser';
 import { isNum } from '../../utils/primitives';
-import { INNER_PADDING_KEYS } from '../styles';
+import {
+  cssColor,
+  hasImageMargins,
+  imgMaxSizeStyles,
+  INNER_PADDING_KEYS,
+  mergeMobileStyles,
+  nativeIconGapStyles
+} from '../styles';
+import {
+  hasIconGlyph,
+  IconGlyph,
+  IconGlyphData
+} from '../components/icons/iconGlyph';
 
 type TabEntry = {
   id: string;
   label: string;
   step_key: string;
+  icon_source?: string;
+  icon_glyph?: IconGlyphData | null;
 };
 
+// The mobile gap may face another side than the desktop one, so clear the rest.
+const AUTO_GAP_RESET = {
+  marginTop: 0,
+  marginRight: 0,
+  marginBottom: 0,
+  marginLeft: 0
+};
+// A state's icon takes its own color, else that state's text color, so the
+// default icon color never overrides hover or active styling.
+const stateIconColor = (iconColor?: string, fontColor?: string) => {
+  const color = iconColor || fontColor;
+  return color
+    ? { '[data-feathery-tab-icon]': { color: cssColor(color) } }
+    : {};
+};
+// Screen readers trim whitespace, so a blank label names nothing.
+const hasLabel = (entry: TabEntry) => !!entry.label?.trim();
+const GLYPH_FILL = { '& > svg': { width: '100%', height: '100%' } };
+const IMAGE_MARGIN_KEYS = [
+  'image_margin_top',
+  'image_margin_right',
+  'image_margin_bottom',
+  'image_margin_left'
+];
+
+// Each viewport gets the automatic icon gap only when its own image margins,
+// including the desktop ones mobile inherits, are all zero.
+function getIconGapStyles(element: any, styles: any, mobileKey: string) {
+  const desktop = element.styles ?? {};
+  const mobile = { ...desktop, ...element.mobile_styles };
+  const { [mobileKey]: mobileDirectionGap = {}, ...desktopGap } =
+    styles.getTarget('iconGap');
+  const hasDesktopGap = !hasImageMargins({ styles: desktop });
+  const gapStyles: any = hasDesktopGap ? desktopGap : {};
+  if (hasImageMargins({ styles: mobile })) return gapStyles;
+
+  if (Object.keys(mobileDirectionGap).length > 0)
+    gapStyles[mobileKey] = { ...AUTO_GAP_RESET, ...mobileDirectionGap };
+  else if (!hasDesktopGap)
+    gapStyles[mobileKey] = nativeIconGapStyles(mobile.flex_direction);
+  return gapStyles;
+}
+
 function applyTabsStyles(element: any, responsiveStyles: any) {
-  responsiveStyles.addTargets('tabsContainer', 'tab', 'tabActive', 'tabHover');
+  responsiveStyles.addTargets(
+    'tabsContainer',
+    'tab',
+    'tabActive',
+    'tabHover',
+    'img',
+    'iconGap'
+  );
 
   responsiveStyles.apply('tabsContainer', 'gap', (gap: number) => ({
     gap: gap ? `${gap}px` : undefined
@@ -36,6 +100,13 @@ function applyTabsStyles(element: any, responsiveStyles: any) {
   );
   responsiveStyles.applyBorders({ target: 'tab' });
   responsiveStyles.applyFontStyles('tab', false, true);
+  responsiveStyles.applyFlexDirection('tab');
+  responsiveStyles.applyContentAlign('tab');
+  responsiveStyles.applyImageStyles();
+  // Theme style maps can omit sides; a missing side is 0 so one authored side still applies.
+  responsiveStyles.apply('img', IMAGE_MARGIN_KEYS, (...sides: any[]) => ({
+    margin: sides.map((side) => `${Number(side) || 0}px`).join(' ')
+  }));
 
   responsiveStyles.applyColor(
     'tabHover',
@@ -43,6 +114,11 @@ function applyTabsStyles(element: any, responsiveStyles: any) {
     'background'
   );
   responsiveStyles.applyColor('tabHover', 'hover_font_color', 'color');
+  responsiveStyles.apply(
+    'tabHover',
+    ['hover_icon_color', 'hover_font_color'],
+    stateIconColor
+  );
   responsiveStyles.applyBorders({ target: 'tabHover', prefix: 'hover_' });
 
   responsiveStyles.applyColor(
@@ -51,6 +127,11 @@ function applyTabsStyles(element: any, responsiveStyles: any) {
     'background'
   );
   responsiveStyles.applyColor('tabActive', 'selected_font_color', 'color');
+  responsiveStyles.apply(
+    'tabActive',
+    ['selected_icon_color', 'selected_font_color'],
+    stateIconColor
+  );
   responsiveStyles.applyBorders({ target: 'tabActive', prefix: 'selected_' });
 
   return responsiveStyles;
@@ -85,6 +166,39 @@ function TabsElement({
   const baseTabStyles = styles.getTarget('tab');
   const activeStyles = styles.getTarget('tabActive');
   const hoverStyles = hoverStylesGuard(styles.getTarget('tabHover'));
+  const imgStyles = styles.getTargets('img');
+  const breakpoint = styles.getMobileBreakpoint();
+  const mobileKey = `@media (max-width: ${breakpoint}px)`;
+  const getIconStyles = (gapStyles: any) => ({
+    ...imgMaxSizeStyles,
+    ...imgStyles,
+    ...gapStyles,
+    ...(element.styles?.image_width && GLYPH_FILL),
+    [mobileKey]: {
+      // The gap's own @media block would replace the image's, so merge the two.
+      ...mergeMobileStyles(imgStyles, gapStyles, breakpoint)[mobileKey],
+      ...(element.mobile_styles?.image_width && GLYPH_FILL)
+    }
+  });
+  const labeledIconStyles = getIconStyles(
+    getIconGapStyles(element, styles, mobileKey)
+  );
+  // With no label to space from, the gap would push the icon off center.
+  const iconOnlyStyles = getIconStyles({});
+
+  const renderMedia = (entry: TabEntry) => {
+    if (!hasIconGlyph(entry.icon_glyph)) return null;
+    const iconStyles = hasLabel(entry) ? labeledIconStyles : iconOnlyStyles;
+    return (
+      <span
+        data-feathery-tab-icon={entry.icon_source}
+        aria-hidden
+        css={{ display: 'inline-flex', alignItems: 'center', ...iconStyles }}
+      >
+        <IconGlyph glyph={entry.icon_glyph as IconGlyphData} />
+      </span>
+    );
+  };
 
   if (presentation === 'menu') {
     const hasActiveEntry = entries.some((entry) => entry.step_key === stepKey);
@@ -127,7 +241,7 @@ function TabsElement({
           )}
           {entries.map((entry) => (
             <option key={entry.id} value={entry.step_key}>
-              {entry.label}
+              {hasLabel(entry) ? entry.label : entry.step_key}
             </option>
           ))}
         </select>
@@ -171,16 +285,23 @@ function TabsElement({
       )}
       {entries.map((entry, index) => {
         const isActive = entry.step_key === stepKey;
+        const media = renderMedia(entry);
         return (
           <button
             key={entry.id}
             type='button'
+            aria-label={media && !hasLabel(entry) ? entry.step_key : undefined}
             className={isActive ? 'active' : undefined}
             css={{
               flex: 1,
               border: 'none',
               cursor: editMode ? 'default' : 'pointer',
               transition: '0.2s ease all',
+              ...(media && {
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }),
               ...baseTabStyles,
               '&:hover': hoverStyles,
               '&.active': activeStyles
@@ -190,6 +311,7 @@ function TabsElement({
               onTabClick?.(entry, index);
             }}
           >
+            {media}
             {entry.label}
           </button>
         );
