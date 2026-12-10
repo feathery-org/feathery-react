@@ -30,7 +30,7 @@ import {
   usePptxEditorStore
 } from '../state/PptxEditorContext';
 import { snapMove, type Guide } from './snap';
-import { readBodyProps } from '../core/model/textLayout';
+import { resolveBodyProps } from '../core/model/resolve';
 import { selectedTextRanges } from './textSelection';
 import type { EditorCommand, TableEditOperation } from '../engine';
 import { canUngroup } from '../core/model/groups';
@@ -958,7 +958,7 @@ export function SvgSlide({
       setEditingId(null);
       return;
     }
-    const body = readBodyProps(editShape.text?.node);
+    const body = resolveBodyProps(deck, slide, editShape);
     const fontScale =
       body.autofit?.type === 'normal'
         ? Math.max(0.01, (body.autofit.fontScalePct ?? 100) / 100)
@@ -1556,8 +1556,30 @@ export function SvgSlide({
         const next = deepClone(start);
         const clampRange = (value: number, min: number, max: number) =>
           Math.max(min, Math.min(max, value));
-        const clamp = (value: number, max: number) => clampRange(value, 0, max);
+        const clampPan = (
+          value: number,
+          startEdge: number,
+          oppositeStartEdge: number,
+          totalCrop: number
+        ) => {
+          if (totalCrop >= 0 && startEdge >= 0 && oppositeStartEdge >= 0) {
+            return clampRange(value, 0, totalCrop);
+          }
+          // Signed / negative out-crop: preserve totalCrop = left + right and keep
+          // the image overlapping the frame without snapping existing padding.
+          return clampRange(
+            value,
+            Math.min(startEdge, totalCrop - 99),
+            Math.max(startEdge, 99)
+          );
+        };
         if (g.cropMove) {
+          const startHorizUncropped =
+            Math.abs(start.cropPct.left) < 0.01 &&
+            Math.abs(start.cropPct.right) < 0.01;
+          const startVertUncropped =
+            Math.abs(start.cropPct.top) < 0.01 &&
+            Math.abs(start.cropPct.bottom) < 0.01;
           let horizontalCrop = start.cropPct.left + start.cropPct.right;
           let verticalCrop = start.cropPct.top + start.cropPct.bottom;
           let baseLeft = start.cropPct.left;
@@ -1568,12 +1590,12 @@ export function SvgSlide({
           // mathematically clamped to zero. Create a modest centered crop on
           // the first drag and shrink the frame by the same amount. Keeping
           // frameSize / visibleSource constant crops the image without zooming.
-          if (horizontalCrop < 0.01 && Math.abs(dxPct) > 0.1) {
+          if (startHorizUncropped && Math.abs(dxPct) > 0.1) {
             horizontalCrop = 12;
             baseLeft = 6;
             createdHorizontalCrop = true;
           }
-          if (verticalCrop < 0.01 && Math.abs(dyPct) > 0.1) {
+          if (startVertUncropped && Math.abs(dyPct) > 0.1) {
             verticalCrop = 12;
             baseTop = 6;
             createdVerticalCrop = true;
@@ -1597,22 +1619,26 @@ export function SvgSlide({
               width: Math.max(8, cx * scale),
               height: Math.max(8, cy * scale)
             });
-          } else if (
-            start.cropPct.left + start.cropPct.right < 0.01 ||
-            start.cropPct.top + start.cropPct.bottom < 0.01
-          ) {
+          } else if (startHorizUncropped || startVertUncropped) {
             // Returning to the gesture origin must also discard an automatically
             // created frame crop from an earlier mousemove in this gesture.
             g.targets[0].pending = undefined;
             setBox(g.startBox);
           }
           // Drag the source image beneath a fixed crop frame, like PowerPoint.
-          next.cropPct.left = clamp(
+          next.cropPct.left = clampPan(
             baseLeft - dxPct * visibleW,
+            createdHorizontalCrop ? baseLeft : start.cropPct.left,
+            createdHorizontalCrop ? baseLeft : start.cropPct.right,
             horizontalCrop
           );
           next.cropPct.right = horizontalCrop - next.cropPct.left;
-          next.cropPct.top = clamp(baseTop - dyPct * visibleH, verticalCrop);
+          next.cropPct.top = clampPan(
+            baseTop - dyPct * visibleH,
+            createdVerticalCrop ? baseTop : start.cropPct.top,
+            createdVerticalCrop ? baseTop : start.cropPct.bottom,
+            verticalCrop
+          );
           next.cropPct.bottom = verticalCrop - next.cropPct.top;
         } else {
           const d = g.dir!;

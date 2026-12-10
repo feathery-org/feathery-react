@@ -9,6 +9,7 @@ import {
 import { deepClone } from '../opc/deepClone';
 import { readShapeNode } from './read';
 import { refreshSlideModel } from './import';
+import { tableColumns, tableRows } from './table';
 import type { Deck, Shape, Slide } from './types';
 
 // Unrotated, unflipped groups (including scaled groups whose direct children
@@ -111,6 +112,21 @@ export function ungroupShape(deck: Deck, slide: Slide, group: Shape): string[] {
       }
       setAttr(ext, 'cx', String(Math.round(member.xfrm.cx * sx)));
       setAttr(ext, 'cy', String(Math.round(member.xfrm.cy * sy)));
+      if (member.type === 'table') {
+        for (const col of tableColumns(member)) {
+          const w = Number(getAttr(col, 'w'));
+          if (w > 0) setAttr(col, 'w', String(Math.round(w * sx)));
+        }
+        for (const row of tableRows(member)) {
+          const raw = getAttr(row, 'h');
+          if (raw !== undefined) {
+            const h = Number(raw);
+            if (Number.isFinite(h) && h > 0) {
+              setAttr(row, 'h', String(Math.round(h * sy)));
+            }
+          }
+        }
+      }
     }
     // Materialize <a:grpFill/> onto the ungrouped child so its background fill
     // doesn't vanish once detached from <p:grpSpPr>.

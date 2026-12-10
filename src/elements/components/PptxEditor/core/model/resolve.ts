@@ -247,18 +247,22 @@ export function resolveBodyProps(
   return merged;
 }
 
-/** A missing fill inherits as a unit; an explicit noFill stops the cascade. */
-export function resolveShapeFill(
+/** A missing fill inherits as a unit; an explicit noFill stops the cascade.
+ *  Returns both the winning spPr node and the OPC part that declares it so
+ *  part-local relationships (such as a:blipFill r:embed) resolve in that part. */
+export function resolveShapeFillWithPart(
   deck: Deck,
   slide: Slide,
   shape: Shape
-): ONode | undefined {
-  const hasFill = (spPr: ONode | undefined) =>
-    spPr &&
+): { spPr: ONode; part: string } | undefined {
+  const hasFill = (spPr: ONode | undefined): spPr is ONode =>
+    !!spPr &&
     ['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill'].some(
       (tag) => child(spPr, `a:${tag}`)
     );
-  if (hasFill(shape.spPr)) return shape.spPr;
+  if (hasFill(shape.spPr)) {
+    return { spPr: shape.spPr, part: shape.ownerPart || slide.path };
+  }
   const ph = placeholderOf(shape);
   if (!ph) return undefined;
   const layout = deck.pkg.layoutFor(slide.path);
@@ -270,9 +274,18 @@ export function resolveShapeFill(
     if (!part || !deck.pkg.hasPart(part)) continue;
     const inherited = findPlaceholder(xmlRoot(deck.pkg.tree(part)), type, idx);
     const spPr = inherited && child(inherited, 'p:spPr');
-    if (hasFill(spPr)) return spPr;
+    if (hasFill(spPr)) return { spPr, part };
   }
   return undefined;
+}
+
+/** A missing fill inherits as a unit; an explicit noFill stops the cascade. */
+export function resolveShapeFill(
+  deck: Deck,
+  slide: Slide,
+  shape: Shape
+): ONode | undefined {
+  return resolveShapeFillWithPart(deck, slide, shape)?.spPr;
 }
 
 /** Resolve the list/bullet/default-run props a paragraph inherits at a level, from its shape, placeholder and master */

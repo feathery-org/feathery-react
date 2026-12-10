@@ -505,3 +505,121 @@ it('keeps chart background and doughnut hole transparent by default and places n
   // Zero axis is at right side of plot (~95% of chart width), well past 50% of chart width
   expect(xPos).toBeGreaterThan(shape.xfrm!.cx * 0.5);
 });
+
+it('formats escaped percent number codes without multiplying by 100 while scaling unescaped percent codes', () => {
+  const deck = importDeck(
+    new Uint8Array(readFileSync(resolve(__dirname, 'fixtures/charts.pptx')))
+  );
+  const slide = deck.slides[0];
+  const shape = slide.shapes[0];
+  const chartPart = shape.chartPart!;
+
+  const renderPieLabel = (value: number, formatCode: string) => {
+    deck.pkg.setXmlPart(chartPart, [
+      el('c:chartSpace', undefined, [
+        el('c:chart', undefined, [
+          el('c:plotArea', undefined, [
+            el('c:pieChart', undefined, [
+              el('c:ser', undefined, [
+                el('c:idx', { val: '0' }),
+                el('c:order', { val: '0' }),
+                el('c:dLbls', undefined, [
+                  el('c:numFmt', { formatCode, sourceLinked: '0' }),
+                  el('c:showVal', { val: '1' })
+                ]),
+                el('c:cat', undefined, [
+                  el('c:strRef', undefined, [
+                    el('c:strCache', undefined, [
+                      el('c:pt', { idx: '0' }, [el('c:v', undefined, [{ '#text': 'A' }])])
+                    ])
+                  ])
+                ]),
+                el('c:val', undefined, [
+                  el('c:numRef', undefined, [
+                    el('c:numCache', undefined, [
+                      el('c:pt', { idx: '0' }, [
+                        el('c:v', undefined, [{ '#text': String(value) }])
+                      ])
+                    ])
+                  ])
+                ])
+              ])
+            ])
+          ])
+        ])
+      ])
+    ]);
+    const svg = renderSlideSvg(deck, slide);
+    const texts = [
+      ...svg.querySelectorAll(`[data-shape-id="${shape.id}"] [data-chart] text`)
+    ].map((node) => node.textContent);
+    return texts;
+  };
+
+  expect(renderPieLabel(25, '0\\%')).toContain('25%');
+  expect(renderPieLabel(25, '0\\%')).not.toContain('2500%');
+  expect(renderPieLabel(25, '0.0"%"')).toContain('25.0%');
+  expect(renderPieLabel(0.25, '0%')).toContain('25%');
+});
+
+it('renders both value and percentage on pie data labels using the configured or default separator', () => {
+  const deck = importDeck(
+    new Uint8Array(readFileSync(resolve(__dirname, 'fixtures/charts.pptx')))
+  );
+  const slide = deck.slides[0];
+  const shape = slide.shapes[0];
+  const chartPart = shape.chartPart!;
+
+  const buildPie = (separator?: string) => {
+    const dLblsChildren = [
+      el('c:showVal', { val: '1' }),
+      el('c:showPercent', { val: '1' })
+    ];
+    if (separator !== undefined) {
+      dLblsChildren.push(el('c:separator', undefined, [{ '#text': separator }]));
+    }
+    deck.pkg.setXmlPart(chartPart, [
+      el('c:chartSpace', undefined, [
+        el('c:chart', undefined, [
+          el('c:plotArea', undefined, [
+            el('c:pieChart', undefined, [
+              el('c:ser', undefined, [
+                el('c:idx', { val: '0' }),
+                el('c:order', { val: '0' }),
+                el('c:dLbls', undefined, dLblsChildren),
+                el('c:cat', undefined, [
+                  el('c:strRef', undefined, [
+                    el('c:strCache', undefined, [
+                      el('c:pt', { idx: '0' }, [el('c:v', undefined, [{ '#text': 'Small' }])]),
+                      el('c:pt', { idx: '1' }, [el('c:v', undefined, [{ '#text': 'Large' }])])
+                    ])
+                  ])
+                ]),
+                el('c:val', undefined, [
+                  el('c:numRef', undefined, [
+                    el('c:numCache', undefined, [
+                      el('c:pt', { idx: '0' }, [el('c:v', undefined, [{ '#text': '10' }])]),
+                      el('c:pt', { idx: '1' }, [el('c:v', undefined, [{ '#text': '30' }])])
+                    ])
+                  ])
+                ])
+              ])
+            ])
+          ])
+        ])
+      ])
+    ]);
+    const svg = renderSlideSvg(deck, slide);
+    return [
+      ...svg.querySelectorAll(`[data-shape-id="${shape.id}"] [data-chart] text`)
+    ].map((node) => node.textContent);
+  };
+
+  const defaultLabels = buildPie();
+  expect(defaultLabels).toContain('10, 25%');
+  expect(defaultLabels).toContain('30, 75%');
+
+  const customLabels = buildPie('; ');
+  expect(customLabels).toContain('10; 25%');
+  expect(customLabels).toContain('30; 75%');
+});

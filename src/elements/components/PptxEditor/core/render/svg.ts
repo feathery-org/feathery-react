@@ -39,7 +39,7 @@ import {
   resolveBodyProps,
   resolveListProps,
   type ResolvedListProps,
-  resolveShapeFill,
+  resolveShapeFillWithPart,
   type ResolvedRunDefaults
 } from '../model/resolve';
 import {
@@ -580,16 +580,30 @@ function shapeFill(
   );
 }
 
+function shapeFillWithPart(
+  shape: Shape,
+  groupFillSpPr?: ONode,
+  groupFillOwnerPart?: string
+): { spPr: ONode; part: string } | undefined {
+  if (shape.spPr && child(shape.spPr, 'a:grpFill') && groupFillSpPr) {
+    return {
+      spPr: groupFillSpPr,
+      part: groupFillOwnerPart || shape.ownerPart || curSlide?.path || ''
+    };
+  }
+  if (curDeck && curSlide) {
+    return resolveShapeFillWithPart(curDeck, curSlide, shape);
+  }
+  return shape.spPr
+    ? { spPr: shape.spPr, part: shape.ownerPart || curSlide?.path || '' }
+    : undefined;
+}
+
 function shapeFillProperties(
   shape: Shape,
   groupFillSpPr?: ONode
 ): ONode | undefined {
-  if (shape.spPr && child(shape.spPr, 'a:grpFill') && groupFillSpPr) {
-    return groupFillSpPr;
-  }
-  return curDeck && curSlide
-    ? resolveShapeFill(curDeck, curSlide, shape)
-    : shape.spPr;
+  return shapeFillWithPart(shape, groupFillSpPr)?.spPr;
 }
 interface LineEnd {
   type?: string;
@@ -906,23 +920,26 @@ function spacingCss(
 function tableGroup(
   shape: Shape,
   pkg: OPCPackage,
-  fittedHeights?: number[]
+  fittedHeights?: number[],
+  scaleX = 1,
+  scaleY = 1
 ): SVGGElement {
   const g = featheryDoc().createElementNS(SVGNS, 'g') as SVGGElement;
   const cols = tableColumns(shape);
   const rows = tableRows(shape);
-  const columnWidths = cols.map(
-    (column) =>
-      Number(getAttr(column, 'w')) ||
-      (shape.xfrm?.cx || 0) / Math.max(cols.length, 1)
-  );
+  const columnWidths = cols.map((column) => {
+    const stored = Number(getAttr(column, 'w'));
+    return stored
+      ? stored * scaleX
+      : (shape.xfrm?.cx || 0) / Math.max(cols.length, 1);
+  });
   const rowHeights =
     fittedHeights ??
     rows.map((row) => {
       // A row stored as 0 high is as tall as its text, as PowerPoint draws it
       const stored = getAttr(row, 'h');
       return stored !== undefined
-        ? Number(stored)
+        ? Number(stored) * scaleY
         : (shape.xfrm?.cy || 0) / Math.max(rows.length, 1);
     });
   const columnOffsets = columnWidths.map((_, index) =>
@@ -1103,7 +1120,7 @@ function tableGroup(
     if (fitted) fittedRowHeights.set(table, fitted);
     else fittedRowHeights.delete(table);
   }
-  return fitted ? tableGroup(shape, pkg, fitted) : g;
+  return fitted ? tableGroup(shape, pkg, fitted, scaleX, scaleY) : g;
 }
 
 const CELL_MARGIN_LR = 91440;
@@ -1917,17 +1934,37 @@ function renderChartMarks(
 
   const formatChartNum = (value: number, format?: string): string => {
     if (!format) return Number(value.toFixed(2)).toString();
-    // Quoted literal percent (e.g. `0.0"%"`) appends '%' without multiplying by 100
-    if (/"%"/.test(format)) {
-      const decimals = (format.match(/\.([0#]+)/)?.[1] || '').length;
-      return `${value.toFixed(decimals)}%`;
+    // Strip quoted literals ("...") and backslash-escaped chars (\.) so literal
+    // percent tokens (e.g. `0\%`, `0.0"%"`) do not trigger the 100x scaling rule.
+    let stripped = '';
+    let hasLiteralPercent = false;
+    for (let i = 0; i < format.length; i++) {
+      const ch = format[i];
+      if (ch === '\\' && i + 1 < format.length) {
+        if (format[i + 1] === '%') hasLiteralPercent = true;
+        i += 1;
+        continue;
+      }
+      if (ch === '"') {
+        const end = format.indexOf('"', i + 1);
+        if (end >= 0) {
+          if (format.slice(i + 1, end).includes('%')) hasLiteralPercent = true;
+          i = end;
+          continue;
+        }
+      }
+      stripped += ch;
     }
-    if (format.includes('%')) {
-      const decimals = (format.match(/\.([0#]+)/)?.[1] || '').length;
+    if (stripped.includes('%')) {
+      const decimals = (stripped.match(/\.([0#]+)/)?.[1] || '').length;
       return `${(value * 100).toFixed(decimals)}%`;
     }
-    if (format.includes('0.0')) {
-      const decimals = (format.match(/\.([0#]+)/)?.[1] || '').length || 1;
+    if (hasLiteralPercent) {
+      const decimals = (stripped.match(/\.([0#]+)/)?.[1] || '').length;
+      return `${value.toFixed(decimals)}%`;
+    }
+    if (stripped.includes('0.0')) {
+      const decimals = (stripped.match(/\.([0#]+)/)?.[1] || '').length || 1;
       return value.toFixed(decimals);
     }
     return Number(value.toFixed(2)).toString();
@@ -2000,9 +2037,8 @@ function renderChartMarks(
         if (dl.showCategory && series.categories[index])
           parts.push(series.categories[index]);
         if (dl.showValue) parts.push(formatChartNum(raw, dl.numberFormat));
-        if (dl.showPercent && !dl.showValue)
-          parts.push(`${Math.round((val / total) * 100)}%`);
-        const text = parts.join(dl.separator || ' ');
+        if (dl.showPercent) parts.push(`${Math.round((val / total) * 100)}%`);
+        const text = parts.join(dl.separator ?? ', ');
         if (text) {
           const labelR = isDoughnut ? (radius + innerR) / 2 : radius * 0.65;
           labelSpecs.push({
@@ -3053,7 +3089,10 @@ function shapeGroup(
   defs: SVGDefsElement,
   idx: number | string,
   groupScale = 1,
-  groupFillSpPr?: ONode
+  groupFillSpPr?: ONode,
+  groupFillOwnerPart?: string,
+  groupScaleX = 1,
+  groupScaleY = 1
 ): SVGGElement | null {
   if (!shape.xfrm) return null;
   const { x, y, cx, cy, rot, flipH, flipV } = shape.xfrm;
@@ -3107,12 +3146,17 @@ function shapeGroup(
     shape.type === 'shape' ||
     shape.type === 'connector'
   ) {
-    const fillProps = shapeFillProperties(shape, groupFillSpPr);
+    const resolvedFill = shapeFillWithPart(
+      shape,
+      groupFillSpPr,
+      groupFillOwnerPart
+    );
+    const fillProps = resolvedFill?.spPr;
     const shapeBlipFill = fillProps && child(fillProps, 'a:blipFill');
-    const ownerPart = shape.ownerPart || curSlide?.path || '';
-    const blipSrc = shapeBlipFill
-      ? embeddedImageUrl(pkg, ownerPart, shapeBlipFill)
-      : undefined;
+    const blipSrc =
+      shapeBlipFill && resolvedFill
+        ? embeddedImageUrl(pkg, resolvedFill.part, shapeBlipFill)
+        : undefined;
     const fill = blipSrc
       ? 'none'
       : shapeFill(shape, pkg, defs, `${shape.id}-${idx}`, groupFillSpPr);
@@ -3199,9 +3243,12 @@ function shapeGroup(
     const childH = Number(chExt && getAttr(chExt, 'cy')) || cy;
     const sx = childW ? cx / childW : 1;
     const sy = childH ? cy / childH : 1;
+    const childScaleX = chExt ? sx : groupScaleX;
+    const childScaleY = chExt ? sy : groupScaleY;
     // Propagate group fill (<p:grpSpPr> solid/grad/blip fill) to children that
     // specify <a:grpFill/>. If this group itself specifies <a:grpFill/>, keep
     // inheriting from its parent group.
+    const ownerPart = shape.ownerPart || curSlide?.path || '';
     const hasOwnGroupFill =
       shape.spPr &&
       Boolean(
@@ -3214,8 +3261,12 @@ function shapeGroup(
       : shape.spPr && child(shape.spPr, 'a:grpFill')
       ? groupFillSpPr
       : undefined;
+    const nextGroupFillOwnerPart = hasOwnGroupFill
+      ? ownerPart
+      : shape.spPr && child(shape.spPr, 'a:grpFill')
+      ? groupFillOwnerPart
+      : undefined;
     const content = featheryDoc().createElementNS(SVGNS, 'g') as SVGGElement;
-    const ownerPart = shape.ownerPart || curSlide?.path || '';
     let childIndex = 0;
     for (const node of childrenOf(shape.node)) {
       const nested = readShapeNode(node, {
@@ -3245,13 +3296,16 @@ function shapeGroup(
         defs,
         `${idx}-${childIndex++}`,
         1,
-        nextGroupFillSpPr
+        nextGroupFillSpPr,
+        nextGroupFillOwnerPart,
+        childScaleX,
+        childScaleY
       );
       if (nestedGroup) content.appendChild(nestedGroup);
     }
     g.appendChild(content);
   } else if (shape.type === 'table') {
-    g.appendChild(tableGroup(shape, pkg));
+    g.appendChild(tableGroup(shape, pkg, undefined, groupScaleX, groupScaleY));
   } else if (shape.type === 'chart') {
     g.appendChild(chartGroup(shape, pkg, cx, cy));
   } else {
