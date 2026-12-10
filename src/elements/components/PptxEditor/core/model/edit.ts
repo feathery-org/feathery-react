@@ -30,6 +30,24 @@ import {
 } from './table';
 import { deepClone } from '../opc/deepClone';
 
+export {
+  HYPERLINK_REL,
+  SLIDE_REL,
+  SLIDE_JUMP_ACTION,
+  formatHyperlinkLabel,
+  normalizeHyperlinkUrl,
+  readRunHyperlink,
+  readShapeHyperlink,
+  setRunHyperlinkAt,
+  setShapeHyperlink,
+  setTextHyperlink,
+  shapeCNvPr,
+  slideDisplayTitle,
+  type HyperlinkTarget,
+  type ResolvedHyperlink,
+  type UrlNormalizationResult
+} from './hyperlink';
+
 const SHAPE_TAGS = new Set([
   'p:sp',
   'p:pic',

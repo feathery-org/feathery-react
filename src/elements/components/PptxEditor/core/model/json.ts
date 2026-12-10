@@ -36,6 +36,7 @@ import {
 import type { Deck, Slide, Shape } from './types';
 import { readChartData, type ChartData } from './chart';
 import { readShapeNode } from './read';
+import { shapeCNvPr } from './hyperlink';
 
 export interface RunPropsJSON {
   letterSpacingPt?: number;
@@ -113,6 +114,7 @@ export interface ShapeJSON {
   } | null;
   geom?: string;
   fill?: string;
+  hyperlink?: { relId?: string; action?: string; tooltip?: string };
   image?: boolean;
   picture?: {
     cropPct: { left: number; top: number; right: number; bottom: number };
@@ -406,6 +408,8 @@ function shapeJSON(s: Shape, deck: Deck): ShapeJSON {
   const shadowColor =
     shadow && (child(shadow, 'a:srgbClr') || child(shadow, 'a:schemeClr'));
   const alpha = shadowColor && child(shadowColor, 'a:alpha');
+  const shapeCNv = shapeCNvPr(s);
+  const shapeHlink = shapeCNv ? child(shapeCNv, 'a:hlinkClick') : undefined;
   return {
     id: s.id,
     name: s.name,
@@ -423,6 +427,13 @@ function shapeJSON(s: Shape, deck: Deck): ShapeJSON {
       : null,
     geom: s.geom,
     fill: s.fillColor ? `#${s.fillColor}` : undefined,
+    hyperlink: shapeHlink
+      ? {
+          relId: getAttr(shapeHlink, 'r:id'),
+          action: getAttr(shapeHlink, 'action'),
+          tooltip: getAttr(shapeHlink, 'tooltip')
+        }
+      : undefined,
     image: s.type === 'pic' ? true : undefined,
     picture:
       s.type === 'pic'
