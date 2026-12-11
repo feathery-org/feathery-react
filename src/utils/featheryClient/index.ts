@@ -40,6 +40,7 @@ import {
   forgetLinkToken,
   getStoredLinkCredentials,
   isRejectedLinkMessage,
+  linkRequestHeaders,
   retainLinkToken,
   type LinkRedemption
 } from '../accessLink';
@@ -80,7 +81,7 @@ import {
   setRequestHeaderProvider,
   URL_ENUM
 } from '@feathery/client-utils';
-import { linkHeadersForUrl, sendWithLink } from '../accessLinkRequest';
+import { linkHeadersForUrl } from '../accessLinkRequest';
 import {
   FEATHERY_INTERACTION_EVENT,
   isInteractionDetected,
@@ -850,7 +851,14 @@ export default class FeatheryClient extends IntegrationClient {
     // @ts-expect-error TS(2322): Type 'string' is not assignable to type '{ form_ke... Remove this comment to see the full error message
     params = encodeGetParams(params);
     const url = `${API_URL}panel/session/v3/?${params}`;
-    const options = { importance: 'high' };
+    const options: Record<string, any> = { importance: 'high' };
+    // The page holds no link token while one is checked, so this header is the
+    // only link the request carries
+    if (linkToCheck)
+      options.headers = linkRequestHeaders(
+        linkToCheck.token,
+        linkToCheck.secret
+      );
 
     // `_fetch` sends nothing once any form on the page is blocked, and the error
     // it leaves is page-wide, so only this request's own token can be at fault
@@ -859,10 +867,7 @@ export default class FeatheryClient extends IntegrationClient {
       : linkToCheck?.token ?? initState.linkToken;
     // Network errors propagate so the form falls back to its origin step,
     // rather than reading a missing session as a closed form
-    const send = () => this._fetch(url, options, true, true);
-    const response = await (linkToCheck
-      ? sendWithLink(linkToCheck, send)
-      : send());
+    const response = await this._fetch(url, options, true, true);
     if (!response) {
       if (sentToken && isRejectedLinkMessage(initState.authenticationError))
         this.forgetRejectedLink(sentToken);

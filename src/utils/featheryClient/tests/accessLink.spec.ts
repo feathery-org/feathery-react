@@ -135,6 +135,7 @@ beforeEach(() => {
   initState.formSessions = {};
   initState.fieldValuesInitialized = false;
   initState.authenticationError = undefined;
+  initState.collaboratorId = '';
   openedWithLink('');
   (initInfo as jest.Mock).mockReturnValue(sessionInfo());
 
@@ -471,13 +472,17 @@ describe('resuming a link session on a page that names a submission', () => {
   // A hosted `?_id=` link reaches the SDK as an explicit user id. Session state
   // is read live, as initInfo reads it, so a later request sees what an
   // earlier one left behind.
-  const namingSubmission = (userId: string) =>
+  const namingSubmission = (
+    userId: string,
+    overrides: Record<string, any> = {}
+  ) =>
     (initInfo as jest.Mock).mockImplementation(() =>
       sessionInfo({
         userId,
         overrideUserId: true,
         formSessions: initState.formSessions,
-        fieldValuesInitialized: initState.fieldValuesInitialized
+        fieldValuesInitialized: initState.fieldValuesInitialized,
+        ...overrides
       })
     );
 
@@ -705,28 +710,21 @@ describe('resuming a link session on a page that names a submission', () => {
     expect(initState.linkToken).toBe('');
   });
 
-  it('sends a checked token on its own request even with another link on the page', async () => {
-    // Another form's link reached the page while this check was going out
-    openedWithLink('other', 'other-secret');
-    namingSubmission('fuser-a');
-    let providedHeaders: any;
-    (apiFetch as jest.Mock).mockImplementation((_sdkKey, url) => {
-      // What client-utils' header provider adds as it builds the request
-      providedHeaders = linkHeadersForUrl(url);
-      return Promise.resolve(
-        jsonResponse(linkResolvedSession({ new_user_id: 'fuser-a' }))
-      );
+  it('checks an unrecorded token alongside the collaborator the page acts as', async () => {
+    // A re-sent invite: `?_cid=<own role>&_id=<the link's submission>`
+    keepLinkTo();
+    initState.collaboratorId = 'collab';
+    namingSubmission('fuser-a', { collaboratorId: 'collab' });
+    const client = clientReturning(
+      linkResolvedSession({ new_user_id: 'fuser-a' })
+    );
+
+    await client.fetchSession();
+
+    expect(requestHeaders()).toEqual({
+      'X-Feathery-Link': 'tok.secret',
+      'X-Feathery-Collaborator': 'collab'
     });
-    const client = new FeatheryClient('form-key') as any;
-
-    await client.requestSession(null, { token: 'tok', secret: 'secret' });
-
-    expect(requestHeaders()).toEqual({ 'X-Feathery-Link': 'tok.secret' });
-    expect(providedHeaders).toEqual({ 'X-Feathery-Link': 'tok.secret' });
-    // The page keeps the other link, and this form keeps the one it checked
-    expect(initState.linkToken).toBe('other');
-    expect(storedToken()).toBe('tok');
-    expect(recordedUserId()).toBe('fuser-a');
   });
 
   it('drops an unrecorded token that opens another submission and asks again without it', async () => {

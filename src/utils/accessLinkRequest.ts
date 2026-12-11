@@ -38,26 +38,6 @@ const COLLABORATOR_HEADER = 'X-Feathery-Collaborator';
 // Review mode reopens a completed role; the backend refuses its writes without it
 const COLLABORATOR_REVIEW_HEADER = 'X-Feathery-Collaborator-Review';
 
-type LinkCredentials = { token: string; secret: string };
-
-// The link of the one request being built by `sendWithLink`, if any
-let requestLink: LinkCredentials | undefined;
-
-/**
- * Start one request that carries `link` in place of the page's link, which
- * every other request keeps. Both readers of the link header, the SDK's wrapper
- * and client-utils' header provider, build it before `fetch` is called, inside
- * `send`, so the link reaches this request and nothing sent after it.
- */
-export function sendWithLink<T>(link: LinkCredentials, send: () => T): T {
-  requestLink = link;
-  try {
-    return send();
-  } finally {
-    requestLink = undefined;
-  }
-}
-
 /**
  * The credentials a request to `url` should carry so the backend can resolve a
  * link-bound submission, or undefined when the url is not one it gates. The
@@ -72,20 +52,15 @@ export function sendWithLink<T>(link: LinkCredentials, send: () => T): T {
  *
  * `initState` is read per request rather than captured once: a single-use link
  * hands back its device secret mid-session, and a redeemed link can hand back a
- * collaborator id, so every request after that has to send what it learned. A
- * request started through `sendWithLink` sends its own link instead.
+ * collaborator id, so every request after that has to send what it learned.
  */
 export const linkHeadersForUrl = (
   url: any
 ): Record<string, string> | undefined => {
   if (!isLinkGatedRequest(url)) return undefined;
 
-  const { token, secret } = requestLink ?? {
-    token: initState.linkToken,
-    secret: initState.linkSecret
-  };
   const headers: Record<string, string> = {
-    ...linkRequestHeaders(token, secret)
+    ...linkRequestHeaders(initState.linkToken, initState.linkSecret)
   };
   if (initState.collaboratorId)
     headers[COLLABORATOR_HEADER] = initState.collaboratorId;
