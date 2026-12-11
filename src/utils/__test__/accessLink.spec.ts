@@ -241,14 +241,16 @@ describe('accessLink', () => {
   });
 
   describe('getStoredLinkCredentials', () => {
-    it('reads the token kept for the form and the secret it belongs to', () => {
+    it('reads the token kept for the form and the secret and submission it belongs to', () => {
       const { entries } = pageWindow();
       entries['feathery-link-token-form-key'] = 'tok';
       entries['feathery-link-tok'] = 'secret';
+      entries['feathery-link-user-tok'] = 'fuser';
 
       expect(getStoredLinkCredentials('form-key')).toEqual({
         token: 'tok',
-        secret: 'secret'
+        secret: 'secret',
+        userId: 'fuser'
       });
     });
 
@@ -257,8 +259,17 @@ describe('accessLink', () => {
 
       expect(getStoredLinkCredentials('form-key')).toEqual({
         token: '',
-        secret: ''
+        secret: '',
+        userId: ''
       });
+    });
+
+    it('reads a submission record it cannot decode as no record', () => {
+      const { entries } = pageWindow();
+      entries['feathery-link-token-form-key'] = 'tok';
+      entries['feathery-link-user-tok'] = '%E0%A4%A';
+
+      expect(getStoredLinkCredentials('form-key').userId).toBe('');
     });
 
     it('has no secret for a link this device never redeemed', () => {
@@ -268,7 +279,8 @@ describe('accessLink', () => {
 
       expect(getStoredLinkCredentials('form-key')).toEqual({
         token: 'tok',
-        secret: ''
+        secret: '',
+        userId: ''
       });
     });
   });
@@ -290,6 +302,28 @@ describe('accessLink', () => {
         '',
         '/to/form?utm_source=email&_id=fuser#step-2'
       );
+    });
+
+    it('remembers the submission the token opened under the token', () => {
+      const { entries } = pageWindow('?_lt=tok');
+
+      retainLinkToken('form-key', 'tok', 'fuser');
+
+      expect(entries['feathery-link-token-form-key']).toBe('tok');
+      expect(entries['feathery-link-user-tok']).toBe('fuser');
+    });
+
+    it('does not hand a replacement token the submission of the one it replaced', () => {
+      pageWindow();
+      retainLinkToken('form-key', 'old', 'fuser-a');
+
+      retainLinkToken('form-key', 'new');
+
+      expect(getStoredLinkCredentials('form-key')).toEqual({
+        token: 'new',
+        secret: '',
+        userId: ''
+      });
     });
 
     it('leaves a url that never carried the token alone', () => {
@@ -344,18 +378,20 @@ describe('accessLink', () => {
   });
 
   describe('forgetLinkToken', () => {
-    it('drops the token and its device secret from both stores', () => {
+    it('drops the token, its device secret and its submission from both stores', () => {
       // The secret only ever proves this device redeemed that one token, so a
       // spent token leaves nothing for it to prove
       const { entries } = pageWindow();
       entries['feathery-link-token-form-key'] = 'tok';
       entries['feathery-link-tok'] = 'secret';
+      entries['feathery-link-user-tok'] = 'fuser';
 
       forgetLinkToken('form-key', 'tok');
 
       expect(entries).toEqual({});
       expect(deleteCookie).toHaveBeenCalledWith('feathery-link-token-form-key');
       expect(deleteCookie).toHaveBeenCalledWith('feathery-link-tok');
+      expect(deleteCookie).toHaveBeenCalledWith('feathery-link-user-tok');
     });
 
     it('drops the secret of a token this device kept only in a cookie', () => {

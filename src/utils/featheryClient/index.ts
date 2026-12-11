@@ -40,6 +40,7 @@ import {
   forgetLinkToken,
   getStoredLinkCredentials,
   isRejectedLinkMessage,
+  linkRequestHeaders,
   retainLinkToken,
   type LinkRedemption
 } from '../accessLink';
@@ -785,30 +786,52 @@ export default class FeatheryClient extends IntegrationClient {
     // Block if there's a chance user id isn't available yet
     await (block ? initFormsPromise : Promise.resolve());
 
+    const { userId, overrideUserId, formSessions } = initInfo();
+
     // The token leaves the address bar as soon as the server accepts it, so a
     // reload or a new tab arrives with a plain url and nothing to read. The
     // copy this device kept for the form is what resumes the link session.
+    let linkToCheck: { token: string; secret: string } | undefined;
     if (!initState.linkToken) {
-      const { token, secret } = getStoredLinkCredentials(this.formKey);
-      if (token) {
-        initState.linkToken = token;
-        initState.linkSecret = secret;
+      const keptLink = getStoredLinkCredentials(this.formKey);
+      // A page that names a submission resumes the link only when it names the
+      // one the link opened. A token kept with no record of which one that is
+      // goes on this form's session request alone, whose answer tells.
+      if (keptLink.token && overrideUserId && !keptLink.userId)
+        linkToCheck = keptLink;
+      else if (
+        keptLink.token &&
+        (!overrideUserId || keptLink.userId === userId)
+      ) {
+        initState.linkToken = keptLink.token;
+        initState.linkSecret = keptLink.secret;
       }
     }
-
-    const {
-      userId,
-      collaboratorId,
-      collaboratorReview,
-      overrideUserId,
-      formSessions,
-      fieldValuesInitialized: noData
-    } = initInfo();
 
     if (this.formKey in formSessions) {
       const formData = await (formPromise ?? Promise.resolve());
       return [formSessions[this.formKey], formData];
     }
+
+    return this.requestSession(formPromise, linkToCheck);
+  }
+
+  /**
+   * Ask for this form's session. `linkToCheck` is a kept token whose submission
+   * this device never recorded: only this request carries it, and the page
+   * takes it up only if the session it opens is the one the page names.
+   */
+  private async requestSession(
+    formPromise: Promise<any> | null,
+    linkToCheck?: { token: string; secret: string }
+  ): Promise<any[]> {
+    const {
+      userId,
+      collaboratorId,
+      collaboratorReview,
+      overrideUserId,
+      fieldValuesInitialized: noData
+    } = initInfo();
 
     initState.fieldValuesInitialized = true;
     let params: Record<string, any> = {
@@ -824,15 +847,25 @@ export default class FeatheryClient extends IntegrationClient {
     if (collaboratorId) params.collaborator_user = collaboratorId;
     if (collaboratorReview) params.collaborator_review = !!collaboratorReview;
     if (authState.authId) params.auth_id = authState.authId;
-    if (noData) params.no_data = 'true';
+    // Only a full answer names the submission a checked link opens
+    if (noData && !linkToCheck) params.no_data = 'true';
     // @ts-expect-error TS(2322): Type 'string' is not assignable to type '{ form_ke... Remove this comment to see the full error message
     params = encodeGetParams(params);
     const url = `${API_URL}panel/session/v3/?${params}`;
-    const options = { importance: 'high' };
+    const options: Record<string, any> = { importance: 'high' };
+    // The page holds no link token while one is checked, so this header is the
+    // only link the request carries
+    if (linkToCheck)
+      options.headers = linkRequestHeaders(
+        linkToCheck.token,
+        linkToCheck.secret
+      );
 
     // `_fetch` sends nothing once any form on the page is blocked, and the error
     // it leaves is page-wide, so only this request's own token can be at fault
-    const sentToken = initState.authenticationError ? '' : initState.linkToken;
+    const sentToken = initState.authenticationError
+      ? ''
+      : linkToCheck?.token ?? initState.linkToken;
     // Network errors propagate so the form falls back to its origin step,
     // rather than reading a missing session as a closed form
     const response = await this._fetch(url, options, true, true);
@@ -847,6 +880,23 @@ export default class FeatheryClient extends IntegrationClient {
         reason + ' ' + userId + ' ' + this.formKey + response.status
       );
     });
+
+    if (linkToCheck) {
+      // An answer that does not show the token opening the named submission is
+      // not used: the page asks again without it, recording the submission it
+      // opened if the answer named one
+      if (!(session.link?.resolved && session.new_user_id === userId)) {
+        if (session.link?.resolved)
+          retainLinkToken(this.formKey, linkToCheck.token, session.new_user_id);
+        initState.fieldValuesInitialized = noData;
+        return this.requestSession(formPromise);
+      }
+      // A link another request put on the page meanwhile is left in place
+      if (!initState.linkToken) {
+        initState.linkToken = linkToCheck.token;
+        initState.linkSecret = linkToCheck.secret;
+      }
+    }
 
     // Turn form off if invalid collaborator for submission
     const collab = session.collaborator ?? {};
@@ -880,7 +930,12 @@ export default class FeatheryClient extends IntegrationClient {
     // instead, which means the token was minted for another form and ignored
     // here; storing it would send another form's credential on every later
     // visit to this one.
-    if (link.resolved) retainLinkToken(this.formKey, initState.linkToken);
+    if (link.resolved)
+      retainLinkToken(
+        this.formKey,
+        linkToCheck?.token ?? initState.linkToken,
+        session.new_user_id
+      );
 
     // If tracking disabled or ID overridden, update user id from backend
     if (!noData && session.new_user_id) initState.userId = session.new_user_id;
