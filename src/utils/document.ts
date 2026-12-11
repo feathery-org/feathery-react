@@ -153,9 +153,10 @@ export function signsViaDocusign(action: Record<string, any>): boolean {
   );
 }
 
-// Nobody named means the filler holds the only signing link
+// Only when the filler is the sole signer: routing order isn't known here, so
+// with others named the press may just invite whoever signs first
 export const fillerSigns = (signers: { filler?: boolean }[]) =>
-  !signers.length || signers.some((signer) => signer.filler);
+  signers.every((signer) => signer.filler);
 
 // Feathery eSign opens the filler's own signing page rather than sending
 export const signButtonLabel = (

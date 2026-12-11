@@ -81,16 +81,29 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
       },
       [ref]
     );
-    // Start scrolled to the terminal action when the row overflows
+    // Start scrolled to the terminal action when the row overflows, and keep
+    // it there on resize unless the filler has scrolled the row themselves
     useLayoutEffect(() => {
       const el = rowRef.current;
       if (!el) return;
-      el.scrollLeft = el.scrollWidth;
-      const terminal = el.querySelector('[data-terminal]');
-      if (!terminal) return;
-      const gap =
-        el.getBoundingClientRect().left - terminal.getBoundingClientRect().left;
-      if (gap > 0) el.scrollLeft -= gap;
+      let aligned = 0;
+      const align = () => {
+        el.scrollLeft = el.scrollWidth;
+        const terminal = el.querySelector('[data-terminal]');
+        const gap = terminal
+          ? el.getBoundingClientRect().left -
+            terminal.getBoundingClientRect().left
+          : 0;
+        if (gap > 0) el.scrollLeft -= gap;
+        aligned = el.scrollLeft;
+      };
+      align();
+      if (typeof ResizeObserver === 'undefined') return;
+      const observer = new ResizeObserver(() => {
+        if (Math.abs(el.scrollLeft - aligned) <= 1) align();
+      });
+      observer.observe(el);
+      return () => observer.disconnect();
     }, [terminalAction, compact]);
 
     return (

@@ -2,6 +2,7 @@ import {
   containerToolbarOutcomes,
   documentSourceUploadFields,
   editorContainerId,
+  fillerSigns,
   isDocusignSignAction
 } from '../document';
 
@@ -221,5 +222,14 @@ describe('isDocusignSignAction', () => {
       expect(isDocusignSignAction(editorAction)).toBe(false);
       expect(isDocusignSignAction({ sign_method: 'docusign' })).toBe(true);
     });
+  });
+});
+
+describe('fillerSigns', () => {
+  it('is true only when the filler is the sole signer or nobody is named', () => {
+    expect(fillerSigns([])).toBe(true);
+    expect(fillerSigns([{ filler: true }])).toBe(true);
+    // Someone else may sign first, so the press can just invite them
+    expect(fillerSigns([{ filler: true }, { filler: false }])).toBe(false);
   });
 });
