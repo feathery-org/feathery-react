@@ -317,6 +317,15 @@ export interface FormInternalState {
   // viewer. Absent in headless/vanillajs contexts, where the method falls back
   // to the simpler client path.
   generateEnvelopeFlow?: (action: Record<string, any>) => Promise<any>;
+  // Registered by <Form /> so `feathery.openDocumentEditor` can push existing
+  // envelopes into a Document Editor container or the review overlay without
+  // re-running generation.
+  openDocumentEditorFlow?: (options: {
+    envelopes?: Record<string, any>[];
+    envelopeIds?: string[];
+    documentIds?: string[];
+    action: Record<string, any>;
+  }) => Promise<any>;
   // Registered by <Form /> so a document-editor container can report its
   // signing outcome in the same toast the generate flow uses.
   showEnvelopeOutcome?: (label: string, documents?: string[]) => void;

@@ -57,6 +57,23 @@ describe('document persistence requests', () => {
     expect(unscoped[0]).not.toContain('form_key');
   });
 
+  it('fetches a specific envelope by id with optional form scoping', async () => {
+    (globalThis.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: 'env-42', type: 'docx' })
+    });
+
+    const result = await new FeatheryClient('form-key').getEnvelope('env-42');
+    await new FeatheryClient('').getEnvelope('env-42');
+
+    expect(result).toEqual({ id: 'env-42', type: 'docx' });
+    const [scoped, unscoped] = (globalThis.fetch as jest.Mock).mock.calls;
+    expect(scoped[0]).toContain('document/envelope/env-42/file/?');
+    expect(scoped[0]).toContain('form_key=form-key');
+    expect(unscoped[0]).toContain('document/envelope/env-42/file/?');
+    expect(unscoped[0]).not.toContain('form_key');
+  });
+
   it('sends form context on version-history reads', async () => {
     (globalThis.fetch as jest.Mock).mockResolvedValue({
       ok: false,

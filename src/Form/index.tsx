@@ -1565,12 +1565,38 @@ function Form({
         // ACTION_GENERATE_ENVELOPES handler (generate → optional review modal →
         // envelope action) but resolving a promise instead of advancing the
         // action flow.
-        generateEnvelopeFlow: async (action: Record<string, any>) => {
+        ...(() => {
+          const pushContainerDraft = (
+            containerId: string,
+            detail: Record<string, any>
+          ) => {
+            const win = featheryWindow() as any;
+            win.__featheryDocxEditorDrafts = {
+              ...(win.__featheryDocxEditorDrafts ?? {}),
+              [containerId]: detail
+            };
+            // Tell any mounted document-editor container to reload the
+            // envelope packet (needed when the editor is on the same step; a
+            // different-step editor consumes the stored draft on mount).
+            win.dispatchEvent(
+              new CustomEvent('feathery-docx-editor-refresh', { detail })
+            );
+          };
+
+          const clearContainerDraft = (containerId: string) => {
+            pushContainerDraft(containerId, {
+              containerId,
+              documents: [],
+              envelopes: []
+            });
+          };
+
           // `actingAction` is the outcome to apply — the configured
           // envelope_action on the direct path, or the toolbar button the
           // filler pressed in the editor, where envelope_action is
           // 'open_in_editor' and carries no outcome of its own.
-          const runEnvelopeAction = async (
+          const runEnvelopeActionFor = async (
+            action: Record<string, any>,
             data: any,
             actingAction?: string,
             draft = false
@@ -1622,19 +1648,19 @@ function Form({
                 );
             }
           };
-          await submitDocumentSourceFiles(action);
-          const data = await client.generateEnvelopes(action);
-          if (!data) throw new Error('Document generation failed');
-          if (data.status === 'error') throw new Error(data.message);
-          if (action.envelope_action === 'open_in_editor') {
-            return await new Promise((resolve, reject) => {
+
+          const openOverlayReview = (
+            payload: any,
+            action: Record<string, any>
+          ) =>
+            new Promise((resolve, reject) => {
               // What the completing finalize returned, so the method resolves
               // with the real outcome ({files: [...]}) — the generate payload
               // here only holds {documents, expires_at}.
               let finalized: any;
               setReviewViewerPayload({
-                payload: data,
-                action,
+                payload,
+                action: { ...action, editor_mode: 'overlay' },
                 onFinalize: async ({
                   envelopes,
                   envelopeAction,
@@ -1665,7 +1691,13 @@ function Form({
                       result.files
                     );
                     if (printError) return printError;
-                  } else await runEnvelopeAction(result, envelopeAction, draft);
+                  } else
+                    await runEnvelopeActionFor(
+                      action,
+                      result,
+                      envelopeAction,
+                      draft
+                    );
                   await runDocumentReviewLogic(
                     buildDocumentReviewTrigger({
                       action,
@@ -1703,10 +1735,172 @@ function Form({
                   )
               });
             });
-          }
-          await runEnvelopeAction(data, undefined, action.draft === true);
-          return data;
-        },
+
+          return {
+            generateEnvelopeFlow: async (action: Record<string, any>) => {
+              let containerId =
+                action.envelope_action === 'open_in_editor'
+                  ? editorContainerId(action)
+                  : '';
+              await submitDocumentSourceFiles(action);
+              const data = await client.generateEnvelopes(action);
+              if (!data) throw new Error('Document generation failed');
+              if (data.status === 'error') throw new Error(data.message);
+              // The server can override a container target for PDF or mixed types.
+              if (data.editor_mode === 'overlay' && containerId) {
+                clearContainerDraft(containerId);
+                containerId = '';
+              }
+              if (containerId) {
+                pushContainerDraft(containerId, {
+                  containerId,
+                  documents: action.documents ?? [],
+                  envelopes: data.envelopes ?? [],
+                  action,
+                  formKey: formId
+                });
+                return data;
+              }
+              if (action.envelope_action === 'open_in_editor') {
+                return await openOverlayReview(data, action);
+              }
+              await runEnvelopeActionFor(
+                action,
+                data,
+                undefined,
+                action.draft === true
+              );
+              return data;
+            },
+            openDocumentEditorFlow: async ({
+              envelopes,
+              envelopeIds,
+              documentIds,
+              action
+            }: {
+              envelopes?: Record<string, any>[];
+              envelopeIds?: string[];
+              documentIds?: string[];
+              action: Record<string, any>;
+            }) => {
+              const resolved: Record<string, any>[] = [];
+              if (envelopes?.length) {
+                for (const item of envelopes) {
+                  const hydrated =
+                    (item.editor_file || item.file) && item.type
+                      ? item
+                      : await client.getEnvelope(item.id);
+                  if (
+                    !hydrated?.id ||
+                    !(hydrated.editor_file || hydrated.file)
+                  ) {
+                    throw new Error(
+                      `openDocumentEditor: envelope '${item.id}' was not found or has no file`
+                    );
+                  }
+                  resolved.push({
+                    ...hydrated,
+                    signed: !!hydrated.signed
+                  });
+                }
+              } else if (envelopeIds?.length) {
+                for (const id of envelopeIds) {
+                  const hydrated = await client.getEnvelope(id);
+                  if (
+                    !hydrated?.id ||
+                    !(hydrated.editor_file || hydrated.file)
+                  ) {
+                    throw new Error(
+                      `openDocumentEditor: envelope '${id}' was not found or has no file`
+                    );
+                  }
+                  resolved.push({
+                    ...hydrated,
+                    signed: !!hydrated.signed
+                  });
+                }
+              } else if (documentIds?.length) {
+                for (const docId of documentIds) {
+                  const hydrated = await client.getCurrentEnvelope(docId);
+                  if (
+                    !hydrated?.id ||
+                    !(hydrated.editor_file || hydrated.file)
+                  ) {
+                    throw new Error(
+                      `openDocumentEditor: no existing envelope found for document '${docId}'`
+                    );
+                  }
+                  resolved.push({
+                    ...hydrated,
+                    document: hydrated.document ?? docId,
+                    signed: !!hydrated.signed
+                  });
+                }
+              }
+
+              const resolvedDocuments = action.documents?.length
+                ? action.documents
+                : resolved
+                    .map((env) => env.document)
+                    .filter((doc): doc is string => !!doc);
+              const resolvedAction = {
+                ...action,
+                documents: resolvedDocuments
+              };
+              const types = new Set(
+                resolved.map((env) => String(env.type ?? '').toLowerCase())
+              );
+              const isNativeContainerCompatible =
+                types.size === 1 && (types.has('docx') || types.has('pptx'));
+              const isPdfOnly = types.size === 1 && types.has('pdf');
+
+              let containerId = editorContainerId(resolvedAction);
+              if (containerId) {
+                if (isNativeContainerCompatible) {
+                  pushContainerDraft(containerId, {
+                    containerId,
+                    documents: resolvedDocuments,
+                    envelopes: resolved,
+                    action: resolvedAction,
+                    formKey: formId
+                  });
+                  return {
+                    envelopes: resolved,
+                    files: resolved.map((env) => env.file).filter(Boolean),
+                    editor_mode: containerId
+                  };
+                }
+                if (isPdfOnly) {
+                  clearContainerDraft(containerId);
+                  containerId = '';
+                } else {
+                  throw new Error(
+                    'openDocumentEditor: Document Editor containers only support homogeneous DOCX or PPTX envelopes (PDF envelopes open in the overlay).'
+                  );
+                }
+              }
+
+              if (!isPdfOnly) {
+                throw new Error(
+                  'openDocumentEditor: the overlay review viewer only supports PDF envelopes. Pass editorContainer to open DOCX or PPTX envelopes in a Document Editor container.'
+                );
+              }
+              const overlayPayload = {
+                documents: resolved.map((env, index) => ({
+                  envelope_id: env.id,
+                  pdf_url: env.file,
+                  type: 'form',
+                  name: env.key || `Document ${index + 1}`
+                })),
+                signers: [],
+                expires_at: new Date(
+                  Date.now() + 24 * 60 * 60 * 1000
+                ).toISOString()
+              };
+              return await openOverlayReview(overlayPayload, resolvedAction);
+            }
+          };
+        })(),
         // Lets a document-editor container, which runs its own signing action
         // outside this flow, report the outcome through the same toast.
         showEnvelopeOutcome: (label: string, documents?: string[]) =>
@@ -3848,7 +4042,9 @@ function Form({
             const refreshDetail = {
               containerId,
               documents: action.documents ?? [],
-              envelopes: data.envelopes ?? []
+              envelopes: data.envelopes ?? [],
+              action,
+              formKey: formId
             };
             const win = featheryWindow() as any;
             win.__featheryDocxEditorDrafts = {

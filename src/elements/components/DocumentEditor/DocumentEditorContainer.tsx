@@ -52,11 +52,11 @@ import { DocxHistoryHost, DocxSaveMeta } from '../DocxEditor/history/types';
 import { fetchDocumentBytes } from '../../../utils/documentPersistence';
 import { envelopeDownloadName } from './downloadFileName';
 
-// The container carries no document. Its document is owned by the Generate
-// Documents button that targets it: find the action whose editor_mode matches
-// this container and use its first document. The schema key it was found under
-// is the form key, which the DocuSign finalize needs — the `formId` prop is a
-// form *instance* id and can't stand in for it.
+// The container carries no document. When a Generate Documents button targets
+// it, find that action (whose editor_mode matches this container) for its
+// default config and form key. When only a logic rule (feathery.generateDocuments)
+// targets this container, still resolve the form key from the container's own
+// schema entry so DocuSign finalization has it.
 function resolveTargetAction(containerId?: string): {
   action?: Record<string, any>;
   formKey?: string;
@@ -64,6 +64,7 @@ function resolveTargetAction(containerId?: string): {
 } {
   if (!containerId) return {};
   const schemas = (initState as any).formSchemas ?? {};
+  let containerFormKey: string | undefined;
   for (const key of Object.keys(schemas)) {
     const rawSteps = schemas[key]?.steps;
     // panel/v20 caches steps as an array; some callers store a key→step map.
@@ -71,6 +72,12 @@ function resolveTargetAction(containerId?: string): {
       ? rawSteps
       : Object.values(rawSteps ?? {});
     for (const step of steps as any[]) {
+      if (
+        !containerFormKey &&
+        (step?.subgrids ?? []).some((sg: any) => sg?.id === containerId)
+      ) {
+        containerFormKey = key;
+      }
       for (const button of step?.buttons ?? []) {
         for (const action of button?.properties?.actions ?? []) {
           if (
@@ -83,7 +90,7 @@ function resolveTargetAction(containerId?: string): {
       }
     }
   }
-  return {};
+  return containerFormKey ? { formKey: containerFormKey } : {};
 }
 
 // How it was sent: this session's record, else the backend's.
@@ -171,13 +178,11 @@ export default function DocumentEditorContainer({
   assistantEnabled?: boolean;
 }) {
   const {
-    action: targetAction,
-    formKey,
-    buttonId
+    action: schemaAction,
+    formKey: schemaFormKey,
+    buttonId: schemaButtonId
   } = useMemo(() => resolveTargetAction(containerId), [containerId]);
-  // Carries the form key because the DocuSign sign path posts form_key; the
-  // other envelope calls only need initInfo().
-  const client = useMemo(() => new FeatheryClient(formKey ?? ''), [formKey]);
+  const clientRef = useRef<FeatheryClient | null>(null);
   const beforeReplaceRef = useRef<(() => Promise<unknown>) | null>(null);
   const registerBeforeReplace = useCallback(
     (save: (() => Promise<unknown>) | null) => {
@@ -190,8 +195,11 @@ export default function DocumentEditorContainer({
     []
   );
   const loadCurrentEnvelope = useCallback(
-    (id: string) => client.getCurrentEnvelope(id),
-    [client]
+    (id: string) =>
+      clientRef.current
+        ? clientRef.current.getCurrentEnvelope(id)
+        : Promise.resolve({}),
+    []
   );
   const {
     tabs,
@@ -211,16 +219,31 @@ export default function DocumentEditorContainer({
     selectTab,
     updateTabEnvelope,
     resolveEnvelopes,
-    resolveTabEnvelope
+    resolveTabEnvelope,
+    packetAction,
+    packetFormKey
   } = useDocumentPacket({
     containerId,
-    documents: targetAction?.documents,
+    documents: schemaAction?.documents,
     editMode,
     load: loadCurrentEnvelope,
     beforeReplace,
     saveOnSwitch: (current, next) =>
       current?.type !== 'pptx' || next?.type !== 'pptx'
   });
+  // Runtime packet action (from feathery.generateDocuments or the most recent
+  // button run) overrides the static schema button config when present.
+  const targetAction = packetAction ?? schemaAction;
+  const formKey =
+    packetFormKey || schemaFormKey || internalState[formId ?? '']?.formId || '';
+  // Do not attribute a logic-rule generation to an unrelated button's id.
+  const buttonId = packetAction
+    ? packetAction.source_element_id
+    : schemaButtonId;
+  // Carries the form key because the DocuSign sign path posts form_key; the
+  // other envelope calls only need initInfo().
+  const client = useMemo(() => new FeatheryClient(formKey), [formKey]);
+  clientRef.current = client;
   const [packetBusy, setPacketBusy] = useState(false);
   const [finalizedId, setFinalizedId] = useState<string | null>(null);
   // Envelopes this session actually sent for signature, and how. Only these
@@ -255,9 +278,12 @@ export default function DocumentEditorContainer({
   }, [sdkKey, syncfusion.headers]);
 
   const refreshEnvelope = useCallback(async () => {
-    if (!documentId || !envelope) return;
+    if (!envelope) return;
+    if (!documentId && !envelope.id) return;
     try {
-      const value = await client.getCurrentEnvelope(documentId);
+      const value = documentId
+        ? await client.getCurrentEnvelope(documentId)
+        : await client.getEnvelope(envelope.id);
       if (value?.id !== envelope.id) return;
       setEnvelope((current) => (current?.id === value.id ? value : current));
     } catch (error) {
@@ -272,7 +298,7 @@ export default function DocumentEditorContainer({
   useRefreshOnFocus(
     refreshEnvelope,
     !editMode &&
-      !!documentId &&
+      !!(documentId || envelope?.id) &&
       envelope?.type === 'pdf' &&
       !envelope.signed &&
       sentMethod(envelope, sentVia) === 'feathery'
