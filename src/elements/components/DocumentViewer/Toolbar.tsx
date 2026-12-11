@@ -54,7 +54,8 @@ export default function Toolbar({
           alignItems: 'center',
           gap: 8,
           flex: 1,
-          minWidth: 0
+          // Keep Back tappable when the actions overflow
+          minWidth: 32
         }}
       >
         <button
@@ -89,7 +90,6 @@ export default function Toolbar({
           display: 'flex',
           alignItems: 'center',
           gap: 8,
-          justifyContent: 'flex-end',
           // Scroll rather than clip the actions on phones
           minWidth: 0,
           overflowX: 'auto',
@@ -103,11 +103,12 @@ export default function Toolbar({
             type='button'
             disabled={busy || action.disabled}
             onClick={action.onClick}
-            css={
-              action.variant === 'primary'
+            css={{
+              ...(action.variant === 'primary'
                 ? primaryButtonCss
-                : secondaryButtonCss
-            }
+                : secondaryButtonCss),
+              flexShrink: 0
+            }}
           >
             {busyKey === action.key && <SpinnerIcon size={16} />}
             {action.label}
