@@ -288,6 +288,111 @@ describe('rule derivation', () => {
   });
 });
 
+describe('fieldCellRules with the form fields', () => {
+  // What a published column carries: only "servar" or "hidden".
+  const column = (field_key: string, name: string, field_type = 'servar') => ({
+    field_key,
+    name,
+    field_type
+  });
+  const servars = new Map<string, any>([
+    ['status', { type: 'dropdown', metadata: { options: ['Open', 'Closed'] } }],
+    ['tier', { type: 'select', metadata: { options: ['Gold', 'Silver'] } }],
+    ['tags', { type: 'multiselect', metadata: { options: ['A', 'B'] } }],
+    ['empty', { type: 'dropdown', metadata: { options: [] } }],
+    ['age', { type: 'integer_field', metadata: {} }],
+    ['notes', { type: 'text_field', metadata: {} }]
+  ]);
+
+  test("borrowed options do not replace a typed column's own rule", () => {
+    const borrowing = (field_key: string, field_type = 'servar') => ({
+      field_key,
+      name: field_key,
+      field_type,
+      options_field_key: 'tier'
+    });
+    const rules = fieldCellRules(
+      [
+        borrowing('age'),
+        borrowing('notes'),
+        borrowing('plan', 'hidden'),
+        borrowing('elsewhere')
+      ],
+      servars
+    );
+    // A field on another form: its type is unknown here, so no list.
+    expect(rules.elsewhere).toBeUndefined();
+    // A number column keeps its number check: the server rejects "Gold".
+    expect(rules.age).toEqual({ label: 'age', type: 'number' });
+    // Free text and hidden-field columns take the borrowed list.
+    expect(rules.notes.options).toEqual(['Gold', 'Silver']);
+    expect(rules.plan.options).toEqual(['Gold', 'Silver']);
+  });
+
+  test('single-choice fields give their column the option list', () => {
+    const rules = fieldCellRules(
+      [column('status', 'Status'), column('tier', 'Tier')],
+      servars
+    );
+    expect(rules.status).toEqual({
+      label: 'Status',
+      type: 'text',
+      options: ['Open', 'Closed']
+    });
+    expect(rules.tier.options).toEqual(['Gold', 'Silver']);
+    expect(validateCellValue('Pending', rules.status)).toBe(
+      'Must be Open or Closed'
+    );
+    expect(validateCellValue('Open', rules.status)).toBeNull();
+  });
+
+  test('the real field type is read from the field, not the column', () => {
+    const rules = fieldCellRules(
+      [column('age', 'Age'), column('notes', 'Notes')],
+      servars
+    );
+    expect(rules.age).toEqual({ label: 'Age', type: 'number' });
+    expect(rules.notes).toBeUndefined();
+  });
+
+  test('a column can take its options from another field', () => {
+    const rules = fieldCellRules(
+      [
+        {
+          ...column('plan_types', 'Plan', 'hidden'),
+          options_field_key: 'status'
+        },
+        // A reference to a field that is not single-choice gives no list.
+        { ...column('other', 'Other', 'hidden'), options_field_key: 'tags' }
+      ],
+      servars
+    );
+    expect(rules.plan_types.options).toEqual(['Open', 'Closed']);
+    expect(rules.other).toBeUndefined();
+  });
+
+  test('a blank option is left to the menu, which has its own', () => {
+    const blank = new Map<string, any>([
+      ['dt', { type: 'dropdown', metadata: { options: ['Embedded', ''] } }]
+    ]);
+    expect(fieldCellRules([column('dt', 'Type')], blank).dt.options).toEqual([
+      'Embedded'
+    ]);
+  });
+
+  test('multi-choice, option-less and hidden columns stay free text', () => {
+    const rules = fieldCellRules(
+      [
+        column('tags', 'Tags'),
+        column('empty', 'Empty'),
+        column('hidden_array', 'Hidden', 'hidden')
+      ],
+      servars
+    );
+    expect(rules).toEqual({});
+  });
+});
+
 describe('listChoices via option rules', () => {
   test('reads as a sentence for one, two and many options', () => {
     const rule = (options: string[]) => ({ label: 'Status', type: 'text' as const, options });

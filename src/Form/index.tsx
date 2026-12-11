@@ -116,6 +116,7 @@ import {
 } from '../integrations/utils';
 import DevNavBar from './components/DevNavBar';
 import FeatherySpinner from '../elements/components/Spinner';
+import { tableChangeTriggers } from '../elements/basic/TableElement/utils';
 import CallbackQueue from '../utils/callbackQueue';
 import {
   downloadAllFileUrls,
@@ -4164,6 +4165,29 @@ function Form({
     return logic;
   };
 
+  // Cell edits in a field-backed table. Change rules run once per edited
+  // column, not per cell, so a 500-cell paste starts a handful of runs: the
+  // rule reads the first edited row from `trigger.repeatIndex`, and every
+  // edited row of that column from `trigger.rowIndices`. A rule is matched by
+  // the column's form field or, for a hidden-field column, by the table.
+  const tableOnChange = (
+    table: any,
+    writes: Array<{ fieldKey: string; rowIndex: number }>
+  ) => {
+    if (!eventHasUserLogic('change')) return;
+    // Only client-side rules run (see canRunAction): the table saves its cells
+    // through the debounced custom submit, so a server-side rule would read
+    // answers from before the edit.
+    tableChangeTriggers(table.id, writes, servarByKey).forEach((trigger) => {
+      const logic = runUserLogic('change', () => ({
+        trigger,
+        integrationData: {},
+        valueRepeatIndex: null
+      }));
+      callbackRef.current.addCallback(logic);
+    });
+  };
+
   const fieldOnChange =
     ({ fieldID, fieldKey, servarId, elementRepeatIndex = 0 }: any) =>
     ({
@@ -4281,10 +4305,12 @@ function Form({
     customComponents,
     activeStep,
     steps,
+    servarByKey,
     customClickSelectionState,
     runElementActions,
     buttonOnClick,
     tableOnClick,
+    tableOnChange,
     fieldOnChange,
     buttonLoaders,
     logicRules,

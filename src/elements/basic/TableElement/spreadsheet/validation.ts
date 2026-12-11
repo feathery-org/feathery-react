@@ -433,12 +433,65 @@ const FIELD_TYPES: Record<string, CellValueType> = {
  * settings live on the servar and are enforced when the step is submitted.
  */
 export function fieldCellRules(
-  columns: Array<{ field_key: string; name: string; field_type?: string }>
+  columns: Array<{
+    field_key: string;
+    name: string;
+    field_type?: string;
+    // Another form field whose option list this column's cells offer, for a
+    // column whose own field has none (a hidden field holding an array).
+    options_field_key?: string;
+  }>,
+  // The form's fields by key. A published column's `field_type` only says
+  // "servar" or "hidden", so the real type — and a single-choice field's
+  // option list, including options a logic rule set — is read from the field.
+  servarByKey?: Map<string, any>
 ): CellRules {
   const rules: CellRules = {};
   columns.forEach((column) => {
-    const type = FIELD_TYPES[column.field_type ?? ''];
-    if (type) rules[column.field_key] = { label: column.name, type };
+    const servar = servarByKey?.get(column.field_key);
+    const fieldType = servar?.type ?? column.field_type ?? '';
+    const type = FIELD_TYPES[fieldType];
+    // Borrowed options replace the column's own check with a text choice, so
+    // they apply only where the column's field is known to store any text. A
+    // number or email column keeps its own rule: the server would reject
+    // "Gold" there. So does a field this form does not hold (one that lives
+    // on another form), whose type cannot be read here.
+    const borrows =
+      !!column.options_field_key &&
+      (servar
+        ? TEXT_OR_CHOICE_TYPES.has(servar.type)
+        : column.field_type === 'hidden');
+    const options = choiceOptions(
+      borrows ? servarByKey?.get(column.options_field_key as string) : servar
+    );
+    if (options.length)
+      rules[column.field_key] = { label: column.name, type: 'text', options };
+    else if (type) rules[column.field_key] = { label: column.name, type };
   });
   return rules;
+}
+
+// Fields that store one value picked from a list, so a cell can offer the same
+// list. Multi-choice fields store an array per row and stay free text.
+// ponytail: cells show option values, not option_labels; map labels in the
+// menu if a form needs them to differ.
+const SINGLE_CHOICE_TYPES = new Set(['dropdown', 'select']);
+
+// Column fields that can take another field's options: free text, or a single
+// choice whose own list the borrowed one replaces.
+const TEXT_OR_CHOICE_TYPES = new Set([
+  'text_field',
+  'text_area',
+  'dropdown',
+  'select'
+]);
+
+// The menu adds its own blank row for clearing a cell, so a blank option the
+// field lists for the same purpose is dropped rather than shown twice.
+function choiceOptions(servar: any): string[] {
+  if (!SINGLE_CHOICE_TYPES.has(servar?.type)) return [];
+  const options: unknown[] = servar.metadata?.options ?? [];
+  return options.filter(
+    (option): option is string => typeof option === 'string' && option !== ''
+  );
 }

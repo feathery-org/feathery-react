@@ -195,6 +195,25 @@ export function useTableData({
     return cols;
   }, [editMode, userColumns]);
 
+  // A logic rule can replace a column's array while the table is on screen
+  // (a plan pick filling in that plan's other rows). The form re-renders the
+  // table when that happens, so a changed array identity is the cue to
+  // re-snapshot; `dataVersion` covers the table's own in-place edits.
+  const liveColumnsRef = useRef<any[]>([]);
+  const liveVersionRef = useRef(0);
+  if (!editMode && !externalFieldValues) {
+    const live = baseColumns.map((column) => fieldValues[column.field_key]);
+    const seen = liveColumnsRef.current;
+    if (
+      live.length !== seen.length ||
+      live.some((value, index) => value !== seen[index])
+    ) {
+      liveColumnsRef.current = live;
+      liveVersionRef.current += 1;
+    }
+  }
+  const liveVersion = liveVersionRef.current;
+
   // fieldValues is mutated outside React state, so we need dataVersion
   // as a manual dirty flag to trigger re-snapshots
   const baseFieldValues = useMemo(() => {
@@ -205,7 +224,14 @@ export function useTableData({
       return externalFieldValues;
     }
     return { ...fieldValues };
-  }, [editMode, exampleRows, baseColumns, dataVersion, externalFieldValues]);
+  }, [
+    editMode,
+    exampleRows,
+    baseColumns,
+    dataVersion,
+    liveVersion,
+    externalFieldValues
+  ]);
 
   const [searchQuery, setSearchQuery] = useState('');
 

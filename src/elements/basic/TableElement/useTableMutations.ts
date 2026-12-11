@@ -5,6 +5,11 @@ import { fieldRowDefaults } from './rowDefaults';
 
 export type CellsEditOptions = {
   /**
+   * False when the caller reports the written cells itself, once other
+   * pending work (row deletions) has settled their final rows.
+   */
+  notify?: boolean;
+  /**
    * Submit every column's array, not just the edited ones. Set when the edit
    * commits a provisional row: its default cells sit only in local field
    * values until then, and a partial submit would leave them unsaved (and
@@ -25,6 +30,8 @@ type UseTableMutationsProps = {
   setSearchQuery: (query: string) => void;
   searchQuery: string;
   onMutate: () => void;
+  /** Told which cells an edit wrote, after the values are in place. */
+  onCellsChange?: (writes: CellWrite[]) => void;
 };
 
 type UseTableMutationsReturn = {
@@ -47,7 +54,8 @@ export function useTableMutations({
   setCurrentPage,
   setSearchQuery,
   searchQuery,
-  onMutate
+  onMutate,
+  onCellsChange
 }: UseTableMutationsProps): UseTableMutationsReturn {
   const editModeFieldValuesRef = useRef(editModeFieldValues);
   editModeFieldValuesRef.current = editModeFieldValues;
@@ -183,6 +191,9 @@ export function useTableMutations({
       updateFieldValues(updates);
       if (!editMode) submitCustom(updates);
       onMutate();
+      // Only the cells the user wrote: the untouched columns a provisional
+      // row submits alongside them did not change.
+      if (!editMode && options?.notify !== false) onCellsChange?.(writes);
     },
     [
       columns,
@@ -190,7 +201,8 @@ export function useTableMutations({
       updateFieldValues,
       submitCustom,
       editMode,
-      onMutate
+      onMutate,
+      onCellsChange
     ]
   );
 
