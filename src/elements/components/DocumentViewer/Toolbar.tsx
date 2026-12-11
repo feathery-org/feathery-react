@@ -37,10 +37,17 @@ export default function Toolbar({
   const busy = busyKey !== null;
   const actionsRef = useRef<HTMLDivElement>(null);
   const actionKeys = actions.map((a) => a.key).join();
-  // The primary action is last, so start scrolled to it when the row overflows
+  // The primary action is last, so keep it in view when the row overflows.
+  // The viewer is portaled in after mount, so also scroll once the row has a size.
   useLayoutEffect(() => {
     const el = actionsRef.current;
-    if (el) el.scrollLeft = el.scrollWidth;
+    if (!el) return;
+    const toEnd = () => (el.scrollLeft = el.scrollWidth);
+    toEnd();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(toEnd);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [actionKeys, busyKey]);
   return (
     <header
