@@ -336,6 +336,10 @@ export const SpreadsheetTable = forwardRef<
     (fieldKey: string) => choicesFor(cellRules?.[fieldKey]),
     [cellRules]
   );
+  const columnType = useCallback(
+    (fieldKey: string) => cellRules?.[fieldKey]?.type,
+    [cellRules]
+  );
 
   // Failing cells in reading order — down the rows, left to right — grouped
   // by how much they matter: what holds the save back first, then the other
@@ -390,7 +394,8 @@ export const SpreadsheetTable = forwardRef<
     seedAction,
     isReadOnly,
     parseValue,
-    choicesFor: columnChoices
+    choicesFor: columnChoices,
+    typeFor: columnType
   });
 
   const visibleRowIds = useMemo(
