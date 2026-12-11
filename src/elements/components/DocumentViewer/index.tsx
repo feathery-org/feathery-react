@@ -534,6 +534,8 @@ export default function DocumentViewer({
   ).filter((a: string) =>
     TOOLBAR_ACTION_ORDER.includes(a as EditorToolbarAction)
   );
+  // Signers were fixed at generation, so later field edits don't change it
+  const signLabel = useMemo(() => signButtonLabel(action), [action]);
   const orderedToolbarActions = TOOLBAR_ACTION_ORDER.filter((a) =>
     configuredToolbarActions.includes(a)
   );
@@ -597,7 +599,7 @@ export default function DocumentViewer({
         key: toolbarAction,
         label:
           toolbarAction === 'sign'
-            ? signButtonLabel(action)
+            ? signLabel
             : TOOLBAR_ACTION_LABELS[toolbarAction],
         variant:
           i === orderedToolbarActions.length - 1 ? 'primary' : 'secondary',

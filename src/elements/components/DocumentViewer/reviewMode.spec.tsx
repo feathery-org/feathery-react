@@ -10,7 +10,6 @@ import DocumentViewer, {
   ReviewSession
 } from './index';
 import { featheryDoc } from '../../../utils/browser';
-import { fieldValues } from '../../../utils/init';
 
 // The viewer lazily loads pdf.js via this module; keep it pending so
 // DocumentCanvas just shows its loading skeleton — these tests only care
@@ -59,7 +58,6 @@ describe('DocumentViewer — generic Generate Documents review mode', () => {
         action={{
           envelope_action: 'open_in_editor',
           editor_toolbar_actions: ['sign'],
-          envelope_signer_field_key: 'email',
           documents: ['tpl-1'],
           ...action
         }}
@@ -67,23 +65,26 @@ describe('DocumentViewer — generic Generate Documents review mode', () => {
         onComplete={jest.fn()}
       />
     );
-    const { rerender } = render(view({}));
-    expect(
-      screen.getByRole('button', { name: 'Send for signature' })
-    ).toBeInTheDocument();
+    const signers = (filler: boolean) => ({
+      envelope_signers: [
+        { document_id: 'tpl-1', email: 'a@example.com', filler }
+      ]
+    });
+    const label = (action: Record<string, any>) => {
+      const { unmount } = render(view(action));
+      const name = screen.getAllByRole('button').pop()?.textContent;
+      unmount();
+      return name;
+    };
 
-    fieldValues.email = 'me@example.com';
-    rerender(view({ documents: ['tpl-1', 'tpl-2'] }));
-    expect(screen.getByRole('button', { name: 'Sign' })).toBeInTheDocument();
-
-    rerender(view({ sign_method: 'docusign' }));
-    expect(
-      screen.getByRole('button', { name: 'Send for signature' })
-    ).toBeInTheDocument();
-    delete fieldValues.email;
-
-    rerender(view({ editor_toolbar_actions: ['save'] }));
-    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    // Nobody named: the filler holds the only signing link
+    expect(label({})).toBe('Sign');
+    expect(label(signers(true))).toBe('Sign');
+    expect(label(signers(false))).toBe('Send for signature');
+    expect(label({ ...signers(true), sign_method: 'docusign' })).toBe(
+      'Send for signature'
+    );
+    expect(label({ editor_toolbar_actions: ['save'] })).toBe('Save');
   });
 
   it('calls onFinalize with the generic envelopes/attachments/envelopeAction shape and onComplete on success', async () => {

@@ -31,8 +31,8 @@ import {
   containerToolbarOutcomes,
   editorContainerId,
   getSignUrl,
+  editorSignerEntries,
   isDocusignSignAction,
-  signsViaDocusign,
   signButtonLabel
 } from '../../../utils/document';
 import { rebindRevisionGroups } from '../../../utils/documentEditorPrimitives';
@@ -450,57 +450,10 @@ export default function DocumentEditorContainer({
   // Only the signing actions run here; 'download' is handled inside DocxEditor,
   // which saves first and then serves the envelope's public (stripped) copy.
   // The signers sent up with a finalize, the filler flagged on their own rows.
-  const signerEntries = useCallback(() => {
-    // The field names whoever signs inline. Nobody does on DocuSign - it
-    // mails every recipient itself, from the role mappings - so routing to
-    // that field would reach someone never listed as a signer.
-    const signerKey = signsViaDocusign(targetAction ?? {})
-      ? ''
-      : targetAction?.envelope_signer_field_key;
-    const fillerEmail = signerKey
-      ? fieldValues[signerKey]?.toString() ?? ''
-      : '';
-    // Per-role signers were held back at generation for the same reason, so
-    // they go up now, scoped to the document actually on screen. Without
-    // any, the shared signer field covers every role instead.
-    const roleSigners = (targetAction?.envelope_signers ?? [])
-      .filter((entry: any) => entry.document_id === activeDocumentId)
-      .map((entry: any) => {
-        const email =
-          (entry.email ?? fieldValues[entry.field_key])?.toString() ?? '';
-        return {
-          document_id: entry.document_id,
-          ...(entry.role_id ? { role_id: entry.role_id } : {}),
-          ...(entry.repeat_index !== undefined
-            ? { repeat_index: entry.repeat_index }
-            : {}),
-          email,
-          ...(entry.signer_id?.trim()
-            ? { signer_id: entry.signer_id.trim() }
-            : {}),
-          ...(entry.name ? { name: entry.name } : {}),
-          ...(entry.phone ? { phone: entry.phone.toString() } : {}),
-          // Flagged entries are the ones this filler opens and signs
-          // inline.
-          filler:
-            entry.filler ??
-            (!!fillerEmail && email.toLowerCase() === fillerEmail.toLowerCase())
-        };
-      });
-    return (
-      roleSigners.length || !activeDocumentId
-        ? roleSigners
-        : // role_id left off rather than nulled - the backend rejects an
-          // explicit null, and omitting it covers every role.
-          [
-            {
-              document_id: activeDocumentId,
-              email: fillerEmail,
-              filler: true
-            }
-          ]
-    ).filter((entry: any) => entry.email);
-  }, [targetAction, activeDocumentId]);
+  const signerEntries = useCallback(
+    () => editorSignerEntries(targetAction ?? {}, activeDocumentId),
+    [targetAction, activeDocumentId]
+  );
 
   const runSigningAction = useCallback(
     async (draft: boolean) => {
@@ -936,7 +889,7 @@ export default function DocumentEditorContainer({
         openNonce={reloadKey}
         fileName={envelopeDownloadName(envelope.file)}
         terminalAction={terminalAction}
-        signLabel={signButtonLabel(targetAction ?? {})}
+        signLabel={signButtonLabel(targetAction ?? {}, signerEntries())}
         onTerminalAction={terminalAction ? runTerminalAction : undefined}
         onTerminalActionDraft={offersDraft ? runTerminalActionDraft : undefined}
         // Signing needs a signer to open as, which only finalizing an unsigned

@@ -55,7 +55,7 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
       onDownloadPdf,
       downloadBusy,
       terminalAction,
-      signLabel = 'Sign',
+      signLabel = 'Send for signature',
       onTerminalAction,
       onTerminalActionPdf,
       onTerminalActionDraft,

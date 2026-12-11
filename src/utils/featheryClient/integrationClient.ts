@@ -53,8 +53,8 @@ import {
 import {
   documentRefTemplateId,
   editorContainerId,
-  isDocusignSignAction,
-  signsViaDocusign
+  envelopeSigners,
+  isDocusignSignAction
 } from '../document';
 import { withLinkRequestHeaders } from '../accessLinkRequest';
 
@@ -795,19 +795,6 @@ export default class IntegrationClient {
     }
     const { userId, sdkKey } = initInfo();
     const openInEditor = action.envelope_action === 'open_in_editor';
-    // The server resolves container eligibility before suppressing signers;
-    // mixed selections need them when falling back to the PDF overlay.
-    const isDraftView =
-      !openInEditor &&
-      (!!editorContainerId(action) || !!action.view_draft_container);
-    // The configured field names whoever signs inline, in the form. Nobody does
-    // on a DocuSign action - every recipient is mailed by DocuSign, and the
-    // per-role mappings are what name them - so the field is ignored there
-    // rather than quietly routing to it on top of the roles.
-    const configuredFiller = signsViaDocusign(action)
-      ? undefined
-      : fieldValues[action.envelope_signer_field_key];
-    const fillerEmail = isDraftView ? '' : configuredFiller?.toString() ?? '';
     const envelopeAction =
       !action.envelope_action || action.envelope_action === 'sign'
         ? 'sign'
@@ -815,70 +802,11 @@ export default class IntegrationClient {
     const documentIds = action.documents ?? [];
     const repeatable = action.repeatable ?? false;
     const runAsync = action.run_async ?? true;
-    // One list: the configured per-role signers, plus the shared signer field
-    // for any document without a role. `filler` marks the entries the form
-    // filler signs themselves, which are opened inline rather than emailed —
-    // only those signing tokens come back.
-    const envelopeSigners = isDraftView ? [] : action.envelope_signers ?? [];
-    // Whichever entries are the filler's own are flagged, so the backend
-    // opens those inline instead of emailing a link, and hands back only
-    // their signing token.
-    const isFiller = (email: string) =>
-      !!fillerEmail && email.toLowerCase() === fillerEmail.toLowerCase();
-    const roleSigners = envelopeSigners
-      .map((entry: any) => {
-        // The action config only ever maps a field, and names the filler by
-        // matching the shared signer field; the logic-rule method supplies
-        // both the email and the flag outright.
-        const email =
-          (entry.email ?? fieldValues[entry.field_key])?.toString() ?? '';
-        return {
-          document_id: entry.document_id,
-          // Omitted rather than nulled: the backend's role_id rejects an
-          // explicit null, and leaving it off spreads the email across
-          // every role.
-          ...(entry.role_id ? { role_id: entry.role_id } : {}),
-          ...(entry.repeat_index !== undefined
-            ? { repeat_index: entry.repeat_index }
-            : {}),
-          email,
-          ...(entry.signer_id?.trim()
-            ? { signer_id: entry.signer_id.trim() }
-            : {}),
-          ...(entry.name ? { name: entry.name.toString() } : {}),
-          // Omitted rather than blanked, so an empty phone never stands in for
-          // the signer's mapped one.
-          ...(entry.phone ? { phone: entry.phone.toString() } : {}),
-          filler: entry.filler ?? isFiller(email),
-          ...(entry.excluded_documents?.length
-            ? { excluded_documents: entry.excluded_documents }
-            : {})
-        };
-      })
-      .filter((entry: any) => entry.email);
-    // Only a document whose roles actually resolved to someone opts out of the
-    // shared signer field. A mapping whose field came back empty routes to
-    // nobody, so the field covers every role there instead.
-    const roleDocumentIds = new Set(
-      roleSigners.map((entry: any) => entry.document_id)
-    );
     // Only templates have signer roles; other sources have no document id.
     const templateIdOrNull: (string | null)[] = documentIds.map(
       documentRefTemplateId
     );
-    const templateIds = templateIdOrNull.filter(
-      (documentId): documentId is string => !!documentId
-    );
-    const signers = [
-      ...roleSigners,
-      ...templateIds
-        .filter((documentId: any) => !roleDocumentIds.has(documentId))
-        .map((documentId: any) => ({
-          document_id: documentId,
-          email: fillerEmail,
-          filler: true
-        }))
-    ].filter((entry: any) => entry.email);
+    const signers = envelopeSigners(action);
 
     // `@feathery/client-utils`'s generateFormDocuments only forwards a fixed
     // set of known fields, so it can't carry the review-step flag or
