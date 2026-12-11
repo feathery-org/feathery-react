@@ -8,6 +8,8 @@ import FeatheryClient, {
 } from '../index';
 import { initInfo, initState } from '../../init';
 import { featheryDoc, featheryWindow } from '../../browser';
+import { linkHeadersForUrl } from '../../accessLinkRequest';
+import { getStoredLinkCredentials, retainLinkToken } from '../../accessLink';
 import { apiFetch, FormAuthenticationError } from '@feathery/client-utils';
 
 // _fetch is what attaches the link header, so these tests run the real wrapper
@@ -84,6 +86,17 @@ const clientReturning = (payload: any) => {
   return new FeatheryClient('form-key') as any;
 };
 
+// Answers each request with the next payload, repeating the last one
+const clientAnswering = (...payloads: any[]) => {
+  const answers = [...payloads];
+  (apiFetch as jest.Mock).mockImplementation(() =>
+    Promise.resolve(
+      jsonResponse(answers.length > 1 ? answers.shift() : answers[0])
+    )
+  );
+  return new FeatheryClient('form-key') as any;
+};
+
 // A 403 with a message, which is the only way the backend ever tells the client
 // why a link failed. _fetch turns it into the blocked form state.
 const clientRejecting = (message: string) => {
@@ -114,10 +127,8 @@ const requestOptions = (callIndex = 0) =>
 
 const requestHeaders = (callIndex = 0) => requestOptions(callIndex).headers;
 
-const requestedUserId = (callIndex = 0) =>
-  new URL((apiFetch as jest.Mock).mock.calls[callIndex][1]).searchParams.get(
-    'fuser_key'
-  );
+const requestParams = (callIndex = 0) =>
+  new URL((apiFetch as jest.Mock).mock.calls[callIndex][1]).searchParams;
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -438,10 +449,17 @@ describe('resuming a link session from a plain url', () => {
 });
 
 describe('resuming a link session on a page that names a submission', () => {
-  // A hosted `?_id=` link reaches the SDK as an explicit user id
+  // A hosted `?_id=` link reaches the SDK as an explicit user id. Session state
+  // is read live, as initInfo reads it, so a later request sees what an
+  // earlier one left behind.
   const namingSubmission = (userId: string) =>
-    (initInfo as jest.Mock).mockReturnValue(
-      sessionInfo({ userId, overrideUserId: true })
+    (initInfo as jest.Mock).mockImplementation(() =>
+      sessionInfo({
+        userId,
+        overrideUserId: true,
+        formSessions: initState.formSessions,
+        fieldValuesInitialized: initState.fieldValuesInitialized
+      })
     );
 
   const keepLinkTo = (userId?: string) => {
@@ -450,6 +468,12 @@ describe('resuming a link session on a page that names a submission', () => {
     if (userId) featheryWindow().localStorage.setItem(USER_KEY('tok'), userId);
   };
 
+  const recordedUserId = () =>
+    featheryWindow().localStorage.getItem(USER_KEY('tok'));
+
+  // What any later request on the page would carry
+  const laterRequestHeaders = () => linkHeadersForUrl(`${API_URL}fuser/poll/`);
+
   it('opens the submission the page names, not the one the kept link opened', async () => {
     keepLinkTo('fuser-a');
     namingSubmission('fuser-b');
@@ -457,13 +481,14 @@ describe('resuming a link session on a page that names a submission', () => {
 
     await client.fetchSession();
 
-    expect(requestedUserId()).toBe('fuser-b');
+    expect(requestParams().get('fuser_key')).toBe('fuser-b');
     expect(requestHeaders()).toBeUndefined();
+    expect(laterRequestHeaders()).toBeUndefined();
     // Still kept, so a later plain visit resumes the link
     expect(storedToken()).toBe('tok');
     const { localStorage } = featheryWindow();
     expect(localStorage.getItem(SECRET_KEY('tok'))).toBe('secret');
-    expect(localStorage.getItem(USER_KEY('tok'))).toBe('fuser-a');
+    expect(recordedUserId()).toBe('fuser-a');
   });
 
   it('resumes the link when the page names the submission it opened', async () => {
@@ -486,21 +511,119 @@ describe('resuming a link session on a page that names a submission', () => {
 
     await client.fetchSession();
 
-    expect(requestedUserId()).toBe('userId');
+    expect(requestParams().get('fuser_key')).toBe('userId');
     expect(requestHeaders()).toEqual({ 'X-Feathery-Link': 'tok.secret' });
   });
 
-  it('skips a token kept without its submission when the page names one', async () => {
-    // Older versions and the confirm step keep only the token, so whether it
-    // opens the named submission is unknown
+  it('opens the named submission through an unrecorded token that leads to it', async () => {
+    // Was skipped; an unrecorded token is now checked against the session
     keepLinkTo();
     namingSubmission('fuser-a');
-    const client = clientReturning(loadedSession({ new_user_id: 'fuser-a' }));
+    const client = clientAnswering(
+      linkResolvedSession({ new_user_id: 'fuser-a' })
+    );
+
+    const [session] = await client.fetchSession();
+
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+    expect(requestHeaders()).toEqual({ 'X-Feathery-Link': 'tok.secret' });
+    expect(session.new_user_id).toBe('fuser-a');
+    expect(recordedUserId()).toBe('fuser-a');
+  });
+
+  it('drops an unrecorded token that opens another submission and asks again without it', async () => {
+    keepLinkTo();
+    namingSubmission('fuser-b');
+    const client = clientAnswering(
+      linkResolvedSession({ new_user_id: 'fuser-a' }),
+      loadedSession({ new_user_id: 'fuser-b' })
+    );
+
+    const [session] = await client.fetchSession();
+
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+    expect(requestHeaders(0)).toEqual({ 'X-Feathery-Link': 'tok.secret' });
+    expect(requestHeaders(1)).toBeUndefined();
+    expect(requestParams(0).get('fuser_key')).toBe('fuser-b');
+    expect(requestParams(1).get('fuser_key')).toBe('fuser-b');
+    // The discarded answer does not count as the one that loaded the values
+    expect(requestParams(1).has('no_data')).toBe(false);
+    expect(session.new_user_id).toBe('fuser-b');
+    // Recorded, so the next visit naming another submission skips it outright
+    expect(recordedUserId()).toBe('fuser-a');
+    expect(storedToken()).toBe('tok');
+    expect(featheryWindow().localStorage.getItem(SECRET_KEY('tok'))).toBe(
+      'secret'
+    );
+    expect(initState.linkToken).toBe('');
+    expect(initState.linkSecret).toBe('');
+    expect(laterRequestHeaders()).toBeUndefined();
+  });
+
+  it('opens the named submission rather than the Continue screen of an unrecorded token', async () => {
+    keepLinkTo();
+    namingSubmission('fuser-b');
+    const client = clientAnswering(
+      { link: { confirm: true } },
+      loadedSession({ new_user_id: 'fuser-b' })
+    );
+
+    const [session] = await client.fetchSession();
+
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+    expect(requestHeaders(1)).toBeUndefined();
+    expect(session.link).toBeUndefined();
+    expect(session.new_user_id).toBe('fuser-b');
+  });
+
+  it('does not pick a dropped token back up for a session already loaded', async () => {
+    // The Continue answer names no submission, so the token stays unrecorded
+    keepLinkTo();
+    namingSubmission('fuser-b');
+    const client = clientAnswering(
+      { link: { confirm: true } },
+      loadedSession({ new_user_id: 'fuser-b' })
+    );
+    await client.fetchSession();
+
+    // A remount asks again and gets the loaded session back
+    await client.fetchSession();
+
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+    expect(laterRequestHeaders()).toBeUndefined();
+  });
+
+  it('asks again at most once, whatever the second answer says', async () => {
+    keepLinkTo();
+    namingSubmission('fuser-b');
+    const client = clientAnswering(
+      linkResolvedSession({ new_user_id: 'fuser-a' })
+    );
 
     await client.fetchSession();
 
-    expect(requestHeaders()).toBeUndefined();
-    expect(storedToken()).toBe('tok');
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+// The storage specs mock the cookie helpers; only here do they write a real
+// document.cookie, which keeps a raw value only up to its first `;` or `=`
+describe('a submission kept in the cookie fallback', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    featheryDoc().cookie = `${USER_KEY('tok')}=; max-age=0; path=/;`;
+  });
+
+  it('reads back a submission key with cookie syntax in it intact', () => {
+    const blocked = () => {
+      throw new Error('storage blocked');
+    };
+    jest.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked);
+    jest.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked);
+
+    retainLinkToken('form-key', 'tok', 'acme; id=1, a b');
+
+    expect(getStoredLinkCredentials('form-key').userId).toBe('acme; id=1, a b');
   });
 });
 

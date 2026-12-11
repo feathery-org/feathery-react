@@ -146,8 +146,8 @@ export function storeLinkSecret(token: string, secret: string) {
 type StoredLinkCredentials = {
   token: string;
   secret: string;
-  // The submission a session opened through the token. Empty until one has,
-  // and for tokens kept by versions that did not record it.
+  // The submission the token opened, as a session answer named it. Empty when
+  // none has.
   userId: string;
 };
 
@@ -160,8 +160,19 @@ export function getStoredLinkCredentials(
   return {
     token,
     secret: getStoredLinkSecret(token),
-    userId: readLinkStorage(userIdStorageKey(token))
+    userId: readLinkUserId(token)
   };
+}
+
+// Submission keys can be any string, and the cookie fallback keeps a raw value
+// only up to its first `;` or `=`, so the record is stored encoded
+function readLinkUserId(token: string): string {
+  try {
+    return decodeURIComponent(readLinkStorage(userIdStorageKey(token)));
+  } catch (e) {
+    // Not a record this SDK wrote, so it names no submission
+    return '';
+  }
 }
 
 /**
@@ -184,7 +195,8 @@ export function retainLinkToken(
 
   const key = formTokenStorageKey(formKey);
   writeLinkStorage(key, token);
-  if (userId) writeLinkStorage(userIdStorageKey(token), userId);
+  if (userId)
+    writeLinkStorage(userIdStorageKey(token), encodeURIComponent(userId));
   // Only give the url copy up once another one is genuinely in hand. Both
   // stores can be blocked (a cross origin iframe, private mode), and there the
   // address bar is the only thing carrying the token through a reload or a

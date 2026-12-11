@@ -264,12 +264,19 @@ describe('accessLink', () => {
       });
     });
 
+    it('reads a submission record it cannot decode as no record', () => {
+      const { entries } = pageWindow();
+      entries['feathery-link-token-form-key'] = 'tok';
+      entries['feathery-link-user-tok'] = '%E0%A4%A';
+
+      expect(getStoredLinkCredentials('form-key').userId).toBe('');
+    });
+
     it('has no secret for a link this device never redeemed', () => {
       // An expiring link is never redeemed, so it has a token and no secret
       const { entries } = pageWindow();
       entries['feathery-link-token-form-key'] = 'tok';
 
-      // The credentials now carry the submission too; none was kept here
       expect(getStoredLinkCredentials('form-key')).toEqual({
         token: 'tok',
         secret: '',
@@ -307,7 +314,7 @@ describe('accessLink', () => {
     });
 
     it('does not hand a replacement token the submission of the one it replaced', () => {
-      const { entries } = pageWindow();
+      pageWindow();
       retainLinkToken('form-key', 'old', 'fuser-a');
 
       retainLinkToken('form-key', 'new');
@@ -317,7 +324,6 @@ describe('accessLink', () => {
         secret: '',
         userId: ''
       });
-      expect(entries['feathery-link-user-old']).toBe('fuser-a');
     });
 
     it('leaves a url that never carried the token alone', () => {

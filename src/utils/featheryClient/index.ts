@@ -785,33 +785,50 @@ export default class FeatheryClient extends IntegrationClient {
     // Block if there's a chance user id isn't available yet
     await (block ? initFormsPromise : Promise.resolve());
 
-    const {
-      userId,
-      collaboratorId,
-      collaboratorReview,
-      overrideUserId,
-      formSessions,
-      fieldValuesInitialized: noData
-    } = initInfo();
-
-    // The token leaves the address bar as soon as the server accepts it, so a
-    // reload or a new tab arrives with a plain url and nothing to read. The
-    // copy this device kept for the form is what resumes the link session.
-    if (!initState.linkToken) {
-      const keptLink = getStoredLinkCredentials(this.formKey);
-      // A page that names a submission resumes the link only when it names the
-      // one the link opened
-      const namesOtherSubmission = overrideUserId && userId !== keptLink.userId;
-      if (keptLink.token && !namesOtherSubmission) {
-        initState.linkToken = keptLink.token;
-        initState.linkSecret = keptLink.secret;
-      }
-    }
+    const { userId, overrideUserId, formSessions } = initInfo();
 
     if (this.formKey in formSessions) {
       const formData = await (formPromise ?? Promise.resolve());
       return [formSessions[this.formKey], formData];
     }
+
+    // The token leaves the address bar as soon as the server accepts it, so a
+    // reload or a new tab arrives with a plain url and nothing to read. The
+    // copy this device kept for the form is what resumes the link session.
+    let keptTokenToCheck = '';
+    if (!initState.linkToken) {
+      const keptLink = getStoredLinkCredentials(this.formKey);
+      // A page that names a submission resumes the link only when it names the
+      // one the link opened. With no record of that, the session answer decides.
+      const opensOtherSubmission =
+        overrideUserId && !!keptLink.userId && keptLink.userId !== userId;
+      if (keptLink.token && !opensOtherSubmission) {
+        initState.linkToken = keptLink.token;
+        initState.linkSecret = keptLink.secret;
+        if (overrideUserId && !keptLink.userId)
+          keptTokenToCheck = keptLink.token;
+      }
+    }
+
+    return this.requestSession(formPromise, keptTokenToCheck);
+  }
+
+  /**
+   * Ask for this form's session with the link credentials already in place.
+   * `keptTokenToCheck` is a kept token sent without knowing which submission it
+   * opens; the request made without it is the last one.
+   */
+  private async requestSession(
+    formPromise: Promise<any> | null,
+    keptTokenToCheck: string
+  ): Promise<any[]> {
+    const {
+      userId,
+      collaboratorId,
+      collaboratorReview,
+      overrideUserId,
+      fieldValuesInitialized: noData
+    } = initInfo();
 
     initState.fieldValuesInitialized = true;
     let params: Record<string, any> = {
@@ -850,6 +867,23 @@ export default class FeatheryClient extends IntegrationClient {
         reason + ' ' + userId + ' ' + this.formKey + response.status
       );
     });
+
+    // An unchecked kept token stays only if the session it opened is the one
+    // this page names. Otherwise none of this answer is used: the page asks
+    // again without the token, keeping the submission it opened if it said.
+    if (
+      keptTokenToCheck &&
+      !(session.link?.resolved && session.new_user_id === userId)
+    ) {
+      if (session.link?.resolved)
+        retainLinkToken(this.formKey, keptTokenToCheck, session.new_user_id);
+      if (initState.linkToken === keptTokenToCheck) {
+        initState.linkToken = '';
+        initState.linkSecret = '';
+      }
+      initState.fieldValuesInitialized = noData;
+      return this.requestSession(formPromise, '');
+    }
 
     // Turn form off if invalid collaborator for submission
     const collab = session.collaborator ?? {};
