@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { ViewerDocument } from '../index';
+import { ViewerDocument } from '../documents';
 import PageThumbnails from './PageThumbnails';
-import DocumentsPanel from './DocumentsPanel';
+import DocumentsPanel, { PacketEditor } from './DocumentsPanel';
 import { color, fontSize, shadow } from '../tokens';
-import { iconButtonCss } from '../buttonStyles';
+import { iconButtonCss, secondaryButtonCss } from '../buttonStyles';
 import { MenuIcon, CloseIcon } from '../icons';
 
 const SIDEBAR_WIDTH = 240;
@@ -15,6 +15,7 @@ interface ViewerSidebarProps {
   activeKey: string;
   onNavigate: (pdfUrl: string, pageIndex: number) => void;
   isNarrow: boolean;
+  packetEditor?: PacketEditor;
 }
 
 export default function ViewerSidebar({
@@ -23,9 +24,13 @@ export default function ViewerSidebar({
   pdfProxies,
   activeKey,
   onNavigate,
-  isNarrow
+  isNarrow,
+  packetEditor
 }: ViewerSidebarProps) {
-  const [tab, setTab] = useState<'pages' | 'documents'>('pages');
+  // Open on the tab where the packet is edited, when it can be.
+  const [tab, setTab] = useState<'pages' | 'documents'>(
+    packetEditor ? 'documents' : 'pages'
+  );
   const [collapsed, setCollapsed] = useState(true);
   const expanded = !isNarrow || !collapsed;
 
@@ -106,15 +111,32 @@ export default function ViewerSidebar({
           </div>
           <div css={{ flex: 1, overflowY: 'auto' }}>
             {tab === 'pages' ? (
-              <PageThumbnails
-                documents={documents}
-                pageCounts={pageCounts}
-                pdfProxies={pdfProxies}
-                activeKey={activeKey}
-                onNavigate={onNavigate}
-              />
+              <>
+                <PageThumbnails
+                  documents={documents}
+                  pageCounts={pageCounts}
+                  pdfProxies={pdfProxies}
+                  activeKey={activeKey}
+                  onNavigate={onNavigate}
+                />
+                {packetEditor?.onCancelUpload && (
+                  <div css={{ padding: '0 16px 16px' }}>
+                    <button
+                      type='button'
+                      onClick={packetEditor.onCancelUpload}
+                      css={{ ...secondaryButtonCss, width: '100%' }}
+                    >
+                      Cancel upload
+                    </button>
+                  </div>
+                )}
+              </>
             ) : (
-              <DocumentsPanel documents={documents} onNavigate={onNavigate} />
+              <DocumentsPanel
+                documents={documents}
+                onNavigate={onNavigate}
+                packetEditor={packetEditor}
+              />
             )}
           </div>
         </aside>
