@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useLayoutEffect, useRef } from 'react';
 import { color, fontSize } from './tokens';
 import {
   primaryButtonCss,
@@ -35,6 +35,13 @@ export default function Toolbar({
   busyKey
 }: ToolbarProps) {
   const busy = busyKey !== null;
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const actionKeys = actions.map((a) => a.key).join();
+  // The primary action is last, so start scrolled to it when the row overflows
+  useLayoutEffect(() => {
+    const el = actionsRef.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [actionKeys, busyKey]);
   return (
     <header
       css={{
@@ -55,7 +62,7 @@ export default function Toolbar({
           gap: 8,
           flex: 1,
           // Keep Back tappable when the actions overflow
-          minWidth: 32
+          minWidth: 34
         }}
       >
         <button
@@ -86,6 +93,7 @@ export default function Toolbar({
         </span>
       </div>
       <div
+        ref={actionsRef}
         css={{
           display: 'flex',
           alignItems: 'center',
@@ -93,6 +101,9 @@ export default function Toolbar({
           // Scroll rather than clip the actions on phones
           minWidth: 0,
           overflowX: 'auto',
+          scrollbarWidth: 'none',
+          '&::-webkit-scrollbar': { display: 'none' },
+          // Room for the 4px focus ring inside the scroll box
           padding: 4,
           margin: -4
         }}
