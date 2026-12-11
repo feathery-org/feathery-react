@@ -10,10 +10,35 @@ import { createPortal } from 'react-dom';
 import DocumentCanvas from './DocumentCanvas';
 import {
   focusNextSignerTag,
+  signerColor,
   SignerLegend,
   SigningRecipient,
   SigningTag
 } from './SigningTags';
+import EditorPanel from './editor/EditorPanel';
+import FieldLayer from './editor/FieldLayer';
+import {
+  addField,
+  AddableFieldType,
+  addSigner,
+  assignField,
+  EditorField,
+  FIELD_PAGE_WIDTH,
+  fieldSignerIndex,
+  fromServer,
+  PacketSigner,
+  prefilledValues,
+  removeField,
+  removeSigner,
+  ReviewState,
+  sendProblems,
+  signerFields,
+  signerLabel,
+  toServer,
+  updateField,
+  updateSigner,
+  withStamped
+} from './editor/state';
 import Toolbar, { ToolbarAction } from './Toolbar';
 import { useActivePage, pageKey } from './useActivePage';
 import { useIsNarrowViewport } from './useIsNarrowViewport';
@@ -247,7 +272,15 @@ interface DocumentViewerProps {
   // whatever outcome finalize runs (download, sign, ...) acts on the edited
   // file. Absent = fields still render but edits are never persisted.
   onSaveEnvelopeFile?: (envelopeId: string, file: Blob) => Promise<any>;
+  // The packet's fields and signers, for the editor to draw and change.
+  // Absent, or failing on an older backend, the viewer keeps its signing tags.
+  onLoadEdits?: (envelopeIds: string[]) => Promise<any>;
+  onSaveEdits?: (edits: ReturnType<typeof toServer>) => Promise<any>;
 }
+
+// How long the reviewer pauses before their field and signer edits save.
+const EDIT_SAVE_DELAY_MS = 800;
+const NO_PROBLEMS = { blocking: [], warnings: [] };
 
 export default function DocumentViewer({
   payload,
@@ -255,7 +288,9 @@ export default function DocumentViewer({
   setShow,
   onComplete,
   onFinalize,
-  onSaveEnvelopeFile
+  onSaveEnvelopeFile,
+  onLoadEdits,
+  onSaveEdits
 }: DocumentViewerProps) {
   const loadedDocs = useRef<Record<string, any>>({});
   const pageRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -506,6 +541,205 @@ export default function DocumentViewer({
     []
   );
 
+  // Placing fields and correcting signers needs room: phones keep the viewer.
+  const canEditFields =
+    !readOnly && !isNarrow && !!action.editor_allow_field_editing;
+  const canEditSigners =
+    !readOnly && !isNarrow && !!action.editor_allow_signer_editing;
+  const [review, setReview] = useState<ReviewState | null>(null);
+  const reviewRef = useRef(review);
+  reviewRef.current = review;
+  const [selected, setSelected] = useState<{
+    envelopeId: string;
+    fieldId: string;
+  } | null>(null);
+  const [placing, setPlacing] = useState(false);
+  const editsDirty = useRef(false);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Loaded once per packet: the opener re-renders with fresh callbacks, and a
+  // reload then would replace edits the reviewer hasn't saved yet.
+  const onLoadEditsRef = useRef(onLoadEdits);
+  onLoadEditsRef.current = onLoadEdits;
+  const envelopeIdsKey = payload.documents
+    .map((doc) => doc.envelope_id)
+    .filter(Boolean)
+    .join(',');
+  const loadReview = useCallback(async () => {
+    const load = onLoadEditsRef.current;
+    if (!load || !envelopeIdsKey) return;
+    try {
+      const stamped = reviewRef.current
+        ? prefilledValues(reviewRef.current)
+        : [];
+      setReview(
+        withStamped(fromServer(await load(envelopeIdsKey.split(','))), stamped)
+      );
+    } catch (e) {
+      // An older backend has no such endpoint: the signing tags stay.
+    }
+  }, [envelopeIdsKey]);
+  useEffect(() => {
+    loadReview();
+  }, [loadReview]);
+
+  // Saves until nothing is left unsaved, so an edit made mid-save isn't lost.
+  const flushEdits = useCallback(async () => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    if (!onSaveEdits) return;
+    while (editsDirty.current && reviewRef.current) {
+      editsDirty.current = false;
+      try {
+        await onSaveEdits(toServer(reviewRef.current));
+      } catch (e) {
+        editsDirty.current = true;
+        throw e;
+      }
+    }
+  }, [onSaveEdits]);
+  useEffect(
+    () => () => {
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+    },
+    []
+  );
+
+  const edit = (update: (state: ReviewState) => ReviewState) => {
+    if (!reviewRef.current) return;
+    const next = update(reviewRef.current);
+    reviewRef.current = next;
+    setReview(next);
+    editsDirty.current = true;
+    onUserEdit();
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(
+      () => flushEdits().catch((e) => setError(errorMessage(e))),
+      EDIT_SAVE_DELAY_MS
+    );
+  };
+
+  const selectedDoc = review?.documents.find(
+    (doc) => doc.envelope_id === selected?.envelopeId
+  );
+  const selectedField = selectedDoc?.annotated_fields.find(
+    (field) => field.id === selected?.fieldId && !field.stamped
+  );
+  const editing = canEditFields || canEditSigners;
+  const problems = useMemo(
+    () => (review && editing ? sendProblems(review) : NO_PROBLEMS),
+    [review, editing]
+  );
+
+  const placeField = (
+    envelopeId: string,
+    type: AddableFieldType,
+    page: number,
+    x: number,
+    y: number
+  ) =>
+    edit((state) => {
+      const added = addField(state, envelopeId, type, page, x, y);
+      setSelected({ envelopeId, fieldId: added.field.id });
+      // A signature is always somebody's: start with the first signer.
+      const first = type === 'signature' ? state.signers[0] : undefined;
+      return first
+        ? assignField(added.state, envelopeId, added.field.id, first.key)
+        : added.state;
+    });
+
+  // The palette's click-to-add lands in the middle of what's on screen.
+  const addToActivePage = (type: AddableFieldType) => {
+    const entry =
+      pageEntries.find((page) => page.key === activeKey) ?? pageEntries[0];
+    const doc = payload.documents.find((d) => d.pdf_url === entry?.pdfUrl);
+    if (!entry || !doc?.envelope_id) return;
+    const pageEl = pageRefs.current[entry.key];
+    const view = scrollContainerRef.current?.getBoundingClientRect();
+    const page = pageEl?.getBoundingClientRect();
+    const scale = pageWidth / FIELD_PAGE_WIDTH;
+    const visibleMiddle =
+      view && page
+        ? (Math.max(view.top, page.top) + Math.min(view.bottom, page.bottom)) /
+            2 -
+          page.top
+        : 240 * scale;
+    placeField(
+      doc.envelope_id,
+      type,
+      entry.pageIndex,
+      FIELD_PAGE_WIDTH / 2,
+      visibleMiddle / scale
+    );
+  };
+
+  const signerJumpIndex = useRef<Record<string, number>>({});
+  const jumpToSignerField = (signer: PacketSigner) => {
+    if (!review) return;
+    const owned = signerFields(review, signer);
+    if (!owned.length) return;
+    const index = (signerJumpIndex.current[signer.key] ?? -1) + 1;
+    const target = owned[index % owned.length];
+    signerJumpIndex.current[signer.key] = index;
+    setSelected({ envelopeId: target.envelopeId, fieldId: target.field.id });
+    const doc = payload.documents.find(
+      (d) => d.envelope_id === target.envelopeId
+    );
+    if (doc) onNavigate(doc.pdf_url, target.field.page);
+  };
+
+  const renderPageOverlay = (doc: ViewerDocument, pageIndex: number) => {
+    const entry = review?.documents.find(
+      (d) => d.envelope_id === doc.envelope_id
+    );
+    if (!review || !entry) return null;
+    const envelopeId = entry.envelope_id;
+    // A pdf's own text boxes and checkboxes are the filler's to type into;
+    // only where somebody signs or dates is worth an outline.
+    const fields = entry.annotated_fields.filter(
+      (field) =>
+        field.page === pageIndex &&
+        (!field.fixed || field.type === 'signature' || field.type === 'date')
+    );
+    const signerOf = (field: EditorField) =>
+      fieldSignerIndex(review, envelopeId, field);
+    return (
+      <FieldLayer
+        fields={fields}
+        scale={pageWidth / FIELD_PAGE_WIDTH}
+        colorOf={(field) => {
+          const index = signerOf(field);
+          return index < 0 ? null : signerColor(index);
+        }}
+        labelOf={(field) => {
+          const index = signerOf(field);
+          const who = field.prefilled
+            ? 'filled in now'
+            : index < 0
+            ? 'unassigned'
+            : signerLabel(review.signers[index], index);
+          return `${field.type} field, ${who}`;
+        }}
+        selectedId={
+          selected?.envelopeId === envelopeId ? selected.fieldId : null
+        }
+        editable={canEditFields}
+        locked={isInputLocked}
+        onSelect={(fieldId) => setSelected({ envelopeId, fieldId })}
+        onChange={(fieldId, patch) =>
+          edit((state) => updateField(state, envelopeId, fieldId, patch))
+        }
+        onDropNew={(type, x, y) => {
+          setPlacing(false);
+          placeField(envelopeId, type, pageIndex, x, y);
+        }}
+        onDelete={(fieldId) =>
+          edit((state) => removeField(state, envelopeId, fieldId))
+        }
+      />
+    );
+  };
+
   const registerPageRef = useCallback(
     (pdfUrl: string, pageIndex: number, el: HTMLDivElement | null) => {
       pageRefs.current[pageKey(pdfUrl, pageIndex)] = el;
@@ -546,6 +780,10 @@ export default function DocumentViewer({
       orderedToolbarActions,
       keepOpen
     );
+    if (isDocusignPress(toolbarAction) && problems.blocking.length) {
+      setError(`Before you send: ${problems.blocking.join(' ')}`);
+      return;
+    }
     const refreshDraft = needsDraftRefresh(session, toolbarAction);
     if (keepOpen) setSession((s) => recordAttempt(s, toolbarAction));
     setBusyKey(busyActionKey);
@@ -554,7 +792,10 @@ export default function DocumentViewer({
       // Persist any edited field values first, so the outcome acts on them.
       // Once sent, the widgets are locked, so a dirty doc can only be pdf.js's
       // own render-time write, and re-saving would rewrite a sent envelope.
-      if (!session.sent) await saveEditedDocuments();
+      if (!session.sent) {
+        await flushEdits();
+        await saveEditedDocuments();
+      }
       // No required-field gate here: filling fields in the editor is
       // optional — the generated documents were already completable without
       // it, so blocking on empty required fields would leave the user with no
@@ -579,6 +820,9 @@ export default function DocumentViewer({
         setSession((s) =>
           deferCompletion(s, toolbarAction, result?.docusign_status)
         );
+      // Finalize stamps the reviewer's own values and spends those fields.
+      if (result?.status !== 'error' && outcome !== 'complete')
+        await loadReview();
       // 'stay': the outcome has run (file downloaded, field saved) and the
       // filler stays here to reach the conclusive action.
     } catch (e) {
@@ -654,13 +898,17 @@ export default function DocumentViewer({
             flexDirection: 'column'
           }}
         >
-          <SignerLegend
-            signers={payload.signers ?? []}
-            tags={signingTags}
-            onJump={onSignerJump}
-          />
+          {!review && (
+            <SignerLegend
+              signers={payload.signers ?? []}
+              tags={signingTags}
+              onJump={onSignerJump}
+            />
+          )}
           <div
             ref={scrollContainerRef}
+            data-placing={placing ? '' : undefined}
+            onClick={() => setSelected(null)}
             css={{ flex: 1, overflow: 'auto', padding: 24 }}
           >
             <DocumentCanvas
@@ -672,9 +920,63 @@ export default function DocumentViewer({
               registerPageRef={registerPageRef}
               inputLocked={isInputLocked}
               readOnly={readOnly}
+              renderPageOverlay={review ? renderPageOverlay : undefined}
+              keepsSigningTags={(doc) =>
+                !!review?.documents.find(
+                  (d) => d.envelope_id === doc.envelope_id
+                )?.quik
+              }
             />
           </div>
         </div>
+        {review && !isNarrow && (editing || review.signers.length > 0) && (
+          <EditorPanel
+            state={review}
+            selected={
+              selected && selectedField
+                ? { envelopeId: selected.envelopeId, field: selectedField }
+                : null
+            }
+            problems={problems}
+            colorOfSigner={signerColor}
+            canEditFields={canEditFields}
+            canEditSigners={canEditSigners}
+            signerCheckboxes={action.sign_method !== 'docusign'}
+            locked={isInputLocked}
+            onAddField={addToActivePage}
+            onPlacing={setPlacing}
+            onFieldChange={(patch) =>
+              selected &&
+              edit((state) =>
+                updateField(state, selected.envelopeId, selected.fieldId, patch)
+              )
+            }
+            onAssign={(signerKey) =>
+              selected &&
+              edit((state) =>
+                assignField(
+                  state,
+                  selected.envelopeId,
+                  selected.fieldId,
+                  signerKey
+                )
+              )
+            }
+            onDeleteField={() => {
+              if (!selected) return;
+              edit((state) =>
+                removeField(state, selected.envelopeId, selected.fieldId)
+              );
+              setSelected(null);
+            }}
+            onAddSigner={() => edit((state) => addSigner(state).state)}
+            onSignerChange={(key, patch) =>
+              edit((state) => updateSigner(state, key, patch))
+            }
+            onRemoveSigner={(key) => edit((state) => removeSigner(state, key))}
+            onSignerJump={jumpToSignerField}
+          />
+        )}
       </div>
     </div>,
     portalElRef.current
