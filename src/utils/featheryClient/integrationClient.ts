@@ -51,6 +51,7 @@ import {
   parseVersionList
 } from '../../elements/components/DocxEditor/history/validation';
 import {
+  documentRefTemplateId,
   editorContainerId,
   isDocusignSignAction,
   signsViaDocusign
@@ -99,18 +100,6 @@ export type GenerateDocumentRef =
       // the template's slot mappings). Not allowed with open_in_editor.
       repeat_start?: number;
     };
-
-// The template id a document entry names, or null for a non-template source.
-export const documentRefTemplateId = (
-  doc: GenerateDocumentRef
-): string | null => {
-  if (typeof doc === 'string') return doc;
-  // A kind-less object is a template, as on the backend.
-  const ref = doc as Record<string, any>;
-  return (ref.kind ?? 'template') === 'template'
-    ? ref.document_id ?? null
-    : null;
-};
 
 // Must match the backend's document_cache_keys, which key the generate poll.
 const documentRefCacheKey = (doc: GenerateDocumentRef) => {

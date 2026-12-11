@@ -1,4 +1,5 @@
-import { initInfo, initState } from './init';
+import { fieldValues, initInfo, initState } from './init';
+import type { GenerateDocumentRef } from './featheryClient/integrationClient';
 import type {
   DocumentReviewAction,
   DocumentReviewTrigger
@@ -153,9 +154,46 @@ export function signsViaDocusign(action: Record<string, any>): boolean {
   );
 }
 
-// Feathery eSign may open the filler's own signing page instead of sending
+// The template id a document entry names, or null for a non-template source.
+export const documentRefTemplateId = (
+  doc: GenerateDocumentRef
+): string | null => {
+  if (typeof doc === 'string') return doc;
+  // A kind-less object is a template, as on the backend.
+  const ref = doc as Record<string, any>;
+  return (ref.kind ?? 'template') === 'template'
+    ? ref.document_id ?? null
+    : null;
+};
+
+/** Whether the filler is one of the Feathery eSign signers, so pressing sign
+ * opens their own signing page. Mirrors the signers generateEnvelopes sends. */
+export function fillerSigns(action: Record<string, any>): boolean {
+  if (signsViaDocusign(action)) return false;
+  const filler =
+    fieldValues[action.envelope_signer_field_key]?.toString().toLowerCase() ??
+    '';
+  const routed = new Set<string>();
+  for (const entry of action.envelope_signers ?? []) {
+    const email =
+      (entry.email ?? fieldValues[entry.field_key])?.toString() ?? '';
+    if (!email) continue;
+    if (entry.filler ?? (!!filler && email.toLowerCase() === filler))
+      return true;
+    routed.add(entry.document_id);
+  }
+  // Templates without a resolved role signer fall back to the filler
+  return (
+    !!filler &&
+    (action.documents ?? []).some((doc: any) => {
+      const id = documentRefTemplateId(doc);
+      return !!id && !routed.has(id);
+    })
+  );
+}
+
 export const signButtonLabel = (action: Record<string, any>) =>
-  signsViaDocusign(action) ? 'Send for signature' : 'Sign';
+  fillerSigns(action) ? 'Sign' : 'Send for signature';
 
 /**
  * The `trigger` a `document_review` logic rule receives once a review-screen

@@ -10,6 +10,7 @@ import DocumentViewer, {
   ReviewSession
 } from './index';
 import { featheryDoc } from '../../../utils/browser';
+import { fieldValues } from '../../../utils/init';
 
 // The viewer lazily loads pdf.js via this module; keep it pending so
 // DocumentCanvas just shows its loading skeleton — these tests only care
@@ -51,47 +52,37 @@ describe('DocumentViewer — generic Generate Documents review mode', () => {
     expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(1);
   });
 
-  it('labels Sign "Send for signature" only for DocuSign, and "Save" for save', () => {
-    const { rerender } = render(
-      <DocumentViewer
-        payload={basePayload}
-        action={{
-          envelope_action: 'open_in_editor',
-          editor_toolbar_actions: ['sign']
-        }}
-        setShow={jest.fn()}
-        onComplete={jest.fn()}
-      />
-    );
-    expect(screen.getByRole('button', { name: 'Sign' })).toBeInTheDocument();
-
-    rerender(
+  it('labels sign "Sign" only when the filler signs, and "Save" for save', () => {
+    const view = (action: Record<string, any>) => (
       <DocumentViewer
         payload={basePayload}
         action={{
           envelope_action: 'open_in_editor',
           editor_toolbar_actions: ['sign'],
-          sign_method: 'docusign'
+          envelope_signer_field_key: 'email',
+          documents: ['tpl-1'],
+          ...action
         }}
         setShow={jest.fn()}
         onComplete={jest.fn()}
       />
     );
+    const { rerender } = render(view({}));
     expect(
       screen.getByRole('button', { name: 'Send for signature' })
     ).toBeInTheDocument();
 
-    rerender(
-      <DocumentViewer
-        payload={basePayload}
-        action={{
-          envelope_action: 'open_in_editor',
-          editor_toolbar_actions: ['save']
-        }}
-        setShow={jest.fn()}
-        onComplete={jest.fn()}
-      />
-    );
+    fieldValues.email = 'me@example.com';
+    rerender(view({ documents: ['tpl-1', 'tpl-2'] }));
+    expect(screen.getByRole('button', { name: 'Sign' })).toBeInTheDocument();
+
+    rerender(view({ sign_method: 'docusign' }));
+    expect(
+      screen.getByRole('button', { name: 'Send for signature' })
+    ).toBeInTheDocument();
+    delete fieldValues.email;
+
+    rerender(view({ editor_toolbar_actions: ['save'] }));
     expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
   });
 

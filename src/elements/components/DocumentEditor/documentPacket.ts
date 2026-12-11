@@ -1,7 +1,5 @@
-import {
-  documentRefTemplateId,
-  type GenerateDocumentRef
-} from '../../../utils/featheryClient/integrationClient';
+import { documentRefTemplateId } from '../../../utils/document';
+import type { GenerateDocumentRef } from '../../../utils/featheryClient/integrationClient';
 
 export interface EditorEnvelope {
   id: string;
