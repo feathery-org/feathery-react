@@ -1,13 +1,13 @@
-// A selected row's identity: its Data Hub entry id when it has one, so it
-// survives a resync's reordering, else its index in the source data.
+// A selected row's identity: a Data Hub row's local id (stable through its
+// first save, a resync and a failed delete), else its index in the source data.
 export type SelectionKey = string;
 
 export const keyForRow = (
   rowIndex: number,
-  entryIds?: Array<string | null>
+  rowIds?: string[]
 ): SelectionKey => {
-  const entryId = entryIds?.[rowIndex];
-  return entryId != null ? `e:${entryId}` : `r:${rowIndex}`;
+  const rowId = rowIds?.[rowIndex];
+  return rowId != null ? `h:${rowId}` : `r:${rowIndex}`;
 };
 
 const indexOfKey = (key: SelectionKey): number | null =>
@@ -17,12 +17,12 @@ const indexOfKey = (key: SelectionKey): number | null =>
 export function resolveSelection(
   keys: ReadonlySet<SelectionKey>,
   rowCount: number,
-  entryIds?: Array<string | null>
+  rowIds?: string[]
 ): number[] {
   if (!keys.size) return [];
   const rowIndexes: number[] = [];
   for (let rowIndex = 0; rowIndex < rowCount; rowIndex++) {
-    if (keys.has(keyForRow(rowIndex, entryIds))) rowIndexes.push(rowIndex);
+    if (keys.has(keyForRow(rowIndex, rowIds))) rowIndexes.push(rowIndex);
   }
   return rowIndexes;
 }
@@ -44,9 +44,9 @@ export function shiftForInsert(
 export function shiftForDelete(
   keys: ReadonlySet<SelectionKey>,
   rowIndex: number,
-  entryIds?: Array<string | null>
+  rowIds?: string[]
 ): Set<SelectionKey> {
-  const deletedKey = keyForRow(rowIndex, entryIds);
+  const deletedKey = keyForRow(rowIndex, rowIds);
   const next = new Set<SelectionKey>();
   keys.forEach((key) => {
     if (key === deletedKey) return;
@@ -54,6 +54,14 @@ export function shiftForDelete(
     next.add(index !== null && index > rowIndex ? `r:${index - 1}` : key);
   });
   return next;
+}
+
+/** The selection without the keys a finished bulk action ran on. */
+export function withoutKeys(
+  keys: ReadonlySet<SelectionKey>,
+  ran: ReadonlySet<SelectionKey>
+): Set<SelectionKey> {
+  return new Set([...keys].filter((key) => !ran.has(key)));
 }
 
 export type HeaderCheckState = 'none' | 'some' | 'all';

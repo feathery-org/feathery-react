@@ -34,7 +34,8 @@ import {
   resolveSelection,
   SelectionKey,
   shiftForDelete,
-  shiftForInsert
+  shiftForInsert,
+  withoutKeys
 } from './rowSelection';
 import { EmptyState } from './EmptyState';
 import { EditableCell } from './EditableCell';
@@ -329,41 +330,59 @@ function TableElement({
     !isTransposed;
   const clearsAfterBulkAction =
     element.properties?.clear_selection_after_bulk_action !== false;
-  const selectionEntryIds = isHub ? hub.entryIds : undefined;
-  const [selectionKeys, setSelectionKeys] = useState<Set<SelectionKey>>(
+  const selectionRowIds = isHub ? hub.rowIds : undefined;
+  const [selectionKeys, setSelectionKeysState] = useState<Set<SelectionKey>>(
     () => new Set()
   );
-  const selectionEntryIdsRef = useRef(selectionEntryIds);
-  selectionEntryIdsRef.current = selectionEntryIds;
+  // The ref is the source of truth, so a logic rule reads its own write at once
+  const selectionKeysRef = useRef(selectionKeys);
+  const setSelectionKeys = useCallback(
+    (change: (keys: Set<SelectionKey>) => Set<SelectionKey>) => {
+      selectionKeysRef.current = change(selectionKeysRef.current);
+      setSelectionKeysState(selectionKeysRef.current);
+    },
+    []
+  );
+  const selectionRowIdsRef = useRef(selectionRowIds);
+  selectionRowIdsRef.current = selectionRowIds;
+  const baseNumRowsRef = useRef(baseNumRows);
+  baseNumRowsRef.current = baseNumRows;
   const selectedRowIndexes = useMemo(
     () =>
       selectsRows
-        ? resolveSelection(selectionKeys, baseNumRows, selectionEntryIds)
+        ? resolveSelection(selectionKeys, baseNumRows, selectionRowIds)
         : [],
-    [selectsRows, selectionKeys, baseNumRows, selectionEntryIds]
+    [selectsRows, selectionKeys, baseNumRows, selectionRowIds]
   );
-  const selectRows = useCallback((rowIndexes: number[]) => {
-    setSelectionKeys(
-      new Set(
-        rowIndexes.map((rowIndex) =>
-          keyForRow(rowIndex, selectionEntryIdsRef.current)
-        )
-      )
-    );
-  }, []);
-  const toggleRowSelected = useCallback((rowIndex: number) => {
-    const key = keyForRow(rowIndex, selectionEntryIdsRef.current);
-    setSelectionKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }, []);
+  const selectRows = useCallback(
+    (rowIndexes: number[]) => {
+      setSelectionKeys(
+        () =>
+          new Set(
+            rowIndexes.map((rowIndex) =>
+              keyForRow(rowIndex, selectionRowIdsRef.current)
+            )
+          )
+      );
+    },
+    [setSelectionKeys]
+  );
+  const toggleRowSelected = useCallback(
+    (rowIndex: number) => {
+      const key = keyForRow(rowIndex, selectionRowIdsRef.current);
+      setSelectionKeys((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+    },
+    [setSelectionKeys]
+  );
   const headerState = headerCheckState(selectedRowIndexes, filteredRowIndices);
   const toggleAllSelected = useCallback(() => {
     const keys = filteredRowIndices.map((rowIndex: number) =>
-      keyForRow(rowIndex, selectionEntryIdsRef.current)
+      keyForRow(rowIndex, selectionRowIdsRef.current)
     );
     setSelectionKeys((prev) => {
       const next = new Set(prev);
@@ -371,8 +390,11 @@ function TableElement({
       else keys.forEach((key) => next.add(key));
       return next;
     });
-  }, [filteredRowIndices, headerState]);
-  const clearSelection = useCallback(() => setSelectionKeys(new Set()), []);
+  }, [filteredRowIndices, headerState, setSelectionKeys]);
+  const clearSelection = useCallback(
+    () => setSelectionKeys(() => new Set()),
+    [setSelectionKeys]
+  );
 
   const [pendingAddRows, setPendingAddRows] = useState<Set<number>>(new Set());
   // Findings Robin has placed on this table (see `setFindings` below)
@@ -484,6 +506,7 @@ function TableElement({
   }, [
     handleAddRow,
     bumpRowIdentity,
+    setSelectionKeys,
     isHub,
     searchQuery,
     setSearchQuery,
@@ -495,12 +518,12 @@ function TableElement({
     (rowIndex: number) => {
       bumpRowIdentity();
       setSelectionKeys((keys) =>
-        shiftForDelete(keys, rowIndex, selectionEntryIdsRef.current)
+        shiftForDelete(keys, rowIndex, selectionRowIdsRef.current)
       );
       handleDeleteRow(rowIndex);
       setDeleteRowIndex(null);
     },
-    [bumpRowIdentity, handleDeleteRow]
+    [bumpRowIdentity, setSelectionKeys, handleDeleteRow]
   );
 
   const spreadsheetInsertRow = useCallback(
@@ -527,6 +550,7 @@ function TableElement({
     [
       handleInsertRow,
       bumpRowIdentity,
+      setSelectionKeys,
       totalRows,
       isHub,
       searchQuery,
@@ -1103,26 +1127,31 @@ function TableElement({
     [rowDataFor, onClick]
   );
 
-  const getSelection = useCallback(
-    () => ({
-      rowIndexes: selectedRowIndexes,
-      rows: selectedRowIndexes.map(rowDataFor)
-    }),
-    [selectedRowIndexes, rowDataFor]
-  );
+  const getSelection = useCallback(() => {
+    const rowIndexes = resolveSelection(
+      selectionKeysRef.current,
+      baseNumRowsRef.current,
+      selectionRowIdsRef.current
+    );
+    return { rowIndexes, rows: rowIndexes.map(rowDataFor) };
+  }, [rowDataFor]);
   const [bulkActionRunning, setBulkActionRunning] = useState(false);
   // One click rule run for the whole selection, not one per row
   const runBulkAction = useCallback(
     async (actionLabel: string) => {
+      const ranOn = new Set(selectionKeysRef.current);
       setBulkActionRunning(true);
       try {
         await onClick({ action: actionLabel, ...getSelection() });
-        if (clearsAfterBulkAction) clearSelection();
+        // Rows checked while the rule ran stay selected
+        if (clearsAfterBulkAction) {
+          setSelectionKeys((keys) => withoutKeys(keys, ranOn));
+        }
       } finally {
         setBulkActionRunning(false);
       }
     },
-    [onClick, getSelection, clearsAfterBulkAction, clearSelection]
+    [onClick, getSelection, clearsAfterBulkAction, setSelectionKeys]
   );
 
   // Only the findings that landed are kept, a saved hub row's by entry id so it follows the row

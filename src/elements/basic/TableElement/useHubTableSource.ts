@@ -139,6 +139,8 @@ type UseHubTableSourceReturn = {
   hubColumns: Column[];
   hubFieldValues: Record<string, any[]>;
   entryIds: Array<string | null>;
+  // Each row's local id, stable through its first save, a resync and a failed delete
+  rowIds: string[];
   loading: boolean;
   saving: boolean;
   errors: string[];
@@ -529,9 +531,13 @@ export function useHubTableSource({
       const list: HubEntry[] = Array.isArray(entries.list) ? entries.list : [];
       // The fresh rows carry the Hub's own verified flags.
       settledVerified.current.clear();
+      // A known entry keeps its local id, so state keyed to it (selection) survives
+      const knownLocalIds = new Map(
+        rowsRef.current.map((row) => [row.entryId, row.localId])
+      );
       commitRows(
         orderLikeGrid(list, rowsRef.current).map((entry) => ({
-          localId: `entry:${entry.id}`,
+          localId: knownLocalIds.get(entry.id) ?? `entry:${entry.id}`,
           entryId: entry.id,
           data: { ...entry.data },
           relationLabels: relationLabels(entry.relations),
@@ -620,6 +626,7 @@ export function useHubTableSource({
   ]);
 
   const entryIds = useMemo(() => rows.map((row) => row.entryId), [rows]);
+  const rowIds = useMemo(() => rows.map((row) => row.localId), [rows]);
 
   const rowVerified = useMemo(() => rows.map((row) => row.verified), [rows]);
 
@@ -1034,6 +1041,7 @@ export function useHubTableSource({
     hubColumns,
     hubFieldValues,
     entryIds,
+    rowIds,
     loading,
     saving: pending > 0,
     errors,

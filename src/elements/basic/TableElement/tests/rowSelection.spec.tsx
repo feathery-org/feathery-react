@@ -96,18 +96,21 @@ afterEach(() => {
 });
 
 describe('selection keys', () => {
-  it('keys hub rows by entry id and field rows by index, following inserts and deletes', () => {
-    const entryIds = ['e1', 'e2', null];
-    let keys = new Set(['e:e2', 'r:2']);
-    expect(resolveSelection(keys, 3, entryIds)).toEqual([1, 2]);
-    // A row inserted at the top moves index keys, not entry keys
-    keys = shiftForInsert(keys, 0);
-    expect(resolveSelection(keys, 4, [null, 'e1', 'e2', null])).toEqual([2, 3]);
-    // Deleting a selected row drops it; rows below move up
-    const fieldKeys = shiftForDelete(new Set(['r:0', 'r:2']), 0);
-    expect([...fieldKeys]).toEqual(['r:1']);
-    // A deleted hub entry leaves the selection
-    expect(resolveSelection(new Set(['e:gone']), 2, ['e1', 'e2'])).toEqual([]);
+  it('keys hub rows by row id and field rows by index, following inserts and deletes', () => {
+    const rowIds = ['entry:e1', 'new:0', 'new:1'];
+    const hubKeys = new Set(['h:new:1']);
+    expect(resolveSelection(hubKeys, 3, rowIds)).toEqual([2]);
+    // A failed delete ahead of it is rolled back: the row keeps its own key
+    const afterDelete = shiftForDelete(hubKeys, 0, rowIds);
+    expect(resolveSelection(afterDelete, 2, ['new:0', 'new:1'])).toEqual([1]);
+    expect(resolveSelection(afterDelete, 3, rowIds)).toEqual([2]);
+    // A row inserted at the top moves field index keys
+    const fieldKeys = shiftForInsert(new Set(['r:2']), 0);
+    expect(resolveSelection(fieldKeys, 4)).toEqual([3]);
+    // Deleting a selected field row drops it; rows below move up
+    expect([...shiftForDelete(new Set(['r:0', 'r:2']), 0)]).toEqual(['r:1']);
+    // A deleted hub row leaves the selection
+    expect(resolveSelection(new Set(['h:gone']), 2, rowIds)).toEqual([]);
   });
 
   it('derives the header state from the rows matching the search', () => {
@@ -182,6 +185,22 @@ describe('TableElement row selection', () => {
     });
   });
 
+  it('keeps rows checked while a slow bulk action ran', async () => {
+    let finish: () => void = () => {};
+    const onClick = jest.fn(
+      () => new Promise<void>((resolve) => (finish = resolve))
+    );
+    renderTable({}, { onClick });
+    fireEvent.click(rowBox('Alice'));
+    fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+    fireEvent.click(rowBox('Bob'));
+    await act(async () => finish());
+
+    expect(rowBox('Alice')).not.toBeChecked();
+    expect(rowBox('Bob')).toBeChecked();
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+  });
+
   it('keeps the selection after a bulk action when clearing is off, and Clear empties it', async () => {
     const onClick = jest.fn(() => Promise.resolve());
     renderTable({ clear_selection_after_bulk_action: false }, { onClick });
@@ -248,6 +267,11 @@ describe('TableElement row selection', () => {
 
     fireEvent.click(rowBox('Bob'));
     expect(handlers().getSelection().rowIndexes).toEqual([0, 1, 2]);
+    // A rule reads its own write before React renders
+    act(() => {
+      handlers().setSelection([1]);
+      expect(handlers().getSelection().rowIndexes).toEqual([1]);
+    });
     act(() => handlers().setSelection([]));
     expect(screen.queryByText(/selected$/)).toBeNull();
   });
@@ -290,6 +314,45 @@ describe('TableElement row selection', () => {
         rows: [{ Name: 'Bob' }]
       })
     );
+  });
+
+  it('keeps an unsaved Data Hub row selected once its first save gives it an entry id', async () => {
+    const dataHubAction = jest.fn(({ operation }: any) => {
+      if (operation === 'get') {
+        return Promise.resolve([{ id: 'entry1', data: { name: 'Alice' } }]);
+      }
+      if (operation === 'create') {
+        return Promise.resolve({ id: 'entry9', data: { name: 'Zed' } });
+      }
+      return Promise.resolve(null);
+    });
+    renderTable(
+      {
+        columns: HUB_COLUMNS,
+        data_source: 'hub',
+        hub_id: 'hub1',
+        enable_editing: true,
+        add_delete_rows: true
+      },
+      { client: { dataHubAction } }
+    );
+    await screen.findByText('Alice');
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Row' }));
+    fireEvent.click(rowBox('1'));
+
+    fireEvent.click(screen.getByText('Click to edit'));
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'Zed' } });
+    fireEvent.blur(input);
+    await waitFor(() =>
+      expect(dataHubAction).toHaveBeenCalledWith(
+        expect.objectContaining({ operation: 'create' })
+      )
+    );
+
+    await waitFor(() => expect(rowBox('Zed')).toBeChecked());
+    expect(rowBox('Alice')).not.toBeChecked();
+    expect(handlers().getSelection().rowIndexes).toEqual([0]);
   });
 
   it('leaves spreadsheet and transposed tables without row selection', () => {
