@@ -291,7 +291,7 @@ describe('a kept-open review screen', () => {
     const { flow } = await openFromRule(await renderForm('keep-open-sign'));
 
     await press('Create Draft');
-    await press('Sign');
+    await press('Send for signature');
     fireEvent.click(button('Back'));
 
     await expect(flow).resolves.toEqual({
@@ -306,14 +306,14 @@ describe('a kept-open review screen', () => {
     state.client.finalizeEnvelopeReview.mockResolvedValue(heldResult);
     const { flow } = await openFromRule(state);
 
-    await press('Sign');
+    await press('Send for signature');
 
     expect(toastSpies().showEnvelopeOutcome).toHaveBeenCalledWith(
       expect.any(String),
       'Saved as Draft',
       ['tpl-1']
     );
-    expect(button('Sign')).toBeEnabled();
+    expect(button('Send for signature')).toBeEnabled();
     expect(button('Create Draft')).toBeDisabled();
     fireEvent.click(button('Back'));
     await expect(flow).resolves.toEqual({
@@ -386,9 +386,9 @@ describe('a kept-open review screen', () => {
 });
 
 it.each([
-  ['Sign', 'created', 'Saved as Draft'],
-  ['Sign', 'sent', 'Sent for Signature'],
-  ['Sign', undefined, 'Sent for Signature'],
+  ['Send for signature', 'created', 'Saved as Draft'],
+  ['Send for signature', 'sent', 'Sent for Signature'],
+  ['Send for signature', undefined, 'Sent for Signature'],
   ['Create Draft', 'sent', 'Sent for Signature'],
   ['Create Draft', undefined, 'Saved as Draft']
 ])(

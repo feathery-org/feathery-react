@@ -1,4 +1,4 @@
-import React, { forwardRef } from 'react';
+import React, { forwardRef, useCallback, useLayoutEffect, useRef } from 'react';
 import Menu from './Menu';
 import {
   ChevronDownIcon,
@@ -25,12 +25,14 @@ export interface ToolbarActionsProps {
   /** True while a download/export is running (disables the control). */
   downloadBusy?: boolean;
   terminalAction?: 'download' | 'sign' | 'draft';
+  /** Label for the 'sign' terminal action. */
+  signLabel?: string;
   onTerminalAction?: () => void;
   /** PDF variant of the 'download' terminal action. When provided, the red
    *  terminal Download button becomes a DOCX / PDF menu. */
   onTerminalActionPdf?: () => void;
   /** Draft variant of the 'sign' terminal action (DocuSign only). When
-   *  provided, the terminal Sign button becomes a Sign / Save as Draft menu. */
+   *  provided, the terminal button becomes a Send now / Save as Draft menu. */
   onTerminalActionDraft?: () => void;
   terminalActionDisabled?: boolean;
   terminalActionLoading?: boolean;
@@ -41,6 +43,9 @@ export interface ToolbarActionsProps {
    *  collapses to keep room for the tool row. Set by useToolbarOverflow. */
   compact?: boolean;
 }
+
+// The More trigger (50px) plus the gap the tool row keeps before the actions
+const MORE_ROOM = 58;
 
 // Save / Download / Sign — pinned to the toolbar's right edge. The forwarded
 // ref is measured by useToolbarOverflow so the centered tool cluster gets
@@ -53,6 +58,7 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
       onDownloadPdf,
       downloadBusy,
       terminalAction,
+      signLabel = 'Send for signature',
       onTerminalAction,
       onTerminalActionPdf,
       onTerminalActionDraft,
@@ -66,10 +72,43 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
   ) {
     const terminalDisabled =
       !!terminalActionDisabled || !!terminalActionLoading;
+    const rowRef = useRef<HTMLDivElement | null>(null);
+    const setRef = useCallback(
+      (el: HTMLDivElement | null) => {
+        rowRef.current = el;
+        if (typeof ref === 'function') ref(el);
+        else if (ref) ref.current = el;
+      },
+      [ref]
+    );
+    // Start scrolled to the terminal action when the row overflows, and keep
+    // it there on resize unless the filler has scrolled the row themselves
+    useLayoutEffect(() => {
+      const el = rowRef.current;
+      if (!el) return;
+      let aligned = 0;
+      const align = () => {
+        el.scrollLeft = el.scrollWidth;
+        const terminal = el.querySelector('[data-terminal]');
+        const gap = terminal
+          ? el.getBoundingClientRect().left -
+            terminal.getBoundingClientRect().left
+          : 0;
+        if (gap > 0) el.scrollLeft -= gap;
+        aligned = el.scrollLeft;
+      };
+      align();
+      if (typeof ResizeObserver === 'undefined') return;
+      const observer = new ResizeObserver(() => {
+        if (Math.abs(el.scrollLeft - aligned) <= 1) align();
+      });
+      observer.observe(el);
+      return () => observer.disconnect();
+    }, [terminalAction, compact]);
 
     return (
       <div
-        ref={ref}
+        ref={setRef}
         css={{
           position: 'absolute',
           right: EDGE_PAD,
@@ -78,10 +117,15 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
           display: 'flex',
           alignItems: 'center',
           paddingLeft: 8,
-          justifyContent: 'flex-end',
           gap: 8,
           background: '#fff',
-          zIndex: 1
+          zIndex: 1,
+          // Leave the More tools trigger room on phones; scroll the rest
+          maxWidth: `calc(100% - ${2 * EDGE_PAD + MORE_ROOM}px)`,
+          overflowX: 'auto',
+          scrollbarWidth: 'none',
+          '&::-webkit-scrollbar': { display: 'none' },
+          '& > *': { flexShrink: 0 }
         }}
       >
         {/* Always rendered, hidden while clean: this region's width feeds the
@@ -186,6 +230,7 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
                 <button
                   type='button'
                   css={terminalBtn(terminalDisabled)}
+                  data-terminal
                   disabled={terminalDisabled}
                   onClick={toggle}
                   title='Saves changes before downloading'
@@ -227,13 +272,14 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
             </Menu>
           ) : terminalAction === 'sign' && onTerminalActionDraft ? (
             // Both signing outcomes configured: draft-then-send is a real
-            // sequence, so Sign must not hide Save as Draft.
+            // sequence, so sending must not hide Save as Draft.
             <Menu
               align='end'
               trigger={({ toggle }) => (
                 <button
                   type='button'
                   css={terminalBtn(terminalDisabled)}
+                  data-terminal
                   disabled={terminalDisabled}
                   onClick={toggle}
                   title='Saves changes before continuing'
@@ -243,7 +289,7 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
                   ) : (
                     <SignatureIcon width={16} height={16} />
                   )}
-                  Sign
+                  {signLabel}
                   <ChevronDownIcon width={14} height={14} />
                 </button>
               )}
@@ -258,7 +304,7 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
                       close();
                     }}
                   >
-                    Send for signature
+                    Send now
                   </button>
                   <button
                     type='button'
@@ -277,6 +323,7 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
             <button
               type='button'
               css={terminalBtn(terminalDisabled)}
+              data-terminal
               disabled={terminalDisabled}
               onClick={onTerminalAction}
               title='Saves changes before continuing'
@@ -292,7 +339,7 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
                 ? 'Download'
                 : terminalAction === 'draft'
                 ? 'Create Draft'
-                : 'Sign'}
+                : signLabel}
             </button>
           ))}
         {onSave && (

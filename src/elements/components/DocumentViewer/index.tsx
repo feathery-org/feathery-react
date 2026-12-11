@@ -25,6 +25,7 @@ import {
   runningInClient
 } from '../../../utils/browser';
 import { stepPageKey, trapTabKey, isEditableTarget } from './keyboard';
+import { signButtonLabel } from '../../../utils/document';
 
 export type ReviewEnvelopeAction = 'sign' | 'fill' | 'download' | 'save';
 export type EditorToolbarAction = ReviewEnvelopeAction | 'draft' | 'print';
@@ -533,6 +534,11 @@ export default function DocumentViewer({
   ).filter((a: string) =>
     TOOLBAR_ACTION_ORDER.includes(a as EditorToolbarAction)
   );
+  // The backend only hands back the filler's signer id when they sign first
+  const signLabel = signButtonLabel(
+    action,
+    payload.documents.some((doc) => doc.signer_id)
+  );
   const orderedToolbarActions = TOOLBAR_ACTION_ORDER.filter((a) =>
     configuredToolbarActions.includes(a)
   );
@@ -594,7 +600,10 @@ export default function DocumentViewer({
   const toolbarActions: ToolbarAction[] = orderedToolbarActions.length
     ? orderedToolbarActions.map((toolbarAction, i) => ({
         key: toolbarAction,
-        label: TOOLBAR_ACTION_LABELS[toolbarAction],
+        label:
+          toolbarAction === 'sign'
+            ? signLabel
+            : TOOLBAR_ACTION_LABELS[toolbarAction],
         variant:
           i === orderedToolbarActions.length - 1 ? 'primary' : 'secondary',
         disabled: isToolbarActionDisabled(session, toolbarAction),

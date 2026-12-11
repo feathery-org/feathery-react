@@ -121,9 +121,11 @@ export interface DocxEditorProps {
    *  Current edits are saved via `onSave` before this is called. */
   onExportPdf?: () => Promise<Blob>;
   terminalAction?: 'download' | 'sign' | 'draft';
+  /** Label for the 'sign' terminal action. */
+  signLabel?: string;
   onTerminalAction?: (saveResult?: unknown) => void | Promise<void>;
   /** Draft variant of the 'sign' terminal action (DocuSign only). When
-   *  provided, Sign becomes a Send / Save as Draft menu. Same save-first flow. */
+   *  provided, it becomes a Send now / Save as Draft menu. Same save-first flow. */
   onTerminalActionDraft?: (saveResult?: unknown) => void | Promise<void>;
   terminalActionDisabled?: boolean;
   terminalActionLoading?: boolean;
@@ -231,6 +233,7 @@ function DocxEditor({
   downloadUrl,
   onExportPdf,
   terminalAction,
+  signLabel,
   onTerminalAction,
   onTerminalActionDraft,
   terminalActionDisabled,
@@ -1256,6 +1259,7 @@ function DocxEditor({
           }
           downloadBusy={exportingPdf || downloading}
           terminalAction={terminalAction}
+          signLabel={signLabel}
           onTerminalAction={
             onTerminalAction ? () => handleTerminalAction() : undefined
           }
