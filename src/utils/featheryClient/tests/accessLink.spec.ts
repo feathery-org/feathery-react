@@ -42,9 +42,10 @@ jest.mock('../../init', () => ({
 }));
 
 // Where this device keeps the token of the form under test once the server has
-// accepted it, and where the secret for that token lives.
+// accepted it, and where the secret and the submission for that token live.
 const TOKEN_KEY = 'feathery-link-token-form-key';
 const SECRET_KEY = (token: string) => `feathery-link-${token}`;
+const USER_KEY = (token: string) => `feathery-link-user-${token}`;
 
 const sessionInfo = (overrides: Record<string, any> = {}) => ({
   sdkKey: 'sdkKey',
@@ -112,6 +113,11 @@ const requestOptions = (callIndex = 0) =>
   (apiFetch as jest.Mock).mock.calls[callIndex][2];
 
 const requestHeaders = (callIndex = 0) => requestOptions(callIndex).headers;
+
+const requestedUserId = (callIndex = 0) =>
+  new URL((apiFetch as jest.Mock).mock.calls[callIndex][1]).searchParams.get(
+    'fuser_key'
+  );
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -257,6 +263,20 @@ describe('taking the token out of the address bar', () => {
     // Everything the page was opened with other than the credential survives
     expect(pageQuery()).toBe('?utm_source=email');
     expect(pageHash()).toBe('#step-2');
+  });
+
+  it('remembers the submission the link opened under that token', async () => {
+    openPageAt('?_lt=tok');
+    openedWithLink('tok');
+    const client = clientReturning(
+      linkResolvedSession({ new_user_id: 'fuser' })
+    );
+
+    await client.fetchSession();
+
+    expect(featheryWindow().localStorage.getItem(USER_KEY('tok'))).toBe(
+      'fuser'
+    );
   });
 
   it('keeps nothing when the server resolved the session without the link', async () => {
@@ -414,6 +434,73 @@ describe('resuming a link session from a plain url', () => {
     expect(storedToken()).toBe('tok');
     expect(initState.linkToken).toBe('tok');
     expect(initState.linkSecret).toBe('secret');
+  });
+});
+
+describe('resuming a link session on a page that names a submission', () => {
+  // A hosted `?_id=` link reaches the SDK as an explicit user id
+  const namingSubmission = (userId: string) =>
+    (initInfo as jest.Mock).mockReturnValue(
+      sessionInfo({ userId, overrideUserId: true })
+    );
+
+  const keepLinkTo = (userId?: string) => {
+    featheryWindow().localStorage.setItem(TOKEN_KEY, 'tok');
+    featheryWindow().localStorage.setItem(SECRET_KEY('tok'), 'secret');
+    if (userId) featheryWindow().localStorage.setItem(USER_KEY('tok'), userId);
+  };
+
+  it('opens the submission the page names, not the one the kept link opened', async () => {
+    keepLinkTo('fuser-a');
+    namingSubmission('fuser-b');
+    const client = clientReturning(loadedSession({ new_user_id: 'fuser-b' }));
+
+    await client.fetchSession();
+
+    expect(requestedUserId()).toBe('fuser-b');
+    expect(requestHeaders()).toBeUndefined();
+    // Still kept, so a later plain visit resumes the link
+    expect(storedToken()).toBe('tok');
+    const { localStorage } = featheryWindow();
+    expect(localStorage.getItem(SECRET_KEY('tok'))).toBe('secret');
+    expect(localStorage.getItem(USER_KEY('tok'))).toBe('fuser-a');
+  });
+
+  it('resumes the link when the page names the submission it opened', async () => {
+    keepLinkTo('fuser-a');
+    namingSubmission('fuser-a');
+    const client = clientReturning(
+      linkResolvedSession({ new_user_id: 'fuser-a' })
+    );
+
+    await client.fetchSession();
+
+    expect(requestHeaders()).toEqual({ 'X-Feathery-Link': 'tok.secret' });
+  });
+
+  it('resumes the link on a plain visit, whatever id the cookie tracks', async () => {
+    keepLinkTo('fuser-a');
+    const client = clientReturning(
+      linkResolvedSession({ new_user_id: 'fuser-a' })
+    );
+
+    await client.fetchSession();
+
+    expect(requestedUserId()).toBe('userId');
+    expect(requestHeaders()).toEqual({ 'X-Feathery-Link': 'tok.secret' });
+  });
+
+  it('skips a token kept without its submission when the page names one', async () => {
+    // Older versions and the confirm step keep only the token, so whether it
+    // opens the named submission is unknown
+    keepLinkTo();
+    namingSubmission('fuser-a');
+    const client = clientReturning(loadedSession({ new_user_id: 'fuser-a' }));
+
+    await client.fetchSession();
+
+    expect(requestHeaders()).toBeUndefined();
+    expect(storedToken()).toBe('tok');
   });
 });
 

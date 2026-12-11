@@ -785,17 +785,6 @@ export default class FeatheryClient extends IntegrationClient {
     // Block if there's a chance user id isn't available yet
     await (block ? initFormsPromise : Promise.resolve());
 
-    // The token leaves the address bar as soon as the server accepts it, so a
-    // reload or a new tab arrives with a plain url and nothing to read. The
-    // copy this device kept for the form is what resumes the link session.
-    if (!initState.linkToken) {
-      const { token, secret } = getStoredLinkCredentials(this.formKey);
-      if (token) {
-        initState.linkToken = token;
-        initState.linkSecret = secret;
-      }
-    }
-
     const {
       userId,
       collaboratorId,
@@ -804,6 +793,20 @@ export default class FeatheryClient extends IntegrationClient {
       formSessions,
       fieldValuesInitialized: noData
     } = initInfo();
+
+    // The token leaves the address bar as soon as the server accepts it, so a
+    // reload or a new tab arrives with a plain url and nothing to read. The
+    // copy this device kept for the form is what resumes the link session.
+    if (!initState.linkToken) {
+      const keptLink = getStoredLinkCredentials(this.formKey);
+      // A page that names a submission resumes the link only when it names the
+      // one the link opened
+      const namesOtherSubmission = overrideUserId && userId !== keptLink.userId;
+      if (keptLink.token && !namesOtherSubmission) {
+        initState.linkToken = keptLink.token;
+        initState.linkSecret = keptLink.secret;
+      }
+    }
 
     if (this.formKey in formSessions) {
       const formData = await (formPromise ?? Promise.resolve());
@@ -880,7 +883,8 @@ export default class FeatheryClient extends IntegrationClient {
     // instead, which means the token was minted for another form and ignored
     // here; storing it would send another form's credential on every later
     // visit to this one.
-    if (link.resolved) retainLinkToken(this.formKey, initState.linkToken);
+    if (link.resolved)
+      retainLinkToken(this.formKey, initState.linkToken, session.new_user_id);
 
     // If tracking disabled or ID overridden, update user id from backend
     if (!noData && session.new_user_id) initState.userId = session.new_user_id;
