@@ -1,4 +1,4 @@
-import { createFormToolActions } from './handlers';
+import { createFormToolActions, formRequestContext } from './handlers';
 import type { FormContext } from '../../types/Form';
 
 class BridgeActionError extends Error {
@@ -71,6 +71,31 @@ describe('the action map', () => {
     ]);
     expect(actions.get_form_state.render).toBe(false);
     expect(actions.document_read.render).toBe(false);
+  });
+});
+
+describe('the request context', () => {
+  it("sends the person's screen, and the open document only while one is open", () => {
+    const context = (descriptor: unknown) =>
+      ({
+        snapshot: () => ({ activeStepKey: 'Applicant' }),
+        liveDocument: { descriptor: () => descriptor }
+      } as unknown as FormContext);
+    expect(formRequestContext(context(null))).toEqual({
+      form: { activeStepKey: 'Applicant' }
+    });
+    expect(formRequestContext(context({ format: 'docx' }))).toEqual({
+      form: { activeStepKey: 'Applicant' },
+      liveDocument: { format: 'docx' }
+    });
+  });
+
+  it('leaves out the screen until the first step has loaded', () => {
+    const context = {
+      snapshot: () => null,
+      liveDocument: { descriptor: () => null }
+    } as unknown as FormContext;
+    expect(formRequestContext(context)).toEqual({});
   });
 });
 

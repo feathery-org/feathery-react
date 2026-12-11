@@ -18,7 +18,10 @@ import useAuthClient from './auth/useAuthClient';
 import { resolveLabelStyle } from './elements/utils/labelStyleResolver';
 import { getImageAltText } from './utils/accessibility';
 import DocxEditor, { DocxEditorProps } from './elements/components/DocxEditor';
-import { createFormToolActions } from './robin/frontendToolBridge/handlers';
+import {
+  createFormToolActions,
+  formRequestContext
+} from './robin/frontendToolBridge/handlers';
 import './utils/polyfills';
 
 const mountedForms: Record<string, Root> = {};
@@ -89,7 +92,8 @@ export {
   Feathery,
   StyledContainer,
   DocxEditor,
-  createFormToolActions
+  createFormToolActions,
+  formRequestContext
 };
 
 export type { OPERATOR_CODE, FormContext, DocxEditorProps };
