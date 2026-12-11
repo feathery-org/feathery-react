@@ -147,6 +147,7 @@ export const terminalBtn = (disabled = false) => ({
   fontSize: 14,
   fontWeight: 500,
   color: '#fff',
+  whiteSpace: 'nowrap',
   cursor: disabled ? 'default' : 'pointer',
   opacity: disabled ? 0.5 : 1,
   '&:hover': disabled ? {} : { background: FEATHERY_RED_HOVER }

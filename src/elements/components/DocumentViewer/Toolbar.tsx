@@ -20,8 +20,8 @@ interface ToolbarProps {
   title: string;
   onBack: () => void;
   // Right-aligned actions, rendered in order (primary last / rightmost). The
-  // Generate Documents review flow supplies Sign / Save as Draft / Download /
-  // Continue / Save depending on the action config.
+  // Generate Documents review flow supplies Send for signature / Create Draft /
+  // Download / Continue / Save depending on the action config.
   actions: ToolbarAction[];
   // Key of the action currently running: that button shows a spinner and all
   // actions are disabled. null when idle.
@@ -89,7 +89,12 @@ export default function Toolbar({
           display: 'flex',
           alignItems: 'center',
           gap: 8,
-          justifyContent: 'flex-end'
+          justifyContent: 'flex-end',
+          // Scroll rather than clip the actions on phones
+          minWidth: 0,
+          overflowX: 'auto',
+          padding: 4,
+          margin: -4
         }}
       >
         {actions.map((action) => (

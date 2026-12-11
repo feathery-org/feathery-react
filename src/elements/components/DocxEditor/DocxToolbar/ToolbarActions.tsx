@@ -30,7 +30,7 @@ export interface ToolbarActionsProps {
    *  terminal Download button becomes a DOCX / PDF menu. */
   onTerminalActionPdf?: () => void;
   /** Draft variant of the 'sign' terminal action (DocuSign only). When
-   *  provided, the terminal Sign button becomes a Sign / Save as Draft menu. */
+   *  provided, the terminal button becomes a Send now / Save as Draft menu. */
   onTerminalActionDraft?: () => void;
   terminalActionDisabled?: boolean;
   terminalActionLoading?: boolean;
@@ -227,7 +227,7 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
             </Menu>
           ) : terminalAction === 'sign' && onTerminalActionDraft ? (
             // Both signing outcomes configured: draft-then-send is a real
-            // sequence, so Sign must not hide Save as Draft.
+            // sequence, so sending must not hide Save as Draft.
             <Menu
               align='end'
               trigger={({ toggle }) => (
@@ -243,7 +243,7 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
                   ) : (
                     <SignatureIcon width={16} height={16} />
                   )}
-                  Sign
+                  Send for signature
                   <ChevronDownIcon width={14} height={14} />
                 </button>
               )}
@@ -258,7 +258,7 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
                       close();
                     }}
                   >
-                    Send for signature
+                    Send now
                   </button>
                   <button
                     type='button'
@@ -292,7 +292,7 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
                 ? 'Download'
                 : terminalAction === 'draft'
                 ? 'Create Draft'
-                : 'Sign'}
+                : 'Send for signature'}
             </button>
           ))}
         {onSave && (

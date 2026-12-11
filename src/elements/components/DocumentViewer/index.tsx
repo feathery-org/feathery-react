@@ -40,7 +40,7 @@ const TOOLBAR_ACTION_ORDER: EditorToolbarAction[] = [
   'sign'
 ];
 const TOOLBAR_ACTION_LABELS: Record<EditorToolbarAction, string> = {
-  sign: 'Sign',
+  sign: 'Send for signature',
   fill: 'Continue',
   download: 'Download',
   save: 'Save',
