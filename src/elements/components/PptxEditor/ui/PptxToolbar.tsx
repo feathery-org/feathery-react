@@ -7,6 +7,7 @@ import {
 import { readPictureCrop, type TextStyle } from '../core/model/edit';
 import { resolveColorAt } from '../core/render/color';
 import { resolveListProps } from '../core/model/resolve';
+import { resolveFont, themeFonts } from '../core/model/theme';
 import {
   tableCell,
   tableCellAlign,
@@ -155,7 +156,11 @@ export function Toolbar({
     deck && slide && sh && sh.type !== 'table' && sh.text
       ? resolveListProps(deck, slide, sh, selectedParagraph?.level ?? 0).defRPr
       : undefined;
-  const effectiveFont = run?.font || inheritedDef?.font || 'Arial';
+  const rawFont = run?.font || inheritedDef?.font;
+  const effectiveFont =
+    (deck && slide
+      ? resolveFont(rawFont, themeFonts(deck, slide.path))
+      : rawFont) || 'Arial';
   const effectiveSize = Math.round(run?.sizePt || inheritedDef?.sizePt || 18);
   const align0 = selectedCell
     ? tableCellAlign(selectedCell)

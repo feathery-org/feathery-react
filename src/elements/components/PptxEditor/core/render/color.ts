@@ -203,6 +203,28 @@ function withLuminance(
   return [r1, g1, b1].map((v) => (v + m) * 255);
 }
 
+const PRESET_COLOR_HEX: Record<string, string> = {
+  black: '000000',
+  white: 'FFFFFF',
+  gray: '808080',
+  grey: '808080',
+  dkgray: 'A9A9A9',
+  darkgray: 'A9A9A9',
+  ltgray: 'D3D3D3',
+  lightgray: 'D3D3D3',
+  silver: 'C0C0C0',
+  red: 'FF0000',
+  green: '008000',
+  blue: '0000FF',
+  navy: '000080',
+  yellow: 'FFFF00',
+  orange: 'FFA500',
+  purple: '800080',
+  teal: '008080',
+  cyan: '00FFFF',
+  magenta: 'FF00FF'
+};
+
 /** Resolve a solidFill/color container to '#hex', applying lumMod/lumOff/shade/tint;
  *  phClr substitutes a theme placeholder color when schemeClr val="phClr". */
 export function resolveColorAt(
@@ -215,6 +237,7 @@ export function resolveColorAt(
   const srgb = child(colorParent, 'a:srgbClr');
   const scheme = child(colorParent, 'a:schemeClr');
   const sys = child(colorParent, 'a:sysClr');
+  const prst = child(colorParent, 'a:prstClr');
   let hex: string | undefined;
   let node: ONode | undefined;
   if (srgb) {
@@ -230,6 +253,10 @@ export function resolveColorAt(
   } else if (sys) {
     hex = getAttr(sys, 'lastClr') || getAttr(sys, 'val');
     node = sys;
+  } else if (prst) {
+    const key = (getAttr(prst, 'val') || '').toLowerCase();
+    hex = PRESET_COLOR_HEX[key];
+    node = prst;
   }
   if (!hex) return undefined;
   hex = hex.replace('#', '');

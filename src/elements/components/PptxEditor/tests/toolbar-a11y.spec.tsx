@@ -85,3 +85,23 @@ it('every toolbar control has a tooltip/accessible name; toggles expose pressed 
     ).getAttribute('aria-expanded')
   ).toBe('false');
 });
+
+it('resolves OOXML theme font tokens (+mn-lt / +mj-lt) in the Font selector', async () => {
+  mounted = await mountEditor(
+    <>
+      <Toolbar />
+      <SvgSlide />
+    </>
+  );
+  const { host, store } = mounted;
+  await act(async () => store.loadFile(sampleBytes(), 'sample.pptx'));
+  const slide = store.getState().deck!.slides[0];
+  const text = slide.shapes.find((sh) => sh.text)!;
+  text.text!.paragraphs[0].runs[0].font = '+mn-lt';
+  await act(async () => store.select(text.id));
+
+  const select = host.querySelector('select[aria-label="Font"]') as HTMLSelectElement;
+  expect(select).toBeTruthy();
+  expect(select.value).not.toMatch(/^\+m[jn]-/);
+  expect(select.value.length).toBeGreaterThan(0);
+});

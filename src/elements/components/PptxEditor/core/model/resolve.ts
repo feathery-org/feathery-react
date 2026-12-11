@@ -20,7 +20,12 @@ import {
 } from '../opc/xml';
 import { szToPt } from './units';
 import { readBulletSize, readXfrm } from './read';
-import { readParagraphPr, type Spacing } from './textLayout';
+import {
+  readBodyProps,
+  readParagraphPr,
+  type BodyProps,
+  type Spacing
+} from './textLayout';
 import type { Deck, Slide, Shape, Bullet, Xfrm } from './types';
 
 /** "No index" sentinel some exporters emit on <p:ph idx>; treat as unset. */
@@ -34,6 +39,7 @@ export interface ResolvedRunDefaults {
   font?: string;
   bold?: boolean;
   italic?: boolean;
+  charSpacingPt?: number;
 }
 
 export interface ResolvedListProps {
@@ -90,6 +96,7 @@ function readLvlPr(pPr: ONode | undefined): ResolvedListProps | null {
   const defRPr = child(pPr, 'a:defRPr');
   if (defRPr) {
     const sz = getAttr(defRPr, 'sz');
+    const spc = getAttr(defRPr, 'spc');
     const latin = child(defRPr, 'a:latin');
     const solid = child(defRPr, 'a:solidFill');
     const srgb = solid && child(solid, 'a:srgbClr');
@@ -106,7 +113,8 @@ function readLvlPr(pPr: ONode | undefined): ResolvedListProps | null {
       italic:
         getAttr(defRPr, 'i') === undefined
           ? undefined
-          : getAttr(defRPr, 'i') === '1'
+          : getAttr(defRPr, 'i') === '1',
+      charSpacingPt: spc !== undefined ? Number(spc) / 100 : undefined
     };
   }
   return Object.keys(out).length ? out : null;
@@ -191,18 +199,70 @@ function masterPhType(type: string): string {
   return 'body';
 }
 
-/** A missing fill inherits as a unit; an explicit noFill stops the cascade. */
-export function resolveShapeFill(
+/** Resolve a placeholder's inherited bodyPr (insets, anchor, wrap, autofit)
+ *  through slide -> layout placeholder -> master placeholder. */
+export function resolveBodyProps(
+  deck: Deck,
+  slide: Slide,
+  shape: Pick<Shape, 'node' | 'text'>
+): BodyProps {
+  const merged: BodyProps = {};
+  const mergeBody = (next: BodyProps) => {
+    if (merged.wrap === undefined && next.wrap !== undefined)
+      merged.wrap = next.wrap;
+    if (merged.anchor === undefined && next.anchor !== undefined)
+      merged.anchor = next.anchor;
+    if (merged.vertical === undefined && next.vertical !== undefined)
+      merged.vertical = next.vertical;
+    if (
+      merged.verticalOverflow === undefined &&
+      next.verticalOverflow !== undefined
+    )
+      merged.verticalOverflow = next.verticalOverflow;
+    if (merged.autofit === undefined && next.autofit !== undefined)
+      merged.autofit = next.autofit;
+    if (next.insetsEMU) {
+      merged.insetsEMU = {
+        l: merged.insetsEMU?.l ?? next.insetsEMU.l,
+        t: merged.insetsEMU?.t ?? next.insetsEMU.t,
+        r: merged.insetsEMU?.r ?? next.insetsEMU.r,
+        b: merged.insetsEMU?.b ?? next.insetsEMU.b
+      };
+    }
+  };
+  mergeBody(readBodyProps(shape.text?.node || child(shape.node, 'p:txBody')));
+  const ph = placeholderOf(shape);
+  if (!ph) return merged;
+  const layout = deck.pkg.layoutFor(slide.path);
+  const master = layout && deck.pkg.masterFor(layout);
+  for (const [part, type, idx] of [
+    [layout, ph.type, ph.idx],
+    [master, masterPhType(ph.type), '']
+  ] as const) {
+    if (!part || !deck.pkg.hasPart(part)) continue;
+    const inherited = findPlaceholder(xmlRoot(deck.pkg.tree(part)), type, idx);
+    const txBody = inherited && child(inherited, 'p:txBody');
+    if (txBody) mergeBody(readBodyProps(txBody));
+  }
+  return merged;
+}
+
+/** A missing fill inherits as a unit; an explicit noFill stops the cascade.
+ *  Returns both the winning spPr node and the OPC part that declares it so
+ *  part-local relationships (such as a:blipFill r:embed) resolve in that part. */
+export function resolveShapeFillWithPart(
   deck: Deck,
   slide: Slide,
   shape: Shape
-): ONode | undefined {
-  const hasFill = (spPr: ONode | undefined) =>
-    spPr &&
+): { spPr: ONode; part: string } | undefined {
+  const hasFill = (spPr: ONode | undefined): spPr is ONode =>
+    !!spPr &&
     ['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill'].some(
       (tag) => child(spPr, `a:${tag}`)
     );
-  if (hasFill(shape.spPr)) return shape.spPr;
+  if (hasFill(shape.spPr)) {
+    return { spPr: shape.spPr, part: shape.ownerPart || slide.path };
+  }
   const ph = placeholderOf(shape);
   if (!ph) return undefined;
   const layout = deck.pkg.layoutFor(slide.path);
@@ -214,9 +274,18 @@ export function resolveShapeFill(
     if (!part || !deck.pkg.hasPart(part)) continue;
     const inherited = findPlaceholder(xmlRoot(deck.pkg.tree(part)), type, idx);
     const spPr = inherited && child(inherited, 'p:spPr');
-    if (hasFill(spPr)) return spPr;
+    if (hasFill(spPr)) return { spPr, part };
   }
   return undefined;
+}
+
+/** A missing fill inherits as a unit; an explicit noFill stops the cascade. */
+export function resolveShapeFill(
+  deck: Deck,
+  slide: Slide,
+  shape: Shape
+): ONode | undefined {
+  return resolveShapeFillWithPart(deck, slide, shape)?.spPr;
 }
 
 /** Resolve the list/bullet/default-run props a paragraph inherits at a level, from its shape, placeholder and master */
