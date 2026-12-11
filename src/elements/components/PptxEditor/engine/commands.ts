@@ -1,4 +1,5 @@
 import type {
+  AutoShapeOptions,
   PictureCrop,
   RichPara,
   TableBorderTarget,
@@ -27,7 +28,7 @@ export type ShapeInsertion =
       cy: number;
       text?: string;
     }
-  | {
+  | ({
       kind: 'auto-shape';
       geometry: string;
       x: number;
@@ -35,7 +36,7 @@ export type ShapeInsertion =
       cx: number;
       cy: number;
       fill?: string;
-    }
+    } & AutoShapeOptions)
   | {
       kind: 'table';
       rows: number;
