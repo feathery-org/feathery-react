@@ -156,6 +156,22 @@ const getUploadFileNames = (fileValue: any): string[] => {
     .filter(Boolean);
 };
 
+// Names each value a file submit sends, for the duplicate-upload check. An S3
+// path names itself; a File or Blob gets a number tied to the object, so
+// swapping one file for another changes the name even when the count and
+// positions don't.
+const fileIdentities = new WeakMap<object, number>();
+let nextFileIdentity = 0;
+const fileIdentity = (file: any): string => {
+  if (typeof file === 'string') return file;
+  let id = fileIdentities.get(file);
+  if (id === undefined) {
+    id = nextFileIdentity++;
+    fileIdentities.set(file, id);
+  }
+  return `#${id}`;
+};
+
 /**
  * The invite endpoint hands its error body back as unparsed text, so a friendly
  * `{"message": ...}` 400 would otherwise be shown to the user as raw JSON.
@@ -428,6 +444,7 @@ export default class FeatheryClient extends IntegrationClient {
     let numFiles = 0;
     const keepIndices: number[] = [];
     const newIndices: number[] = [];
+    const sent: string[] = [];
 
     if (fileValue || fileValue === '') {
       if (Array.isArray(fileValue)) {
@@ -436,6 +453,7 @@ export default class FeatheryClient extends IntegrationClient {
         fileValue.forEach((file, index) => {
           if (!file || file === '') return;
           formData.append(servar.key, file);
+          sent.push(fileIdentity(file));
           // A string is an S3 path the backend should keep, anything else is a
           // fresh upload. request.data merges those two sources, so they are
           // indexed separately.
@@ -444,6 +462,7 @@ export default class FeatheryClient extends IntegrationClient {
         numFiles = keepIndices.length + newIndices.length;
       } else if (fileValue !== '') {
         formData.append(servar.key, fileValue);
+        sent.push(fileIdentity(fileValue));
         numFiles = 1;
       }
     }
@@ -469,9 +488,10 @@ export default class FeatheryClient extends IntegrationClient {
 
     // Only block duplicate submissions if the previous attempt SUCCEEDED
     // This allows retries after failures while preventing duplicate successful
-    // uploads. Keyed on the indices, not just the count: moving a file between
-    // repeat rows leaves the count identical but is a real change.
-    const fingerprint = `${numFiles}:${keepIndices.join()}:${newIndices.join()}`;
+    // uploads. Keyed on the indices and the files themselves, not just the
+    // count: moving a file between repeat rows, or a logic rule swapping one
+    // file for another, leaves the count identical but is a real change.
+    const fingerprint = `${numFiles}:${keepIndices.join()}:${newIndices.join()}:${sent.join()}`;
     const hadSuccess = fileRetryStatus[servar.key];
     if (hadSuccess && fileDeduplicationCount[servar.key] === fingerprint)
       return Promise.resolve();
