@@ -1852,6 +1852,59 @@ describe('IntegrationClient', () => {
       poll.mockRestore();
     });
 
+    it('derives distinct generation ids for distinct inline template values and carries them through polling', async () => {
+      const client = new IntegrationClient('test_form_key');
+      const sentIds = [];
+      global.fetch.mockImplementation(async (_url, init) => {
+        const id = JSON.parse(init.body).generation_id;
+        sentIds.push(id);
+        return { ok: true, json: async () => ({ generation_id: id }) };
+      });
+      const poll = jest
+        .spyOn(client, 'pollUntilComplete')
+        .mockImplementation(async (pollUrl) => ({
+          generation_id: new URL(pollUrl).searchParams.get('generation_id'),
+          files: ['https://example.com/out.pdf'],
+          envelopes: [{ id: 'env-1' }]
+        }));
+
+      const call = (name) =>
+        client.generateEnvelopesForEditor({
+          documentIds: [
+            {
+              kind: 'template',
+              document_id: 'tpl-1',
+              values: [{ owner_name: name }]
+            }
+          ],
+          signers: [],
+          envelopeAction: 'fill',
+          toolbarActions: [],
+          repeatable: false,
+          mergeDocs: false,
+          openInEditor: false,
+          runAsync: true
+        });
+
+      await expect(call('Alice')).resolves.toMatchObject({
+        files: ['https://example.com/out.pdf']
+      });
+      await expect(call('Bob')).resolves.toMatchObject({
+        files: ['https://example.com/out.pdf']
+      });
+      await expect(call('Alice')).resolves.toMatchObject({
+        files: ['https://example.com/out.pdf']
+      });
+
+      expect(sentIds[0]).toBeDefined();
+      expect(sentIds[1]).toBeDefined();
+      expect(sentIds[0]).not.toBe(sentIds[1]);
+      expect(sentIds[2]).toBe(sentIds[0]);
+      expect(poll.mock.calls[0][0]).toContain(`&generation_id=${sentIds[0]}`);
+      expect(poll.mock.calls[1][0]).toContain(`&generation_id=${sentIds[1]}`);
+      poll.mockRestore();
+    });
+
     it('omits exclusions on Download and refuses review or direct send against an old backend', async () => {
       const client = new IntegrationClient('test_form_key');
       const signerExclusions = [
