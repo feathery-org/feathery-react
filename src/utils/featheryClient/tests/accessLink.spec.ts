@@ -435,6 +435,25 @@ describe('resuming a link session from a plain url', () => {
     );
   });
 
+  it('loads the kept token for a form whose session is already loaded', async () => {
+    // submitAuthInfo can stand a session up before the form mounts, and the
+    // writes that follow still need the link
+    featheryWindow().localStorage.setItem(TOKEN_KEY, 'tok');
+    featheryWindow().localStorage.setItem(SECRET_KEY('tok'), 'secret');
+    initState.formSessions = { 'form-key': { form_completed: true } };
+    (initInfo as jest.Mock).mockReturnValue(
+      sessionInfo({ formSessions: initState.formSessions })
+    );
+    const client = clientReturning(linkResolvedSession());
+
+    const [session] = await client.fetchSession();
+
+    expect(apiFetch).not.toHaveBeenCalled();
+    expect(session).toEqual({ form_completed: true });
+    expect(initState.linkToken).toBe('tok');
+    expect(initState.linkSecret).toBe('secret');
+  });
+
   it('keeps the token when the 403 was about something else', async () => {
     featheryWindow().localStorage.setItem(TOKEN_KEY, 'tok');
     openedWithLink('tok', 'secret');
@@ -473,6 +492,48 @@ describe('resuming a link session on a page that names a submission', () => {
 
   // What any later request on the page would carry
   const laterRequestHeaders = () => linkHeadersForUrl(`${API_URL}fuser/poll/`);
+
+  // Answers as the backend does: the kept link opens its own submission
+  // whatever the page names, and without it the page's id is what opens
+  const answerByLink = (linkOpens: string, pageOpens: string) => {
+    (apiFetch as jest.Mock).mockImplementation((_sdkKey, _url, options) =>
+      Promise.resolve(
+        jsonResponse(
+          options?.headers?.['X-Feathery-Link']
+            ? linkResolvedSession({ new_user_id: linkOpens })
+            : loadedSession({ new_user_id: pageOpens })
+        )
+      )
+    );
+    return new FeatheryClient('form-key') as any;
+  };
+
+  // Records each token put into the page's link, the one every request reads
+  const watchPageToken = () => {
+    const adopted: string[] = [];
+    let token = initState.linkToken;
+    Object.defineProperty(initState, 'linkToken', {
+      configurable: true,
+      enumerable: true,
+      get: () => token,
+      set: (value) => {
+        if (value) adopted.push(value);
+        token = value;
+      }
+    });
+    return adopted;
+  };
+
+  afterEach(() => {
+    Object.defineProperty(initState, 'linkToken', {
+      value: initState.linkToken,
+      writable: true,
+      configurable: true,
+      enumerable: true
+    });
+  });
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   it('opens the submission the page names, not the one the kept link opened', async () => {
     keepLinkTo('fuser-a');
@@ -516,7 +577,6 @@ describe('resuming a link session on a page that names a submission', () => {
   });
 
   it('opens the named submission through an unrecorded token that leads to it', async () => {
-    // Was skipped; an unrecorded token is now checked against the session
     keepLinkTo();
     namingSubmission('fuser-a');
     const client = clientAnswering(
@@ -528,6 +588,144 @@ describe('resuming a link session on a page that names a submission', () => {
     expect(apiFetch).toHaveBeenCalledTimes(1);
     expect(requestHeaders()).toEqual({ 'X-Feathery-Link': 'tok.secret' });
     expect(session.new_user_id).toBe('fuser-a');
+    expect(recordedUserId()).toBe('fuser-a');
+    // Shown to open the named submission, so the page's requests carry it now
+    expect(laterRequestHeaders()).toEqual({ 'X-Feathery-Link': 'tok.secret' });
+  });
+
+  it('lets no other request carry an unrecorded token while its check is out', async () => {
+    keepLinkTo();
+    namingSubmission('fuser-a');
+    let answer: (response: any) => void = () => {};
+    (apiFetch as jest.Mock).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+    );
+    const client = new FeatheryClient('form-key') as any;
+
+    const sessionLoaded = client.fetchSession();
+    await settle();
+
+    expect(requestHeaders()).toEqual({ 'X-Feathery-Link': 'tok.secret' });
+    expect(laterRequestHeaders()).toBeUndefined();
+    expect(initState.linkToken).toBe('');
+    answer(jsonResponse(linkResolvedSession({ new_user_id: 'fuser-a' })));
+    await sessionLoaded;
+  });
+
+  it('gives two sessions asked for together the named submission, not the link one', async () => {
+    keepLinkTo();
+    namingSubmission('fuser-b');
+    const client = answerByLink('fuser-a', 'fuser-b');
+
+    const [[first], [second]] = await Promise.all([
+      client.fetchSession(),
+      client.fetchSession()
+    ]);
+
+    expect(first.new_user_id).toBe('fuser-b');
+    expect(second.new_user_id).toBe('fuser-b');
+    expect(initState.linkToken).toBe('');
+  });
+
+  it('adopts an unrecorded token once when two sessions asked for together find it opens the named one', async () => {
+    keepLinkTo();
+    namingSubmission('fuser-a');
+    const adopted = watchPageToken();
+    const client = clientReturning(
+      linkResolvedSession({ new_user_id: 'fuser-a' })
+    );
+
+    const [[first], [second]] = await Promise.all([
+      client.fetchSession(),
+      client.fetchSession()
+    ]);
+
+    expect(first.new_user_id).toBe('fuser-a');
+    expect(second.new_user_id).toBe('fuser-a');
+    expect(adopted).toEqual(['tok']);
+    expect(initState.linkSecret).toBe('secret');
+    expect(recordedUserId()).toBe('fuser-a');
+  });
+
+  it('asks again without loading values when another form already loaded them', async () => {
+    initState.fieldValuesInitialized = true;
+    keepLinkTo();
+    namingSubmission('fuser-b');
+    const client = answerByLink('fuser-a', 'fuser-b');
+
+    await client.fetchSession();
+
+    expect(requestParams(0).get('no_data')).toBe('true');
+    expect(requestParams(1).get('no_data')).toBe('true');
+    expect(initState.fieldValuesInitialized).toBe(true);
+  });
+
+  it('forgets an unrecorded token its check finds dead', async () => {
+    keepLinkTo();
+    namingSubmission('fuser-b');
+    const client = clientRejecting('This link has expired.');
+
+    await client.fetchSession();
+
+    expect(requestHeaders()).toEqual({ 'X-Feathery-Link': 'tok.secret' });
+    expect(storedToken()).toBeNull();
+    expect(featheryWindow().localStorage.getItem(SECRET_KEY('tok'))).toBeNull();
+  });
+
+  it('asks again without an unrecorded token whose check gets a collaborator answer', async () => {
+    // That answer names no submission, so it cannot show the token opens the
+    // named one
+    keepLinkTo();
+    namingSubmission('fuser-a');
+    const client = clientAnswering(
+      { collaborator: { completed: true } },
+      { link: { required: true } }
+    );
+
+    const [session] = await client.fetchSession();
+
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+    expect(requestHeaders(1)).toBeUndefined();
+    expect(session).toEqual({ link: { required: true } });
+  });
+
+  it('neither loads nor checks an unrecorded token for a session already loaded', async () => {
+    keepLinkTo();
+    initState.formSessions = { 'form-key': { form_completed: true } };
+    namingSubmission('fuser-b');
+    const client = clientReturning(loadedSession());
+
+    const [session] = await client.fetchSession();
+
+    expect(apiFetch).not.toHaveBeenCalled();
+    expect(session).toEqual({ form_completed: true });
+    expect(initState.linkToken).toBe('');
+  });
+
+  it('sends a checked token on its own request even with another link on the page', async () => {
+    // Another form's link reached the page while this check was going out
+    openedWithLink('other', 'other-secret');
+    namingSubmission('fuser-a');
+    let providedHeaders: any;
+    (apiFetch as jest.Mock).mockImplementation((_sdkKey, url) => {
+      // What client-utils' header provider adds as it builds the request
+      providedHeaders = linkHeadersForUrl(url);
+      return Promise.resolve(
+        jsonResponse(linkResolvedSession({ new_user_id: 'fuser-a' }))
+      );
+    });
+    const client = new FeatheryClient('form-key') as any;
+
+    await client.requestSession(null, { token: 'tok', secret: 'secret' });
+
+    expect(requestHeaders()).toEqual({ 'X-Feathery-Link': 'tok.secret' });
+    expect(providedHeaders).toEqual({ 'X-Feathery-Link': 'tok.secret' });
+    // The page keeps the other link, and this form keeps the one it checked
+    expect(initState.linkToken).toBe('other');
+    expect(storedToken()).toBe('tok');
     expect(recordedUserId()).toBe('fuser-a');
   });
 
