@@ -28,12 +28,7 @@ module.exports = (env) => {
       maxChunks: 1
     }),
     new webpack.DefinePlugin({
-      'process.env.BACKEND_ENV': JSON.stringify(
-        env.BACKEND_ENV || 'production'
-      ),
-      'process.env.NEXT_PUBLIC_BACKEND_URL': JSON.stringify(
-        process.env.NEXT_PUBLIC_BACKEND_URL || ''
-      )
+      'process.env.BACKEND_ENV': JSON.stringify(env.BACKEND_ENV || 'production')
     })
   );
   return config;
