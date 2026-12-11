@@ -4,7 +4,7 @@ import {
   lookUpTrigger,
   mapFormSettingsResponse
 } from '../formHelperFunctions';
-import { initInfo, setFieldValues } from '../init';
+import { initInfo, setFieldValuesByLogic } from '../init';
 import FeatheryClient, { STATIC_URL } from '../featheryClient';
 
 jest.mock('../init');
@@ -283,7 +283,7 @@ describe('formHelperFunctions', () => {
       });
 
       // Verify field values were updated via the callback
-      expect(setFieldValues).toHaveBeenCalledWith(
+      expect(setFieldValuesByLogic).toHaveBeenCalledWith(
         { field3: 'newValue', field4: 'anotherValue' },
         true,
         true

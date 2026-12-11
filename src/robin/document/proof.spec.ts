@@ -239,6 +239,21 @@ describe('proof', () => {
     expect([p.passed, p.authorship]).toEqual([true, true]);
   });
 
+  it('names the property that differs when a format reference does not land as intended', () => {
+    const live = nf(toyNative(para('x', { bold: false })));
+    const boldIntended = nf(toyNative(para('x', { bold: true })));
+    const p = prove(pack, {
+      before: live,
+      intended: boldIntended,
+      live,
+      ...nothingElse
+    });
+    expect(p.landed).toBe(false);
+    expect(p.landedDiff).toEqual([
+      '/blocks/0/style/bold: false where true was intended'
+    ]);
+  });
+
   it('compares format references by the entry they name, not by key', () => {
     const a = nf(toyNative(para('x', { bold: true })));
     const b: NormalForm = JSON.parse(JSON.stringify(a));
@@ -254,6 +269,14 @@ describe('proof', () => {
       '/b: "x" where "y" was intended'
     ]);
     expect(differences({ a: 1 }, { a: 1 })).toEqual([]);
+  });
+
+  it('names the property when only one side carries a format reference', () => {
+    const named = (n: string) =>
+      n === 'format:a' ? { bold: true } : undefined;
+    expect(differences({ style: 'format:a' }, {}, named)).toEqual([
+      '/style/bold: true where undefined was intended'
+    ]);
   });
 });
 

@@ -8,7 +8,8 @@
  * back.
  */
 import type { NfNode, NormalForm } from '../../../tree';
-import { bindingView, TITLE_CAP } from '../features/binding';
+import { bindingView } from '../features/binding';
+import { TITLE_CAP } from '../../../../../elements/components/DocxEditor/bindings/core/tagDsl';
 import { FormatInterner, split } from './formats';
 import { geometrySignature } from './geometry';
 import {

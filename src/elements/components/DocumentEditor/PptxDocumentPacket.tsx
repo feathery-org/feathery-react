@@ -10,6 +10,7 @@ import React, {
 import type FeatheryClient from '../../../utils/featheryClient';
 import { downloadAllFileUrls } from '../../../utils/browser';
 import { setFieldValues } from '../../../utils/init';
+import { markFieldsSetOutsideLogic } from '../../../utils/fieldValueSources';
 import { containerToolbarOutcomes } from '../../../utils/document';
 import {
   clearDocxEditorDirty,
@@ -437,6 +438,9 @@ export default function PptxDocumentPacket({
                 files.length === 1 ? files[0] : files
             };
             setFieldValues(values, true, true);
+            // The filler's own Save, so a field logic set first keeps its
+            // field-change email
+            markFieldsSetOutsideLogic(Object.keys(values));
             await client.submitCustom(values);
             onReviewAction?.('save', { files: files.filter(Boolean) });
           }

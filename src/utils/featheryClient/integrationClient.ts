@@ -50,11 +50,7 @@ import {
   parseEnvelopeDocument,
   parseVersionList
 } from '../../elements/components/DocxEditor/history/validation';
-import {
-  editorContainerId,
-  isDocusignSignAction,
-  signsViaDocusign
-} from '../document';
+import { isDocusignSignAction, signsViaDocusign } from '../document';
 import { withLinkRequestHeaders } from '../accessLinkRequest';
 
 export type ReviewSignerExclusion = {
@@ -806,11 +802,9 @@ export default class IntegrationClient {
     }
     const { userId, sdkKey } = initInfo();
     const openInEditor = action.envelope_action === 'open_in_editor';
-    // The server resolves container eligibility before suppressing signers;
-    // mixed selections need them when falling back to the PDF overlay.
-    const isDraftView =
-      !openInEditor &&
-      (!!editorContainerId(action) || !!action.view_draft_container);
+    // Only the legacy draft-view key blanks signers. Open in Editor keeps them,
+    // because the server can fall back from a container to the PDF overlay.
+    const isDraftView = !openInEditor && !!action.view_draft_container;
     // The configured field names whoever signs inline, in the form. Nobody does
     // on a DocuSign action - every recipient is mailed by DocuSign, and the
     // per-role mappings are what name them - so the field is ignored there
@@ -911,47 +905,12 @@ export default class IntegrationClient {
     );
 
     if (
-      !openInEditor &&
-      editorContainerId(action) &&
-      templateIdOrNull.includes(null)
-    ) {
-      return {
-        status: 'error',
-        message:
-          'A document editor container can only open template documents. ' +
-          'Remove the Quik or file upload sources from this action.'
-      };
-    }
-
-    // The usual container action (open_in_editor) is handled above via
-    // generateEnvelopesForEditor, which forwards these. This catches the
-    // leftover case — a container with a non-overlay editor_mode that isn't
-    // open_in_editor — which falls through to client-utils and would silently
-    // drop them; error rather than deliver unmerged/unchunked copies.
-    if (
-      editorContainerId(action) &&
-      (action.merge_groups?.length ||
-        documentIds.some(
-          (doc: GenerateDocumentRef) =>
-            typeof doc !== 'string' &&
-            (doc as Record<string, any>).repeat_start !== undefined
-        ))
-    ) {
-      return {
-        status: 'error',
-        message:
-          'Merge groups and repeat_start are not supported with a document ' +
-          'editor container action.'
-      };
-    }
-
-    if (
+      this.draft ||
       openInEditor ||
-      ((isDocusignSignAction(action) ||
-        hasPolymorphicDocument ||
-        // client-utils can't forward merge_groups either.
-        action.merge_groups?.length) &&
-        !editorContainerId(action))
+      isDocusignSignAction(action) ||
+      hasPolymorphicDocument ||
+      // client-utils can't forward merge_groups either.
+      action.merge_groups?.length
     ) {
       return await this.generateEnvelopesForEditor({
         documentIds,
@@ -978,12 +937,11 @@ export default class IntegrationClient {
       });
     }
 
-    // client-utils interpolates ids into its poll URL, so template objects
-    // are sent as their plain ids.
+    // Only plain ids reach client-utils; any object entry took the direct call.
     return await apiGenerateFormDocuments({
       sdkKey,
       formId: this.formKey,
-      documentIds: templateIdOrNull as string[],
+      documentIds: documentIds as string[],
       userId,
       signers: signers.map((signer) => {
         const legacySigner = { ...signer };
@@ -1216,7 +1174,8 @@ export default class IntegrationClient {
       body: JSON.stringify({
         fuser_key: userId ?? '',
         signers,
-        ...(signMethod ? { sign_method: signMethod } : {})
+        ...(signMethod ? { sign_method: signMethod } : {}),
+        ...(this.draft ? { panel_draft: true } : {})
       }),
       keepalive: false
     };
@@ -1257,7 +1216,8 @@ export default class IntegrationClient {
     const params = encodeGetParams({
       fuser_key: userId,
       document_id: documentId,
-      ...(this.formKey ? { form_key: this.formKey } : {})
+      ...(this.formKey ? { form_key: this.formKey } : {}),
+      ...(this.draft ? { panel_draft: 'true' } : {})
     });
     const url = `${API_URL}document/current-envelope/?${params}`;
     return this._fetch(url, {}, false).then(async (response) => {
@@ -1268,7 +1228,7 @@ export default class IntegrationClient {
     });
   }
 
-  private async generateEnvelopesForEditor({
+  protected async generateEnvelopesForEditor({
     documentIds,
     signers,
     repeatable,
@@ -1361,6 +1321,7 @@ export default class IntegrationClient {
       // document and pressed a button that finalize would then refuse.
       merge_docs: mergeDocs
     };
+    if (this.draft) payload.panel_draft = true;
     if (mergeGroups?.length) payload.merge_groups = mergeGroups;
     if (mergedFileName) payload.merged_file_name = mergedFileName;
     if (openInEditor || reviewBeforeSend) {
@@ -1457,7 +1418,8 @@ export default class IntegrationClient {
     // A duplicate of a running grouped request gets {}; poll the shared result.
     const duplicate =
       !!generationId && !data.documents && !Object.keys(data).length;
-    if ((!runAsync && !duplicate) || data.documents) return finish(data);
+    if ((!runAsync && !duplicate) || data.documents || data.files)
+      return finish(data);
 
     // Interpolating the raw array would stringify an object entry to
     // "[object Object]" and never match the backend's cache keys.
@@ -1523,6 +1485,7 @@ export default class IntegrationClient {
     if (action.merged_file_name)
       payload.merged_file_name = action.merged_file_name;
     if (action.sign_method) payload.sign_method = action.sign_method;
+    if (this.draft) payload.panel_draft = true;
     // Omitted unless set, so a backend without the flag sees the old body.
     if (refreshDraft) payload.refresh_draft = true;
     if (envelopeAction === 'sign' && signerExclusions !== undefined)
@@ -1697,6 +1660,7 @@ export default class IntegrationClient {
       body: JSON.stringify({
         fuser_key: userId,
         form_key: this.formKey,
+        ...(this.draft ? { panel_draft: true } : {}),
         // Polymorphic: plain UUID strings pass through; object entries are
         // sent with snake_case keys for multi-instance envelopes.
         documents: documents?.map((doc) =>

@@ -7,7 +7,15 @@ import {
   waitFor
 } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { initState } from '../../../utils/init';
+import {
+  fieldValues,
+  initState,
+  setFieldValuesByLogic
+} from '../../../utils/init';
+import {
+  getFieldsSetOnlyByLogic,
+  resetFieldValueSources
+} from '../../../utils/fieldValueSources';
 import { ACTION_GENERATE_ENVELOPES } from '../../../utils/elementActions';
 import { featheryWindow } from '../../../utils/browser';
 import DocumentEditorContainer from './DocumentEditorContainer';
@@ -147,6 +155,7 @@ const schema = {
             actions: [
               {
                 type: ACTION_GENERATE_ENVELOPES,
+                envelope_action: 'open_in_editor',
                 editor_mode: CONTAINER,
                 documents: [`document-${CONTAINER}`],
                 editor_toolbar_actions: ['download']
@@ -472,6 +481,34 @@ describe('presentation document tabs', () => {
         'https://example.com/second.pptx'
       ]
     });
+  });
+
+  it('counts a saved deck written to a field logic set as a non-logic write', async () => {
+    initState.sdkKey = 'test-key';
+    setFieldValuesByLogic(
+      { 'packet-files': 'https://example.com/logic.pptx' },
+      false,
+      true
+    );
+    const localSchema = JSON.parse(JSON.stringify(schema));
+    const action = localSchema.steps[0].buttons[0].properties.actions[0];
+    action.editor_toolbar_actions = ['save', 'download'];
+    action.save_document_field_key = 'packet-files';
+    initState.formSchemas = { 'form-key': localSchema };
+    render(<DocumentEditorContainer containerId={CONTAINER} />);
+    await screen.findByTestId('pptx-editor:https://example.com/deck.pptx');
+
+    await act(async () => fireEvent.click(screen.getByTestId('pptx-save')));
+
+    expect(mockSubmitCustom).toHaveBeenLastCalledWith({
+      'packet-files': [
+        'https://example.com/saved.pptx',
+        'https://example.com/second.pptx'
+      ]
+    });
+    expect(getFieldsSetOnlyByLogic(['packet-files'])).toEqual([]);
+    delete fieldValues['packet-files'];
+    resetFieldValueSources();
   });
 
   it('fires the document-review logic when a PPTX deck is saved', async () => {

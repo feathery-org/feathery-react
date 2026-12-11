@@ -8,6 +8,7 @@
 // instantiates FeatheryClient eagerly at module load.
 import FeatheryClient from '../index';
 import { initInfo } from '../../init';
+import { packetTabs } from '../../../elements/components/DocumentEditor/documentPacket';
 
 jest.mock('../../init', () => ({
   initInfo: jest.fn(),
@@ -183,4 +184,110 @@ describe('IntegrationClient account connect', () => {
       );
     }
   );
+});
+
+describe('IntegrationClient panel_draft forwarding for workflow document overrides', () => {
+  beforeEach(() => {
+    (initInfo as jest.Mock).mockReturnValue({
+      sdkKey: 'sdkKey',
+      userId: 'userId'
+    });
+  });
+
+  it('forwards panel_draft=true on generateEnvelopes, generateDocuments, getCurrentEnvelope, and finalizeEnvelope in draft preview', async () => {
+    const client = new FeatheryClient('form-key', false, true) as any;
+    client._fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ files: ['https://example.test/doc.pdf'] })
+    });
+
+    await client.generateEnvelopes({
+      documents: ['doc-orig'],
+      envelope_action: 'fill'
+    });
+    const [genUrl, genOpts] = client._fetch.mock.calls[0];
+    expect(genUrl).toContain('document/form/generate/');
+    expect(JSON.parse(genOpts.body)).toMatchObject({
+      form_key: 'form-key',
+      documents: ['doc-orig'],
+      panel_draft: true
+    });
+
+    client._fetch.mockClear();
+    await client.generateDocuments({ documentIds: ['doc-orig'] });
+    const [ruleGenUrl, ruleGenOpts] = client._fetch.mock.calls[0];
+    expect(ruleGenUrl).toContain('document/form/generate/');
+    expect(JSON.parse(ruleGenOpts.body)).toMatchObject({
+      form_key: 'form-key',
+      documents: ['doc-orig'],
+      panel_draft: true
+    });
+
+    client._fetch.mockClear();
+    await client.getCurrentEnvelope('doc-orig');
+    const [curUrl] = client._fetch.mock.calls[0];
+    expect(curUrl).toContain('document/current-envelope/');
+    expect(curUrl).toContain('panel_draft=true');
+
+    client._fetch.mockClear();
+    await client.finalizeEnvelope('env-1', [
+      { document_id: 'doc-orig', email: 'a@b.com' }
+    ]);
+    const [finUrl, finOpts] = client._fetch.mock.calls[0];
+    expect(finUrl).toContain('document/envelope/env-1/finalize/');
+    expect(JSON.parse(finOpts.body)).toMatchObject({
+      panel_draft: true
+    });
+
+    client._fetch.mockClear();
+    await client.sendDocusignEnvelope({ documents: ['doc-orig'] } as any);
+    const [dsUrl, dsOpts] = client._fetch.mock.calls[0];
+    expect(dsUrl).toContain('docusign/envelope/');
+    expect(JSON.parse(dsOpts.body)).toMatchObject({
+      form_key: 'form-key',
+      panel_draft: true
+    });
+  });
+
+  it('omits panel_draft when not in draft preview', async () => {
+    const client = new FeatheryClient('form-key', false, false) as any;
+    client._fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ id: 'env-1' })
+    });
+
+    await client.getCurrentEnvelope('doc-orig');
+    expect(client._fetch.mock.calls[0][0]).not.toContain('panel_draft');
+
+    client._fetch.mockClear();
+    await client.finalizeEnvelope('env-1', []);
+    expect(JSON.parse(client._fetch.mock.calls[0][1].body)).not.toHaveProperty(
+      'panel_draft'
+    );
+
+    client._fetch.mockClear();
+    await client.sendDocusignEnvelope({ documents: ['doc-orig'] } as any);
+    expect(JSON.parse(client._fetch.mock.calls[0][1].body)).not.toHaveProperty(
+      'panel_draft'
+    );
+  });
+
+  it('packetTabs prefers source_document so editor signer filtering matches configured actions', () => {
+    const tabs = packetTabs({
+      envelopes: [
+        {
+          id: 'env-1',
+          file: 'https://example.test/copy.docx',
+          document: 'doc-copy',
+          source_document: 'doc-orig',
+          type: 'docx',
+          signed: false,
+          key: 'LPOA (Copy).docx'
+        }
+      ]
+    });
+    expect(tabs[0].documentId).toBe('doc-orig');
+  });
 });

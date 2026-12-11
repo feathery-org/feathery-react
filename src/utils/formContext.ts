@@ -9,7 +9,7 @@ import {
   FieldValues,
   getFieldValues,
   initState,
-  setFieldValues,
+  setFieldValuesByLogic,
   updateTheme,
   updateUserId
 } from './init';
@@ -970,7 +970,7 @@ export const getFormContext = (formUuid: string) => {
       console.warn(
         'setFieldValues is deprecated.  Please use the fields object and set the value directly in individual fields instead.'
       );
-      return setFieldValues(userVals);
+      return setFieldValuesByLogic(userVals);
     },
     // deprecated
     getFieldValues: () => {

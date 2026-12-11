@@ -9,7 +9,8 @@
  * and derived from the cells when it is not.
  */
 import type { NfNode, NormalForm } from '../../../tree';
-import { formatBinding, TITLE_CAP } from '../features/binding';
+import { formatBinding } from '../features/binding';
+import { TITLE_CAP } from '../../../../../elements/components/DocxEditor/bindings/core/tagDsl';
 import { materialize } from './formats';
 import {
   columnIndices,

@@ -7,7 +7,7 @@
  */
 import type { Finalizer } from '../../../pack';
 import type { NfNode, NormalForm } from '../../../tree';
-import { KIND } from '../adapter/keys';
+import { HEADER_FOOTER, KIND } from '../adapter/keys';
 import { arr } from '../util';
 
 type Obj = Record<string, unknown>;
@@ -236,19 +236,22 @@ export const tableIdentityFinalizer: Finalizer = {
   }
 };
 
-/** A section ending in a table gets an empty paragraph after it, as the editor adds on every open */
+/** A section is written as the editor writes it: an empty paragraph after a closing table, and a new one gets empty headers and footers */
 export const sectionTailFinalizer: Finalizer = {
   name: 'section-tail',
-  run(after) {
+  run(after, { before }) {
     const endsInTable = (b: NfNode | undefined): boolean =>
       b?.kind === KIND.table ||
       (b?.kind === KIND.control && endsInTable(arr<NfNode>(b.blocks).at(-1)));
-    for (const section of arr<NfNode>(after.root.sections))
+    for (const section of arr<NfNode>(after.root.sections)) {
+      if (!before.get(section.id) && section[HEADER_FOOTER] === undefined)
+        section[HEADER_FOOTER] = {};
       if (endsInTable(arr<NfNode>(section.blocks).at(-1)))
         (section.blocks as NfNode[]).push({
           kind: KIND.paragraph,
           inlines: []
         } as unknown as NfNode);
+    }
     return { ids: [] };
   }
 };

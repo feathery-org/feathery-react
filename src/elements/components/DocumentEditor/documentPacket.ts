@@ -8,6 +8,7 @@ export interface EditorEnvelope {
   file: string | null;
   editor_file?: string | null;
   document?: string;
+  source_document?: string | null;
   key?: string;
   type: string;
   signed: boolean;
@@ -33,7 +34,7 @@ export function packetTabs(packet: DocumentPacket): DocumentTab[] {
   if (packet.envelopes?.length) {
     return packet.envelopes.map((envelope, index) => ({
       id: envelope.id,
-      documentId: envelope.document,
+      documentId: envelope.source_document ?? envelope.document,
       label: envelope.key || `Document ${index + 1}`,
       envelope
     }));
