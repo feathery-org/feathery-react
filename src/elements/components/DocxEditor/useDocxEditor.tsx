@@ -19,6 +19,7 @@ import { loadStyles, waitForDocumentLoad, waitForEj } from './ejLoader';
 import { stampMissingContentControlColors } from './contentControlSafety';
 import { installDocumentTailInvariant } from './documentTailInvariant';
 import { installTableColumnInsertFix } from './tableColumnInsertFix';
+import { installTableBanding } from './tableBanding';
 import { DocxSource } from './types';
 import {
   DocxBindingsState,
@@ -1118,6 +1119,7 @@ export function useDocxEditor({
           // customizations: every host gets them, gated or not.
           installTableRowResizeFix(ed);
           installTableColumnInsertFix(ed);
+          installTableBanding(ed);
           // Ctrl+Z / Ctrl+Y through Robin's undo routing where a document session is mounted
           installHistoryRouting(ed);
           installTrackedContentControlDeletion(ed);
