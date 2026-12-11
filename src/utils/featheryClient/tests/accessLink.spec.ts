@@ -499,17 +499,16 @@ describe('resuming a link session on a page that names a submission', () => {
   const laterRequestHeaders = () => linkHeadersForUrl(`${API_URL}fuser/poll/`);
 
   // Answers as the backend does: the kept link opens its own submission
-  // whatever the page names, and without it the page's id is what opens
+  // whatever the page names, without it the page's id is what opens, and a
+  // `no_data` answer names no submission
   const answerByLink = (linkOpens: string, pageOpens: string) => {
-    (apiFetch as jest.Mock).mockImplementation((_sdkKey, _url, options) =>
-      Promise.resolve(
-        jsonResponse(
-          options?.headers?.['X-Feathery-Link']
-            ? linkResolvedSession({ new_user_id: linkOpens })
-            : loadedSession({ new_user_id: pageOpens })
-        )
-      )
-    );
+    (apiFetch as jest.Mock).mockImplementation((_sdkKey, url, options) => {
+      const session: Record<string, any> = options?.headers?.['X-Feathery-Link']
+        ? linkResolvedSession({ new_user_id: linkOpens })
+        : loadedSession({ new_user_id: pageOpens });
+      if (new URL(url).searchParams.has('no_data')) delete session.new_user_id;
+      return Promise.resolve(jsonResponse(session));
+    });
     return new FeatheryClient('form-key') as any;
   };
 
@@ -631,7 +630,8 @@ describe('resuming a link session on a page that names a submission', () => {
     ]);
 
     expect(first.new_user_id).toBe('fuser-b');
-    expect(second.new_user_id).toBe('fuser-b');
+    // The later one asks again with no_data, whose answer names no submission
+    expect(second.link).toBeUndefined();
     expect(initState.linkToken).toBe('');
   });
 
@@ -639,9 +639,7 @@ describe('resuming a link session on a page that names a submission', () => {
     keepLinkTo();
     namingSubmission('fuser-a');
     const adopted = watchPageToken();
-    const client = clientReturning(
-      linkResolvedSession({ new_user_id: 'fuser-a' })
-    );
+    const client = answerByLink('fuser-a', 'fuser-a');
 
     const [[first], [second]] = await Promise.all([
       client.fetchSession(),
@@ -663,9 +661,48 @@ describe('resuming a link session on a page that names a submission', () => {
 
     await client.fetchSession();
 
-    expect(requestParams(0).get('no_data')).toBe('true');
+    expect(requestParams(0).has('no_data')).toBe(false);
     expect(requestParams(1).get('no_data')).toBe('true');
     expect(initState.fieldValuesInitialized).toBe(true);
+  });
+
+  it('opens the named submission through an unrecorded token after values were loaded', async () => {
+    initState.fieldValuesInitialized = true;
+    initState.userId = 'page-user';
+    keepLinkTo();
+    namingSubmission('fuser-a');
+    const client = answerByLink('fuser-a', 'fuser-b');
+
+    await client.fetchSession();
+
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+    expect(requestParams(0).has('no_data')).toBe(false);
+    expect(laterRequestHeaders()).toEqual({ 'X-Feathery-Link': 'tok.secret' });
+    // The page's flag still keeps the answer's user and values off the page
+    expect(initState.userId).toBe('page-user');
+  });
+
+  it('records a checked token under this form while another form holds the page link', async () => {
+    keepLinkTo();
+    namingSubmission('fuser-a');
+    let answer: (response: any) => void = () => {};
+    (apiFetch as jest.Mock).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+    );
+    const client = new FeatheryClient('form-key') as any;
+
+    const sessionLoaded = client.fetchSession();
+    await settle();
+    openedWithLink('other', 'other-secret');
+    answer(jsonResponse(linkResolvedSession({ new_user_id: 'fuser-a' })));
+    await sessionLoaded;
+
+    expect(storedToken()).toBe('tok');
+    expect(recordedUserId()).toBe('fuser-a');
+    expect(initState.linkToken).toBe('other');
   });
 
   it('forgets an unrecorded token its check finds dead', async () => {
@@ -792,9 +829,15 @@ describe('resuming a link session on a page that names a submission', () => {
   it('asks again at most once, whatever the second answer says', async () => {
     keepLinkTo();
     namingSubmission('fuser-b');
-    const client = clientAnswering(
-      linkResolvedSession({ new_user_id: 'fuser-a' })
+    let requests = 0;
+    (apiFetch as jest.Mock).mockImplementation(() =>
+      ++requests > 2
+        ? Promise.reject(new Error('asked a third time'))
+        : Promise.resolve(
+            jsonResponse(linkResolvedSession({ new_user_id: 'fuser-a' }))
+          )
     );
+    const client = new FeatheryClient('form-key') as any;
 
     await client.fetchSession();
 

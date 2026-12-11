@@ -847,7 +847,8 @@ export default class FeatheryClient extends IntegrationClient {
     if (collaboratorId) params.collaborator_user = collaboratorId;
     if (collaboratorReview) params.collaborator_review = !!collaboratorReview;
     if (authState.authId) params.auth_id = authState.authId;
-    if (noData) params.no_data = 'true';
+    // Only a full answer names the submission a checked link opens
+    if (noData && !linkToCheck) params.no_data = 'true';
     // @ts-expect-error TS(2322): Type 'string' is not assignable to type '{ form_ke... Remove this comment to see the full error message
     params = encodeGetParams(params);
     const url = `${API_URL}panel/session/v3/?${params}`;
@@ -930,7 +931,11 @@ export default class FeatheryClient extends IntegrationClient {
     // here; storing it would send another form's credential on every later
     // visit to this one.
     if (link.resolved)
-      retainLinkToken(this.formKey, sentToken, session.new_user_id);
+      retainLinkToken(
+        this.formKey,
+        linkToCheck?.token ?? initState.linkToken,
+        session.new_user_id
+      );
 
     // If tracking disabled or ID overridden, update user id from backend
     if (!noData && session.new_user_id) initState.userId = session.new_user_id;

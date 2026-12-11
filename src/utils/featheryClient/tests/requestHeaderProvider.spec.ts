@@ -112,6 +112,7 @@ describe('a kept link checked on the session request', () => {
     // Kept with no record of its submission, on a page that names one
     localStorage.setItem('feathery-link-token-form-key', 'tok');
     localStorage.setItem('feathery-link-tok', 'secret');
+    initState.collaboratorId = 'collab';
     (initInfo as jest.Mock).mockImplementation(() => ({
       sdkKey: 'sdkKey',
       userId: 'fuser',
@@ -127,6 +128,7 @@ describe('a kept link checked on the session request', () => {
 
     const [checked, retried] = (global.fetch as jest.Mock).mock.calls;
     expect(checked[1].headers['X-Feathery-Link']).toBe('tok.secret');
+    expect(checked[1].headers['X-Feathery-Collaborator']).toBe('collab');
     expect(retried[1].headers['X-Feathery-Link']).toBeUndefined();
   });
 });
