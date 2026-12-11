@@ -183,4 +183,17 @@ describe('IntegrationClient account connect', () => {
       );
     }
   );
+
+  it('shows why a connection locked to another user cannot change', async () => {
+    const message =
+      'This connection was set up by another user. Only they can change it.';
+    const client = new FeatheryClient('form-key') as any;
+    client._fetch = jest.fn().mockResolvedValue({
+      status: 403,
+      json: async () => [{ message, code: 'connection_locked' }]
+    });
+    await expect(
+      client.startAccountConnect('docusign', 'https://forms.test')
+    ).rejects.toThrow(message);
+  });
 });
