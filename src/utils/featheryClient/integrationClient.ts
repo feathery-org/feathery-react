@@ -234,6 +234,23 @@ export interface EnvelopeClosePayload {
 }
 
 // THIRD-PARTY INTEGRATIONS
+// The backend's code for a failed DocuSign envelope lookup
+const DOCUSIGN_LOOKUP_FAILED = 'docusign_lookup_failed';
+
+/** A failed envelope lookup; `errorCode` is DocuSign's, e.g. ENVELOPE_DOES_NOT_EXIST */
+export class DocusignEnvelopeError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly errorCode: string | null
+  ) {
+    super(message);
+    // The es5 build otherwise returns a plain Error, so instanceof is false
+    Object.setPrototypeOf(this, DocusignEnvelopeError.prototype);
+    this.name = 'DocusignEnvelopeError';
+  }
+}
+
 export default class IntegrationClient {
   formKey: string;
   version?: string;
@@ -1391,6 +1408,7 @@ export default class IntegrationClient {
     const options = {
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
+      keepalive: false,
       body: JSON.stringify(payload)
     };
     const response = await this._fetch(url, options, false);
@@ -1546,6 +1564,7 @@ export default class IntegrationClient {
     const options = {
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
+      keepalive: false,
       body: JSON.stringify(payload)
     };
     const response = await this._fetch(url, options, false);
@@ -1763,7 +1782,7 @@ export default class IntegrationClient {
     });
   }
 
-  getDocusignEnvelope({
+  async getDocusignEnvelope({
     envelopeId,
     includeDocuments = true
   }: GetDocusignEnvelopeParams) {
@@ -1775,12 +1794,28 @@ export default class IntegrationClient {
       include_documents: includeDocuments
     });
     const url = `${API_URL}docusign/envelope/?${params}`;
-    return this._fetch(url, {}, false).then(async (response) => {
-      if (response) {
-        if (response.ok) return await response.json();
-        else throw Error(parseAPIError(await response.json()));
-      }
-    });
+    // Network failures reject, so a rule never mistakes them for an empty result
+    const response = await this._fetch(url, {}, false, true);
+    if (!response) return;
+    if (response.ok) return await response.json();
+    let payload: any = null;
+    try {
+      payload = JSON.parse(await response.text());
+    } catch {
+      // A proxy's HTML error page falls back to the status below
+    }
+    const error = Array.isArray(payload) ? payload[0] : payload;
+    const message =
+      typeof error?.message === 'string' && error.message
+        ? error.message
+        : `HTTP ${response.status}`;
+    // Only the backend's DocuSign lookup errors carry DocuSign's code
+    const errorCode =
+      error?.code === DOCUSIGN_LOOKUP_FAILED &&
+      typeof error.error_code === 'string'
+        ? error.error_code
+        : null;
+    throw new DocusignEnvelopeError(message, response.status, errorCode);
   }
 
   getDocusignBrands() {

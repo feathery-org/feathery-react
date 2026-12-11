@@ -830,7 +830,7 @@ describe('IntegrationClient', () => {
             repeatable: true
           }),
           cache: 'no-store',
-          keepalive: true
+          keepalive: false
         }
       );
       expect(result).toEqual(documentsPayload);
@@ -1580,7 +1580,7 @@ describe('IntegrationClient', () => {
             run_async: false
           }),
           cache: 'no-store',
-          keepalive: true
+          keepalive: false
         }
       );
       expect(result).toEqual({ files: ['merged.pdf'] });
@@ -2377,6 +2377,57 @@ describe('IntegrationClient', () => {
 
       // The backend reads these keys as sent, so nothing here is renamed.
       expect(requestBody().library_documents).toEqual(libraryDocuments);
+    });
+  });
+
+  describe('getDocusignEnvelope', () => {
+    it("rejects with DocuSign's error code when the lookup fails", async () => {
+      const integrationClient = new IntegrationClient('test_form_key');
+      global.fetch.mockResolvedValue({
+        ok: false,
+        status: 404,
+        text: jest.fn().mockResolvedValue(
+          JSON.stringify([
+            {
+              message: 'Unable to access this envelope',
+              code: 'docusign_lookup_failed',
+              error_code: 'ENVELOPE_DOES_NOT_EXIST'
+            }
+          ])
+        )
+      });
+
+      await expect(
+        integrationClient.getDocusignEnvelope({ envelopeId: 'env-123' })
+      ).rejects.toMatchObject({
+        name: 'DocusignEnvelopeError',
+        message: 'Unable to access this envelope',
+        status: 404,
+        errorCode: 'ENVELOPE_DOES_NOT_EXIST'
+      });
+      expect(requestUrl()).toContain('docusign_envelope_id=env-123');
+    });
+
+    it('rejects on a proxy error page or a network failure', async () => {
+      const integrationClient = new IntegrationClient('test_form_key');
+      global.fetch.mockResolvedValue({
+        ok: false,
+        status: 502,
+        text: jest.fn().mockResolvedValue('<html>Bad Gateway</html>')
+      });
+      await expect(
+        integrationClient.getDocusignEnvelope({ envelopeId: 'env-123' })
+      ).rejects.toMatchObject({
+        name: 'DocusignEnvelopeError',
+        message: 'HTTP 502',
+        status: 502,
+        errorCode: null
+      });
+
+      global.fetch.mockRejectedValue(new TypeError('Failed to fetch'));
+      await expect(
+        integrationClient.getDocusignEnvelope({ envelopeId: 'env-123' })
+      ).rejects.toThrow('Failed to fetch');
     });
   });
 
