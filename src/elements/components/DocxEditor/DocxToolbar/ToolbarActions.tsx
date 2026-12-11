@@ -25,6 +25,8 @@ export interface ToolbarActionsProps {
   /** True while a download/export is running (disables the control). */
   downloadBusy?: boolean;
   terminalAction?: 'download' | 'sign' | 'draft';
+  /** Label for the 'sign' terminal action. */
+  signLabel?: string;
   onTerminalAction?: () => void;
   /** PDF variant of the 'download' terminal action. When provided, the red
    *  terminal Download button becomes a DOCX / PDF menu. */
@@ -53,6 +55,7 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
       onDownloadPdf,
       downloadBusy,
       terminalAction,
+      signLabel = 'Sign',
       onTerminalAction,
       onTerminalActionPdf,
       onTerminalActionDraft,
@@ -243,7 +246,7 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
                   ) : (
                     <SignatureIcon width={16} height={16} />
                   )}
-                  Send for signature
+                  {signLabel}
                   <ChevronDownIcon width={14} height={14} />
                 </button>
               )}
@@ -292,7 +295,7 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
                 ? 'Download'
                 : terminalAction === 'draft'
                 ? 'Create Draft'
-                : 'Send for signature'}
+                : signLabel}
             </button>
           ))}
         {onSave && (

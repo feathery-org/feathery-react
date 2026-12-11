@@ -153,6 +153,10 @@ export function signsViaDocusign(action: Record<string, any>): boolean {
   );
 }
 
+// Feathery eSign may open the filler's own signing page instead of sending
+export const signButtonLabel = (action: Record<string, any>) =>
+  signsViaDocusign(action) ? 'Send for signature' : 'Sign';
+
 /**
  * The `trigger` a `document_review` logic rule receives once a review-screen
  * toolbar action has finalized and run its outcome. Built the same way for

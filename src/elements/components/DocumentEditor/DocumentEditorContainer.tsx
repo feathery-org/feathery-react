@@ -32,7 +32,8 @@ import {
   editorContainerId,
   getSignUrl,
   isDocusignSignAction,
-  signsViaDocusign
+  signsViaDocusign,
+  signButtonLabel
 } from '../../../utils/document';
 import { rebindRevisionGroups } from '../../../utils/documentEditorPrimitives';
 import {
@@ -935,6 +936,7 @@ export default function DocumentEditorContainer({
         openNonce={reloadKey}
         fileName={envelopeDownloadName(envelope.file)}
         terminalAction={terminalAction}
+        signLabel={signButtonLabel(targetAction ?? {})}
         onTerminalAction={terminalAction ? runTerminalAction : undefined}
         onTerminalActionDraft={offersDraft ? runTerminalActionDraft : undefined}
         // Signing needs a signer to open as, which only finalizing an unsigned

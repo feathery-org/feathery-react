@@ -25,6 +25,7 @@ import {
   runningInClient
 } from '../../../utils/browser';
 import { stepPageKey, trapTabKey, isEditableTarget } from './keyboard';
+import { signButtonLabel } from '../../../utils/document';
 
 export type ReviewEnvelopeAction = 'sign' | 'fill' | 'download' | 'save';
 export type EditorToolbarAction = ReviewEnvelopeAction | 'draft' | 'print';
@@ -40,7 +41,7 @@ const TOOLBAR_ACTION_ORDER: EditorToolbarAction[] = [
   'sign'
 ];
 const TOOLBAR_ACTION_LABELS: Record<EditorToolbarAction, string> = {
-  sign: 'Send for signature',
+  sign: 'Sign',
   fill: 'Continue',
   download: 'Download',
   save: 'Save',
@@ -594,7 +595,10 @@ export default function DocumentViewer({
   const toolbarActions: ToolbarAction[] = orderedToolbarActions.length
     ? orderedToolbarActions.map((toolbarAction, i) => ({
         key: toolbarAction,
-        label: TOOLBAR_ACTION_LABELS[toolbarAction],
+        label:
+          toolbarAction === 'sign'
+            ? signButtonLabel(action)
+            : TOOLBAR_ACTION_LABELS[toolbarAction],
         variant:
           i === orderedToolbarActions.length - 1 ? 'primary' : 'secondary',
         disabled: isToolbarActionDisabled(session, toolbarAction),

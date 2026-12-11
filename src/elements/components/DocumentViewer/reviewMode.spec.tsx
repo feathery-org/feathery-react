@@ -51,13 +51,27 @@ describe('DocumentViewer — generic Generate Documents review mode', () => {
     expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(1);
   });
 
-  it('labels the primary action "Send for signature" when envelope_action is sign/absent, and "Save" for save', () => {
+  it('labels Sign "Send for signature" only for DocuSign, and "Save" for save', () => {
     const { rerender } = render(
       <DocumentViewer
         payload={basePayload}
         action={{
           envelope_action: 'open_in_editor',
           editor_toolbar_actions: ['sign']
+        }}
+        setShow={jest.fn()}
+        onComplete={jest.fn()}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Sign' })).toBeInTheDocument();
+
+    rerender(
+      <DocumentViewer
+        payload={basePayload}
+        action={{
+          envelope_action: 'open_in_editor',
+          editor_toolbar_actions: ['sign'],
+          sign_method: 'docusign'
         }}
         setShow={jest.fn()}
         onComplete={jest.fn()}
@@ -163,7 +177,8 @@ describe('DocumentViewer — generic Generate Documents review mode', () => {
         payload={basePayload}
         action={{
           envelope_action: 'open_in_editor',
-          editor_toolbar_actions: ['sign']
+          editor_toolbar_actions: ['sign'],
+          sign_method: 'docusign'
         }}
         setShow={jest.fn()}
         onComplete={jest.fn()}
