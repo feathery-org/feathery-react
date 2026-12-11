@@ -19,7 +19,11 @@ import {
   storeLinkSecret,
   type LinkRedemption
 } from './accessLink';
-import { remountAllForms, rerenderAllForms } from './formHelperFunctions';
+import {
+  realignFilePathMap,
+  remountAllForms,
+  rerenderAllForms
+} from './formHelperFunctions';
 import internalState from './internalState';
 import { parseUserVal } from './entities/Field';
 import { authState } from '../auth/LoginForm';
@@ -390,6 +394,9 @@ function setFieldValues(
     if (Array.isArray(value))
       result[key] = value.map((entry) => parseUserVal(entry, key));
     else result[key] = parseUserVal(value, key);
+    // A file that replaced an uploaded one must not resolve to the old file's
+    // stored path, the same as through the `field.value` setter.
+    realignFilePathMap(key, fieldValues[key], result[key]);
   });
 
   Object.assign(fieldValues, result);
