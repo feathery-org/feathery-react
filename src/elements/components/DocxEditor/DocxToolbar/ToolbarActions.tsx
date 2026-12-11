@@ -84,7 +84,13 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
     // Start scrolled to the terminal action when the row overflows
     useLayoutEffect(() => {
       const el = rowRef.current;
-      if (el) el.scrollLeft = el.scrollWidth;
+      if (!el) return;
+      el.scrollLeft = el.scrollWidth;
+      const terminal = el.querySelector('[data-terminal]');
+      if (!terminal) return;
+      const gap =
+        el.getBoundingClientRect().left - terminal.getBoundingClientRect().left;
+      if (gap > 0) el.scrollLeft -= gap;
     }, [terminalAction, compact]);
 
     return (
@@ -211,6 +217,7 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
                 <button
                   type='button'
                   css={terminalBtn(terminalDisabled)}
+                  data-terminal
                   disabled={terminalDisabled}
                   onClick={toggle}
                   title='Saves changes before downloading'
@@ -259,6 +266,7 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
                 <button
                   type='button'
                   css={terminalBtn(terminalDisabled)}
+                  data-terminal
                   disabled={terminalDisabled}
                   onClick={toggle}
                   title='Saves changes before continuing'
@@ -302,6 +310,7 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
             <button
               type='button'
               css={terminalBtn(terminalDisabled)}
+              data-terminal
               disabled={terminalDisabled}
               onClick={onTerminalAction}
               title='Saves changes before continuing'
