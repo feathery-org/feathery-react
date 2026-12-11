@@ -51,37 +51,34 @@ describe('DocumentViewer — generic Generate Documents review mode', () => {
     expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(1);
   });
 
-  it('labels sign "Sign" only when the filler signs, and "Save" for save', () => {
-    const view = (action: Record<string, any>) => (
-      <DocumentViewer
-        payload={basePayload}
-        action={{
-          envelope_action: 'open_in_editor',
-          editor_toolbar_actions: ['sign'],
-          documents: ['tpl-1'],
-          ...action
-        }}
-        setShow={jest.fn()}
-        onComplete={jest.fn()}
-      />
-    );
-    const signers = (filler: boolean) => ({
-      envelope_signers: [
-        { document_id: 'tpl-1', email: 'a@example.com', filler }
-      ]
-    });
-    const label = (action: Record<string, any>) => {
-      const { unmount } = render(view(action));
+  it('labels sign "Sign" only when the filler signs first, and "Save" for save', () => {
+    const label = (
+      action: Record<string, any>,
+      signerId: string | null = null
+    ) => {
+      const { unmount } = render(
+        <DocumentViewer
+          payload={{
+            ...basePayload,
+            documents: [{ ...basePayload.documents[0], signer_id: signerId }]
+          }}
+          action={{
+            envelope_action: 'open_in_editor',
+            editor_toolbar_actions: ['sign'],
+            ...action
+          }}
+          setShow={jest.fn()}
+          onComplete={jest.fn()}
+        />
+      );
       const name = screen.getAllByRole('button').pop()?.textContent;
       unmount();
       return name;
     };
 
-    // Nobody named: the filler holds the only signing link
-    expect(label({})).toBe('Sign');
-    expect(label(signers(true))).toBe('Sign');
-    expect(label(signers(false))).toBe('Send for signature');
-    expect(label({ ...signers(true), sign_method: 'docusign' })).toBe(
+    expect(label({})).toBe('Send for signature');
+    expect(label({}, 'signer-1')).toBe('Sign');
+    expect(label({ sign_method: 'docusign' }, 'signer-1')).toBe(
       'Send for signature'
     );
     expect(label({ editor_toolbar_actions: ['save'] })).toBe('Save');

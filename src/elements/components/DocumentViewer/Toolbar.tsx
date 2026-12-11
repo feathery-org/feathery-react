@@ -42,10 +42,14 @@ export default function Toolbar({
   useLayoutEffect(() => {
     const el = actionsRef.current;
     if (!el) return;
-    const toEnd = () => (el.scrollLeft = el.scrollWidth);
-    toEnd();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(toEnd);
+    el.scrollLeft = el.scrollWidth;
+    if (el.clientWidth || typeof ResizeObserver === 'undefined') return;
+    // Once only, so a spinner widening the row later doesn't snap it
+    const observer = new ResizeObserver(() => {
+      if (!el.clientWidth) return;
+      el.scrollLeft = el.scrollWidth;
+      observer.disconnect();
+    });
     observer.observe(el);
     return () => observer.disconnect();
   }, [actionKeys]);

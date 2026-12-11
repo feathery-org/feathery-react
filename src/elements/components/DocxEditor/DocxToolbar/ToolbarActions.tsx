@@ -1,4 +1,4 @@
-import React, { forwardRef } from 'react';
+import React, { forwardRef, useCallback, useLayoutEffect, useRef } from 'react';
 import Menu from './Menu';
 import {
   ChevronDownIcon,
@@ -44,6 +44,9 @@ export interface ToolbarActionsProps {
   compact?: boolean;
 }
 
+// The More trigger (50px) plus the gap the tool row keeps before the actions
+const MORE_ROOM = 58;
+
 // Save / Download / Sign — pinned to the toolbar's right edge. The forwarded
 // ref is measured by useToolbarOverflow so the centered tool cluster gets
 // symmetric clearance on both sides.
@@ -69,10 +72,24 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
   ) {
     const terminalDisabled =
       !!terminalActionDisabled || !!terminalActionLoading;
+    const rowRef = useRef<HTMLDivElement | null>(null);
+    const setRef = useCallback(
+      (el: HTMLDivElement | null) => {
+        rowRef.current = el;
+        if (typeof ref === 'function') ref(el);
+        else if (ref) ref.current = el;
+      },
+      [ref]
+    );
+    // Start scrolled to the terminal action when the row overflows
+    useLayoutEffect(() => {
+      const el = rowRef.current;
+      if (el) el.scrollLeft = el.scrollWidth;
+    }, [terminalAction, compact]);
 
     return (
       <div
-        ref={ref}
+        ref={setRef}
         css={{
           position: 'absolute',
           right: EDGE_PAD,
@@ -81,10 +98,15 @@ const ToolbarActions = forwardRef<HTMLDivElement, ToolbarActionsProps>(
           display: 'flex',
           alignItems: 'center',
           paddingLeft: 8,
-          justifyContent: 'flex-end',
           gap: 8,
           background: '#fff',
-          zIndex: 1
+          zIndex: 1,
+          // Leave the More tools trigger room on phones; scroll the rest
+          maxWidth: `calc(100% - ${2 * EDGE_PAD + MORE_ROOM}px)`,
+          overflowX: 'auto',
+          scrollbarWidth: 'none',
+          '&::-webkit-scrollbar': { display: 'none' },
+          '& > *': { flexShrink: 0 }
         }}
       >
         {/* Always rendered, hidden while clean: this region's width feeds the

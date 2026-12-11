@@ -1,5 +1,4 @@
-import { fieldValues, initInfo, initState } from './init';
-import type { GenerateDocumentRef } from './featheryClient/integrationClient';
+import { initInfo, initState } from './init';
 import type {
   DocumentReviewAction,
   DocumentReviewTrigger
@@ -154,159 +153,16 @@ export function signsViaDocusign(action: Record<string, any>): boolean {
   );
 }
 
-// The template id a document entry names, or null for a non-template source.
-export const documentRefTemplateId = (
-  doc: GenerateDocumentRef
-): string | null => {
-  if (typeof doc === 'string') return doc;
-  // A kind-less object is a template, as on the backend.
-  const ref = doc as Record<string, any>;
-  return (ref.kind ?? 'template') === 'template'
-    ? ref.document_id ?? null
-    : null;
-};
+// Nobody named means the filler holds the only signing link
+export const fillerSigns = (signers: { filler?: boolean }[]) =>
+  !signers.length || signers.some((signer) => signer.filler);
 
-/** The signers generateEnvelopes sends, each flagged when the filler signs
- * it themselves. */
-export function envelopeSigners(action: Record<string, any>) {
-  const openInEditor = action.envelope_action === 'open_in_editor';
-  // The server resolves container eligibility before suppressing signers;
-  // mixed selections need them when falling back to the PDF overlay.
-  const isDraftView =
-    !openInEditor &&
-    (!!editorContainerId(action) || !!action.view_draft_container);
-  // The configured field names whoever signs inline, in the form. Nobody does
-  // on a DocuSign action - every recipient is mailed by DocuSign, and the
-  // per-role mappings are what name them - so the field is ignored there
-  // rather than quietly routing to it on top of the roles.
-  const configuredFiller = signsViaDocusign(action)
-    ? undefined
-    : fieldValues[action.envelope_signer_field_key];
-  const fillerEmail = isDraftView ? '' : configuredFiller?.toString() ?? '';
-  // One list: the configured per-role signers, plus the shared signer field
-  // for any document without a role. `filler` marks the entries the form
-  // filler signs themselves, which are opened inline rather than emailed —
-  // only those signing tokens come back.
-  const configured = isDraftView ? [] : action.envelope_signers ?? [];
-  // Whichever entries are the filler's own are flagged, so the backend
-  // opens those inline instead of emailing a link, and hands back only
-  // their signing token.
-  const isFiller = (email: string) =>
-    !!fillerEmail && email.toLowerCase() === fillerEmail.toLowerCase();
-  const roleSigners = configured
-    .map((entry: any) => {
-      // The action config only ever maps a field, and names the filler by
-      // matching the shared signer field; the logic-rule method supplies
-      // both the email and the flag outright.
-      const email =
-        (entry.email ?? fieldValues[entry.field_key])?.toString() ?? '';
-      return {
-        document_id: entry.document_id,
-        // Omitted rather than nulled: the backend's role_id rejects an
-        // explicit null, and leaving it off spreads the email across
-        // every role.
-        ...(entry.role_id ? { role_id: entry.role_id } : {}),
-        ...(entry.repeat_index !== undefined
-          ? { repeat_index: entry.repeat_index }
-          : {}),
-        email,
-        ...(entry.signer_id?.trim()
-          ? { signer_id: entry.signer_id.trim() }
-          : {}),
-        ...(entry.name ? { name: entry.name.toString() } : {}),
-        // Omitted rather than blanked, so an empty phone never stands in for
-        // the signer's mapped one.
-        ...(entry.phone ? { phone: entry.phone.toString() } : {}),
-        filler: entry.filler ?? isFiller(email),
-        ...(entry.excluded_documents?.length
-          ? { excluded_documents: entry.excluded_documents }
-          : {})
-      };
-    })
-    .filter((entry: any) => entry.email);
-  // Only a document whose roles actually resolved to someone opts out of the
-  // shared signer field. A mapping whose field came back empty routes to
-  // nobody, so the field covers every role there instead.
-  const roleDocumentIds = new Set(
-    roleSigners.map((entry: any) => entry.document_id)
-  );
-  const templateIds = (action.documents ?? [])
-    .map(documentRefTemplateId)
-    .filter((documentId: string | null): documentId is string => !!documentId);
-  return [
-    ...roleSigners,
-    ...templateIds
-      .filter((documentId: any) => !roleDocumentIds.has(documentId))
-      .map((documentId: any) => ({
-        document_id: documentId,
-        email: fillerEmail,
-        filler: true
-      }))
-  ].filter((entry: any) => entry.email);
-}
-
-/** The signers the DOCX editor sends for one document at finalize. */
-export function editorSignerEntries(
-  action: Record<string, any>,
-  documentId: string | undefined
-) {
-  // The field names whoever signs inline. Nobody does on DocuSign - it
-  // mails every recipient itself, from the role mappings - so routing to
-  // that field would reach someone never listed as a signer.
-  const signerKey = signsViaDocusign(action)
-    ? ''
-    : action.envelope_signer_field_key;
-  const fillerEmail = signerKey ? fieldValues[signerKey]?.toString() ?? '' : '';
-  // Per-role signers were held back at generation for the same reason, so
-  // they go up now, scoped to the document actually on screen. Without
-  // any, the shared signer field covers every role instead.
-  const roleSigners = (action.envelope_signers ?? [])
-    .filter((entry: any) => entry.document_id === documentId)
-    .map((entry: any) => {
-      const email =
-        (entry.email ?? fieldValues[entry.field_key])?.toString() ?? '';
-      return {
-        document_id: entry.document_id,
-        ...(entry.role_id ? { role_id: entry.role_id } : {}),
-        ...(entry.repeat_index !== undefined
-          ? { repeat_index: entry.repeat_index }
-          : {}),
-        email,
-        ...(entry.signer_id?.trim()
-          ? { signer_id: entry.signer_id.trim() }
-          : {}),
-        ...(entry.name ? { name: entry.name } : {}),
-        ...(entry.phone ? { phone: entry.phone.toString() } : {}),
-        // Flagged entries are the ones this filler opens and signs
-        // inline.
-        filler:
-          entry.filler ??
-          (!!fillerEmail && email.toLowerCase() === fillerEmail.toLowerCase())
-      };
-    });
-  return (
-    roleSigners.length || !documentId
-      ? roleSigners
-      : // role_id left off rather than nulled - the backend rejects an
-        // explicit null, and omitting it covers every role.
-        [
-          {
-            document_id: documentId,
-            email: fillerEmail,
-            filler: true
-          }
-        ]
-  ).filter((entry: any) => entry.email);
-}
-
-/** "Sign" when pressing opens the filler's own Feathery eSign page: they're a
- * signer, or nobody is named so the link holder signs. */
+// Feathery eSign opens the filler's own signing page rather than sending
 export const signButtonLabel = (
   action: Record<string, any>,
-  signers: { filler?: boolean }[] = envelopeSigners(action)
+  fillerSigns: boolean
 ) =>
-  action.sign_method !== 'docusign' &&
-  (!signers.length || signers.some((signer) => signer.filler))
+  action.sign_method !== 'docusign' && fillerSigns
     ? 'Sign'
     : 'Send for signature';
 
