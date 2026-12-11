@@ -75,6 +75,31 @@ const uploadFieldIdByKey = (steps: any, fieldKey: string): string | null => {
   return null;
 };
 
+const resolveEditorContainer = (
+  steps: any,
+  ref: string
+): { id: string; enabled: boolean } | null => {
+  let byKey: { id: string; enabled: boolean } | null = null;
+  for (const step of Object.values(steps ?? {}) as any[]) {
+    for (const container of step?.subgrids ?? []) {
+      if (!container?.id) continue;
+      if (container.id === ref) {
+        return {
+          id: container.id,
+          enabled: !!container?.properties?.document_editor
+        };
+      }
+      if (!byKey && container.key === ref) {
+        byKey = {
+          id: container.id,
+          enabled: !!container?.properties?.document_editor
+        };
+      }
+    }
+  }
+  return byKey;
+};
+
 /** Whether any step of the form holds a document editor container, the current step or not. */
 const formHasDocumentElement = (steps: any): boolean =>
   (Object.values(steps ?? {}) as any[]).some((step) =>
@@ -425,6 +450,7 @@ export const getFormContext = (formUuid: string) => {
       documentIds: documentSources,
       signers,
       envelopeAction,
+      editorContainer,
       signMethod,
       draft,
       toolbarActions,
@@ -488,6 +514,13 @@ export const getFormContext = (formUuid: string) => {
         excludedDocuments?: (number | string)[];
       }[];
       envelopeAction?: 'sign' | 'fill' | 'download' | 'save' | 'open_in_editor';
+      // Document Editor container element to open the generated document(s) in
+      // instead of the overlay review modal. Accepts the container's ID (key
+      // shown in the builder) or internal UUID. Requires Document Editor to be
+      // enabled on that container, and defaults envelopeAction to
+      // 'open_in_editor' when omitted. If the server falls back to 'overlay'
+      // (e.g. PDF or mixed document types), the review modal opens instead.
+      editorContainer?: string;
       signMethod?: 'feathery' | 'docusign';
       // Create a DocuSign draft without opening the editor or emailing signers.
       // Requires signMethod 'docusign'; envelopeAction defaults to 'sign'.
@@ -496,10 +529,9 @@ export const getFormContext = (formUuid: string) => {
       // toolbar offers. 'draft' is DocuSign-only (it finalizes as a sign with
       // draft=true); 'print' shows only in the overlay review screen.
       toolbarActions?: ('sign' | 'download' | 'save' | 'draft' | 'print')[];
-      // Only for envelopeAction 'open_in_editor': true locks the PDF fields in
-      // the review viewer, like the Generate Documents action's editor "Read
-      // only" setting. Has no effect on docx or pptx documents. Defaults to
-      // false.
+      // Only for envelopeAction 'open_in_editor': true locks fields/editing in
+      // the review viewer or Document Editor container, like the Generate
+      // Documents action's editor "Read only" setting. Defaults to false.
       readOnly?: boolean;
       // Only for envelopeAction 'open_in_editor': false keeps the editor open
       // after a toolbar action, and the flow continues once the filler closes
@@ -556,6 +588,56 @@ export const getFormContext = (formUuid: string) => {
       // The data hub entry the generated files are filed in.
       hubAssociation?: HubAssociation;
     }) => {
+      let resolvedEditorContainerId: string | undefined;
+      if (editorContainer !== undefined) {
+        const trimmed =
+          typeof editorContainer === 'string' ? editorContainer.trim() : '';
+        if (!trimmed) {
+          return Promise.reject(
+            new Error(
+              'generateDocuments: editorContainer must be a non-empty container id'
+            )
+          );
+        }
+        if (draft) {
+          return Promise.reject(
+            new Error(
+              'generateDocuments: draft cannot combine with editorContainer'
+            )
+          );
+        }
+        if (envelopeAction && envelopeAction !== 'open_in_editor') {
+          return Promise.reject(
+            new Error(
+              "generateDocuments: editorContainer requires envelopeAction 'open_in_editor' (or omitted)"
+            )
+          );
+        }
+        if (!formState.generateEnvelopeFlow) {
+          return Promise.reject(
+            new Error(
+              'generateDocuments: editorContainer requires a mounted <Form />.'
+            )
+          );
+        }
+        const container = resolveEditorContainer(formState.steps, trimmed);
+        if (!container) {
+          return Promise.reject(
+            new Error(
+              `generateDocuments: no container found with id '${trimmed}'`
+            )
+          );
+        }
+        if (!container.enabled) {
+          return Promise.reject(
+            new Error(
+              `generateDocuments: container '${trimmed}' does not have Document Editor enabled`
+            )
+          );
+        }
+        resolvedEditorContainerId = container.id;
+        envelopeAction = 'open_in_editor';
+      }
       if (ccRecipients !== undefined && signMethod !== 'docusign') {
         return Promise.reject(
           new Error(
@@ -706,6 +788,7 @@ export const getFormContext = (formUuid: string) => {
         !!signMethod ||
         !!signers?.length ||
         !!envelopeAction ||
+        !!resolvedEditorContainerId ||
         !!toolbarActions?.length ||
         !!repeatable ||
         !!mergeGroups?.length ||
@@ -759,6 +842,22 @@ export const getFormContext = (formUuid: string) => {
         // Legacy merge-all and selective groups are mutually exclusive.
         return Promise.reject(
           new Error('generateDocuments: mergeGroups cannot combine with merge')
+        );
+      }
+      if (
+        resolvedEditorContainerId &&
+        (mergeGroups?.length ||
+          documentIds.some(
+            (doc) =>
+              typeof doc !== 'string' &&
+              doc.kind === 'template' &&
+              doc.repeat_start !== undefined
+          ))
+      ) {
+        return Promise.reject(
+          new Error(
+            'generateDocuments: editorContainer cannot combine with mergeGroups or repeat_start'
+          )
         );
       }
       // A packet call with no signing inputs means fill, not the flow's
@@ -833,14 +932,18 @@ export const getFormContext = (formUuid: string) => {
       // Documents action uses, so route through the <Form />-registered flow
       // when any are requested. Otherwise keep the simple, backward-compatible
       // client path (template fill / merge / download).
-      if (formState.generateEnvelopeFlow && usesRichOptions) {
+      const generateEnvelopeFlow = formState.generateEnvelopeFlow;
+      if (generateEnvelopeFlow && usesRichOptions) {
         return flushFields().then(() =>
-          formState.generateEnvelopeFlow!({
+          generateEnvelopeFlow({
             type: 'open_fuser_envelopes',
             documents: documentIds,
             // The flow has no separate download flag; it's an envelope action,
             // unless the call already asks to sign (see resolvedEnvelopeAction).
             envelope_action: resolvedEnvelopeAction,
+            ...(resolvedEditorContainerId
+              ? { editor_mode: resolvedEditorContainerId }
+              : {}),
             sign_method: signMethod,
             ...(draft !== undefined ? { draft } : {}),
             // Omitted rather than nulled: the backend's role_id rejects an
@@ -954,6 +1057,305 @@ export const getFormContext = (formUuid: string) => {
           hubAssociation
         })
       );
+    },
+    openDocumentEditor: ({
+      editorContainer,
+      envelopes,
+      envelopeIds,
+      documentIds,
+      toolbarActions,
+      readOnly,
+      closeOnAction,
+      signMethod,
+      signers,
+      emailSubject,
+      emailBlurb,
+      notification,
+      smsAuthentication,
+      ccRecipients,
+      customFields,
+      merge,
+      mergedFileName,
+      zipName,
+      saveDocumentFieldKey,
+      redirect,
+      hubAssociation
+    }: {
+      // Document Editor container key/UUID, 'overlay', or omitted (defaults to
+      // 'overlay').
+      editorContainer?: string;
+      // Existing envelope object(s) (e.g. from feathery.generateDocuments()).
+      envelopes?:
+        | {
+            id: string;
+            file?: string | null;
+            editor_file?: string | null;
+            document?: string | null;
+            key?: string;
+            type?: string;
+            signed?: boolean;
+            sent?: boolean;
+            sent_via?: 'feathery' | 'docusign' | null;
+          }
+        | {
+            id: string;
+            file?: string | null;
+            editor_file?: string | null;
+            document?: string | null;
+            key?: string;
+            type?: string;
+            signed?: boolean;
+            sent?: boolean;
+            sent_via?: 'feathery' | 'docusign' | null;
+          }[];
+      // Existing envelope UUID(s) to hydrate and open.
+      envelopeIds?: string | string[];
+      // Template UUID(s) whose latest generated envelope should be opened.
+      documentIds?: string | string[];
+      toolbarActions?: ('sign' | 'download' | 'save' | 'draft' | 'print')[];
+      readOnly?: boolean;
+      closeOnAction?: boolean;
+      signMethod?: 'feathery' | 'docusign';
+      signers?: {
+        documentId?: string;
+        roleId?: string;
+        repeatIndex?: number;
+        signerId?: string;
+        email: string;
+        name?: string;
+        phone?: string;
+        filler?: boolean;
+        excludedDocuments?: (number | string)[];
+      }[];
+      emailSubject?: string;
+      emailBlurb?: string;
+      notification?: DocusignNotification;
+      smsAuthentication?: boolean;
+      ccRecipients?: (
+        | string
+        | {
+            email: string;
+            name?: string;
+            excludedDocuments?: number[];
+          }
+      )[];
+      customFields?: Record<
+        string,
+        string | { listItems: string[]; value?: string }
+      >;
+      merge?: boolean;
+      mergedFileName?: string;
+      zipName?: string;
+      saveDocumentFieldKey?: string;
+      redirect?: boolean;
+      hubAssociation?: HubAssociation;
+    }) => {
+      const openDocumentEditorFlow = formState.openDocumentEditorFlow;
+      if (!openDocumentEditorFlow) {
+        return Promise.reject(
+          new Error('openDocumentEditor: requires a mounted <Form />.')
+        );
+      }
+
+      const sourceCount = [
+        envelopes !== undefined,
+        envelopeIds !== undefined,
+        documentIds !== undefined
+      ].filter(Boolean).length;
+      if (sourceCount === 0) {
+        return Promise.reject(
+          new Error(
+            'openDocumentEditor: provide envelopes, envelopeIds, or documentIds'
+          )
+        );
+      }
+      if (sourceCount > 1) {
+        return Promise.reject(
+          new Error(
+            'openDocumentEditor: pass only one of envelopes, envelopeIds, or documentIds'
+          )
+        );
+      }
+
+      const normalizedEnvelopes =
+        envelopes !== undefined
+          ? (Array.isArray(envelopes) ? envelopes : [envelopes]).filter(Boolean)
+          : undefined;
+      if (
+        normalizedEnvelopes !== undefined &&
+        (!normalizedEnvelopes.length ||
+          normalizedEnvelopes.some(
+            (env) => typeof env?.id !== 'string' || !env.id.trim()
+          ))
+      ) {
+        return Promise.reject(
+          new Error(
+            'openDocumentEditor: envelopes must contain envelope objects with a non-empty id'
+          )
+        );
+      }
+
+      const normalizedEnvelopeIds =
+        envelopeIds !== undefined
+          ? (Array.isArray(envelopeIds) ? envelopeIds : [envelopeIds]).map(
+              (id) => (typeof id === 'string' ? id.trim() : '')
+            )
+          : undefined;
+      if (
+        normalizedEnvelopeIds !== undefined &&
+        (!normalizedEnvelopeIds.length ||
+          normalizedEnvelopeIds.some((id) => !id))
+      ) {
+        return Promise.reject(
+          new Error(
+            'openDocumentEditor: envelopeIds must be non-empty envelope id strings'
+          )
+        );
+      }
+
+      const normalizedDocumentIds =
+        documentIds !== undefined
+          ? (Array.isArray(documentIds) ? documentIds : [documentIds]).map(
+              (id) => (typeof id === 'string' ? id.trim() : '')
+            )
+          : undefined;
+      if (
+        normalizedDocumentIds !== undefined &&
+        (!normalizedDocumentIds.length ||
+          normalizedDocumentIds.some((id) => !id))
+      ) {
+        return Promise.reject(
+          new Error(
+            'openDocumentEditor: documentIds must be non-empty template document id strings'
+          )
+        );
+      }
+
+      let resolvedEditorMode = 'overlay';
+      if (editorContainer !== undefined) {
+        const trimmed =
+          typeof editorContainer === 'string' ? editorContainer.trim() : '';
+        if (!trimmed) {
+          return Promise.reject(
+            new Error(
+              'openDocumentEditor: editorContainer must be a non-empty container id'
+            )
+          );
+        }
+        if (trimmed !== 'overlay') {
+          const container = resolveEditorContainer(formState.steps, trimmed);
+          if (!container) {
+            return Promise.reject(
+              new Error(
+                `openDocumentEditor: no container found with id '${trimmed}'`
+              )
+            );
+          }
+          if (!container.enabled) {
+            return Promise.reject(
+              new Error(
+                `openDocumentEditor: container '${trimmed}' does not have Document Editor enabled`
+              )
+            );
+          }
+          resolvedEditorMode = container.id;
+        }
+      }
+
+      if (ccRecipients !== undefined && signMethod !== 'docusign') {
+        return Promise.reject(
+          new Error(
+            "openDocumentEditor: ccRecipients require signMethod 'docusign'"
+          )
+        );
+      }
+      if (smsAuthentication !== undefined && signMethod !== 'docusign') {
+        return Promise.reject(
+          new Error(
+            "openDocumentEditor: smsAuthentication requires signMethod 'docusign'"
+          )
+        );
+      }
+      if (customFields !== undefined && signMethod !== 'docusign') {
+        return Promise.reject(
+          new Error(
+            "openDocumentEditor: customFields require signMethod 'docusign'"
+          )
+        );
+      }
+      const ccCopies = ccRecipients?.map((entry) =>
+        typeof entry === 'string'
+          ? entry
+          : {
+              email: entry.email,
+              ...(entry.name ? { name: entry.name } : {}),
+              ...(entry.excludedDocuments !== undefined
+                ? { excluded_documents: entry.excludedDocuments }
+                : {})
+            }
+      );
+
+      return openDocumentEditorFlow({
+        envelopes: normalizedEnvelopes,
+        envelopeIds: normalizedEnvelopeIds,
+        documentIds: normalizedDocumentIds,
+        action: {
+          type: 'open_fuser_envelopes',
+          documents: normalizedDocumentIds ?? [],
+          envelope_action: 'open_in_editor',
+          editor_mode: resolvedEditorMode,
+          sign_method: signMethod,
+          envelope_signers: signers?.map(
+            ({
+              documentId,
+              roleId,
+              repeatIndex,
+              signerId,
+              email,
+              name,
+              phone,
+              filler,
+              excludedDocuments
+            }) => ({
+              document_id: documentId,
+              ...(roleId ? { role_id: roleId } : {}),
+              ...(repeatIndex !== undefined
+                ? { repeat_index: repeatIndex }
+                : {}),
+              email,
+              ...(signerId?.trim() ? { signer_id: signerId.trim() } : {}),
+              ...(name ? { name } : {}),
+              ...(phone ? { phone } : {}),
+              filler: !!filler,
+              ...(excludedDocuments?.length
+                ? { excluded_documents: excludedDocuments }
+                : {})
+            })
+          ),
+          editor_toolbar_actions: toolbarActions,
+          ...(readOnly !== undefined
+            ? { editor_read_only: readOnly === true }
+            : {}),
+          ...(closeOnAction !== undefined
+            ? { editor_close_on_action: closeOnAction }
+            : {}),
+          email_subject: emailSubject,
+          email_blurb: emailBlurb,
+          notification,
+          ...(smsAuthentication !== undefined
+            ? { sms_authentication: smsAuthentication }
+            : {}),
+          cc_recipients: ccCopies,
+          custom_fields: customFields,
+          merge_docs: merge,
+          merged_file_name: mergedFileName,
+          envelope_zip_name: zipName,
+          save_document_field_key: saveDocumentFieldKey,
+          redirect,
+          hub_association: hubAssociation,
+          run_async: true
+        }
+      });
     },
     getQuikForms: (props: { dealerNames: string[] }) =>
       formState.client.getQuikForms(props),

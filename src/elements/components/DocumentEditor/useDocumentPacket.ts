@@ -33,8 +33,15 @@ export function useDocumentPacket({
     | boolean
     | ((envelope: EditorEnvelope | null, next: EditorEnvelope) => boolean);
 }) {
+  const initialPacket = pendingPacket(containerId);
   const [tabs, setTabs] = useState(() =>
-    packetTabs(pendingPacket(containerId) ?? { documents })
+    packetTabs(initialPacket ?? { documents })
+  );
+  const [packetAction, setPacketAction] = useState<
+    Record<string, any> | undefined
+  >(() => initialPacket?.action);
+  const [packetFormKey, setPacketFormKey] = useState<string | undefined>(
+    () => initialPacket?.formKey
   );
   const [activeId, setActiveId] = useState<string | undefined>(tabs[0]?.id);
   const [envelope, updateEnvelope] = useState<EditorEnvelope | null>(
@@ -185,6 +192,8 @@ export function useDocumentPacket({
         );
         const value = await resolveTab(nextTabs[0]);
         if (sequence !== generation.current) return;
+        setPacketAction(detail.action);
+        setPacketFormKey(detail.formKey);
         setTabs(nextTabs);
         open(nextTabs[0], value);
         setOperationError(null);
@@ -305,6 +314,8 @@ export function useDocumentPacket({
     selectTab,
     updateTabEnvelope,
     resolveEnvelopes,
-    resolveTabEnvelope: resolveTab
+    resolveTabEnvelope: resolveTab,
+    packetAction,
+    packetFormKey
   };
 }
