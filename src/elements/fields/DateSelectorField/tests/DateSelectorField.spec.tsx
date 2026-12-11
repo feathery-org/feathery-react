@@ -793,7 +793,9 @@ describe('DateSelectorField', () => {
 
       await user.click(document.body);
       await waitFor(() => {
-        expect(onComplete).toHaveBeenLastCalledWith('2024-01-15');
+        expect(onComplete).toHaveBeenLastCalledWith('2024-01-15', {
+          isEdited: true
+        });
       });
     });
 
@@ -819,7 +821,9 @@ describe('DateSelectorField', () => {
 
       await user.click(document.body);
       await waitFor(() => {
-        expect(onComplete).toHaveBeenLastCalledWith('2025-02-28');
+        expect(onComplete).toHaveBeenLastCalledWith('2025-02-28', {
+          isEdited: true
+        });
       });
     });
 
@@ -842,7 +846,9 @@ describe('DateSelectorField', () => {
       await user.click(await getDatePickerInput());
       await user.keyboard('{Enter}');
       await waitFor(() => {
-        expect(onComplete).toHaveBeenLastCalledWith('2025-02-28');
+        expect(onComplete).toHaveBeenLastCalledWith('2025-02-28', {
+          isEdited: true
+        });
       });
     });
 
@@ -863,7 +869,9 @@ describe('DateSelectorField', () => {
       expect(getMonthSelect().value).toBe('2');
       await user.click(document.body);
       await waitFor(() => {
-        expect(onComplete).toHaveBeenLastCalledWith('2024-02-29');
+        expect(onComplete).toHaveBeenLastCalledWith('2024-02-29', {
+          isEdited: false
+        });
       });
     });
 
@@ -890,7 +898,9 @@ describe('DateSelectorField', () => {
 
       await user.click(document.body);
       await waitFor(() => {
-        expect(onComplete).toHaveBeenLastCalledWith('2024-03-29');
+        expect(onComplete).toHaveBeenLastCalledWith('2024-03-29', {
+          isEdited: false
+        });
       });
     });
 
@@ -913,7 +923,9 @@ describe('DateSelectorField', () => {
       expect(getMonthSelect().value).toBe('6');
       await user.click(document.body);
       await waitFor(() => {
-        expect(onComplete).toHaveBeenLastCalledWith('2025-05-15');
+        expect(onComplete).toHaveBeenLastCalledWith('2025-05-15', {
+          isEdited: false
+        });
       });
     });
 
@@ -937,7 +949,9 @@ describe('DateSelectorField', () => {
 
       await user.click(document.body);
       await waitFor(() => {
-        expect(onComplete).toHaveBeenLastCalledWith('2026-01-15');
+        expect(onComplete).toHaveBeenLastCalledWith('2026-01-15', {
+          isEdited: false
+        });
       });
     });
 
@@ -970,7 +984,9 @@ describe('DateSelectorField', () => {
       });
       await user.click(document.body);
       await waitFor(() => {
-        expect(onComplete).toHaveBeenLastCalledWith('2024-01-15');
+        expect(onComplete).toHaveBeenLastCalledWith('2024-01-15', {
+          isEdited: true
+        });
       });
     });
 
@@ -990,7 +1006,9 @@ describe('DateSelectorField', () => {
 
       await user.click(document.body);
       await waitFor(() => {
-        expect(onComplete).toHaveBeenLastCalledWith('2024-01-20');
+        expect(onComplete).toHaveBeenLastCalledWith('2024-01-20', {
+          isEdited: false
+        });
       });
     });
 
@@ -1013,7 +1031,9 @@ describe('DateSelectorField', () => {
       });
       await user.click(document.body);
       await waitFor(() => {
-        expect(onComplete).toHaveBeenLastCalledWith('2025-01-06');
+        expect(onComplete).toHaveBeenLastCalledWith('2025-01-06', {
+          isEdited: true
+        });
       });
     });
 
@@ -1033,7 +1053,9 @@ describe('DateSelectorField', () => {
 
       await user.click(document.body);
       await waitFor(() => {
-        expect(onComplete).toHaveBeenLastCalledWith('2026-01-15');
+        expect(onComplete).toHaveBeenLastCalledWith('2026-01-15', {
+          isEdited: false
+        });
       });
     });
 
@@ -1052,7 +1074,9 @@ describe('DateSelectorField', () => {
 
       await user.click(document.body);
       await waitFor(() => {
-        expect(onComplete).toHaveBeenLastCalledWith('2024-12-20');
+        expect(onComplete).toHaveBeenLastCalledWith('2024-12-20', {
+          isEdited: false
+        });
       });
     });
 
@@ -1069,7 +1093,9 @@ describe('DateSelectorField', () => {
       expect(getSelectedDay()).toBeNull();
       await user.click(document.body);
       await waitFor(() => {
-        expect(onComplete).toHaveBeenLastCalledWith('');
+        expect(onComplete).toHaveBeenLastCalledWith('', {
+          isEdited: false
+        });
       });
     });
   });
