@@ -1962,9 +1962,9 @@ function renderChartMarks(
     }
     sections.push(current);
 
-    const numericSections = sections.slice(0, 3);
-    const parsed = numericSections.map((section) => {
+    const parsed = sections.slice(0, 3).map((section) => {
       const conditions: Array<{ op: string; threshold: number }> = [];
+      let isTextSection = false;
       for (let i = 0; i < section.length; i++) {
         const ch = section[i];
         if (ch === '\\' && i + 1 < section.length) {
@@ -1989,11 +1989,26 @@ function renderChartMarks(
               conditions.push({ op: match[1], threshold: Number(match[2]) });
             }
             i = end;
+            continue;
           }
         }
+        if (ch === '@') {
+          isTextSection = true;
+        }
       }
-      return { section, conditions };
+      return { section, conditions, isTextSection };
     });
+
+    // Exclude a trailing text section (containing unquoted/unescaped `@`)
+    // such as `0.0%;@` so it is not counted as a negative or zero numeric section.
+    if (
+      parsed.length > 0 &&
+      parsed[parsed.length - 1].isTextSection &&
+      parsed[parsed.length - 1].conditions.length === 0
+    ) {
+      parsed.pop();
+    }
+    if (parsed.length === 0) return undefined;
 
     const matchesCond = (op: string, threshold: number): boolean => {
       switch (op) {
@@ -2025,13 +2040,13 @@ function renderChartMarks(
       return fallback?.section;
     }
 
-    if (numericSections.length === 1) return numericSections[0];
-    if (numericSections.length === 2) {
-      return value < 0 ? numericSections[1] : numericSections[0];
+    if (parsed.length === 1) return parsed[0].section;
+    if (parsed.length === 2) {
+      return value < 0 ? parsed[1].section : parsed[0].section;
     }
-    if (value > 0) return numericSections[0];
-    if (value < 0) return numericSections[1];
-    return numericSections[2];
+    if (value > 0) return parsed[0].section;
+    if (value < 0) return parsed[1].section;
+    return parsed[2].section;
   };
 
   const formatChartNum = (value: number, format?: string): string => {
