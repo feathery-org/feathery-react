@@ -30,7 +30,7 @@ import {
   usePptxEditorStore
 } from '../state/PptxEditorContext';
 import { snapMove, type Guide } from './snap';
-import { readBodyProps } from '../core/model/textLayout';
+import { resolveBodyProps } from '../core/model/resolve';
 import { selectedTextRanges } from './textSelection';
 import type { EditorCommand, TableEditOperation } from '../engine';
 import { canUngroup } from '../core/model/groups';
@@ -548,6 +548,69 @@ export function fitSlideZoom(
   );
 }
 
+export interface PasteboardMargins {
+  leftRatio: number;
+  rightRatio: number;
+  topRatio: number;
+  bottomRatio: number;
+  hasOffSlide: boolean;
+}
+
+/**
+ * Compute extra pasteboard space needed around [0, slideW] x [0, slideH] so
+ * off-slide scratchpad shapes (notes, callouts, parked tables) stay visible
+ * and scrollable around the slide canvas, matching PowerPoint / Google Slides.
+ */
+export function computePasteboardMargins(
+  slide: Deck['slides'][number] | undefined,
+  slideSize: { cx: number; cy: number } | undefined
+): PasteboardMargins {
+  if (!slide || !slideSize || slideSize.cx <= 0 || slideSize.cy <= 0) {
+    return {
+      leftRatio: 0,
+      rightRatio: 0,
+      topRatio: 0,
+      bottomRatio: 0,
+      hasOffSlide: false
+    };
+  }
+  const { cx: slideW, cy: slideH } = slideSize;
+  let minX = 0;
+  let minY = 0;
+  let maxX = slideW;
+  let maxY = slideH;
+  for (const shape of slide.shapes) {
+    const xf = shape.xfrm;
+    if (!xf) continue;
+    minX = Math.min(minX, xf.x);
+    minY = Math.min(minY, xf.y);
+    maxX = Math.max(maxX, xf.x + xf.cx);
+    maxY = Math.max(maxY, xf.y + xf.cy);
+  }
+  const rawLeft = Math.max(0, -minX / slideW);
+  const rawRight = Math.max(0, (maxX - slideW) / slideW);
+  const rawTop = Math.max(0, -minY / slideH);
+  const rawBottom = Math.max(0, (maxY - slideH) / slideH);
+  // Ignore tiny ~2% edge bleeds from full-bleed decorative shapes.
+  const BLEED_THRESHOLD = 0.02;
+  const BREATHING = 0.06;
+  const MAX_RATIO = 2.5;
+  const pad = (raw: number) =>
+    raw > BLEED_THRESHOLD ? Math.min(MAX_RATIO, raw + BREATHING) : 0;
+  const leftRatio = pad(rawLeft);
+  const rightRatio = pad(rawRight);
+  const topRatio = pad(rawTop);
+  const bottomRatio = pad(rawBottom);
+  return {
+    leftRatio,
+    rightRatio,
+    topRatio,
+    bottomRatio,
+    hasOffSlide:
+      leftRatio > 0 || rightRatio > 0 || topRatio > 0 || bottomRatio > 0
+  };
+}
+
 export function SvgSlide({
   readOnly = false,
   zoom = 100,
@@ -748,6 +811,21 @@ export function SvgSlide({
     setCropPreview(cropShape ? readPictureCrop(cropShape) : null);
   }, [cropShape, pictureCropModeId, rev]);
 
+  // Hide the underlying SVG picture while the interactive crop overlay is
+  // active so the uncropped 30% ghost and clipped preview never double-render
+  // on top of the stale SVG element during edge drags.
+  useEffect(() => {
+    if (!cropShape) return;
+    const gEl = svgHostRef.current?.querySelector(
+      `[data-shape-id="${cropShape.id}"]`
+    ) as SVGGElement | null;
+    if (!gEl) return;
+    gEl.style.visibility = 'hidden';
+    return () => {
+      gEl.style.visibility = '';
+    };
+  }, [cropShape, renderRev, structureRev]);
+
   // Render the SVG before measuring shapes. Revisions on the same slide reconcile
   // into the mounted tree; only loading another deck/slide swaps the root.
   useLayoutEffect(() => {
@@ -773,6 +851,10 @@ export function SvgSlide({
       host.replaceChildren(svg);
       mountedSlideRef.current = { deck, slide, svg };
     }
+    // Keep the stage SVG unclipped so off-slide scratchpad shapes remain
+    // visible and interactive on the pasteboard while thumbnails/exports
+    // (which call renderSlideSvg directly) stay clipped to slide bounds.
+    svg.style.overflow = 'visible';
     store.setSvgRoot(svg);
   }, [deck, slide, structureRev, renderRev]);
 
@@ -876,7 +958,7 @@ export function SvgSlide({
       setEditingId(null);
       return;
     }
-    const body = readBodyProps(editShape.text?.node);
+    const body = resolveBodyProps(deck, slide, editShape);
     const fontScale =
       body.autofit?.type === 'normal'
         ? Math.max(0.01, (body.autofit.fontScalePct ?? 100) / 100)
@@ -1472,9 +1554,32 @@ export function SvgSlide({
         const dxPct = (localDx / Math.max(1, g.startBox.width)) * 100;
         const dyPct = (localDy / Math.max(1, g.startBox.height)) * 100;
         const next = deepClone(start);
-        const clamp = (value: number, max: number) =>
-          Math.max(0, Math.min(max, value));
+        const clampRange = (value: number, min: number, max: number) =>
+          Math.max(min, Math.min(max, value));
+        const clampPan = (
+          value: number,
+          startEdge: number,
+          oppositeStartEdge: number,
+          totalCrop: number
+        ) => {
+          if (totalCrop >= 0 && startEdge >= 0 && oppositeStartEdge >= 0) {
+            return clampRange(value, 0, totalCrop);
+          }
+          // Signed / negative out-crop: preserve totalCrop = left + right and keep
+          // the image overlapping the frame without snapping existing padding.
+          return clampRange(
+            value,
+            Math.min(startEdge, totalCrop - 99),
+            Math.max(startEdge, 99)
+          );
+        };
         if (g.cropMove) {
+          const startHorizUncropped =
+            Math.abs(start.cropPct.left) < 0.01 &&
+            Math.abs(start.cropPct.right) < 0.01;
+          const startVertUncropped =
+            Math.abs(start.cropPct.top) < 0.01 &&
+            Math.abs(start.cropPct.bottom) < 0.01;
           let horizontalCrop = start.cropPct.left + start.cropPct.right;
           let verticalCrop = start.cropPct.top + start.cropPct.bottom;
           let baseLeft = start.cropPct.left;
@@ -1485,12 +1590,12 @@ export function SvgSlide({
           // mathematically clamped to zero. Create a modest centered crop on
           // the first drag and shrink the frame by the same amount. Keeping
           // frameSize / visibleSource constant crops the image without zooming.
-          if (horizontalCrop < 0.01 && Math.abs(dxPct) > 0.1) {
+          if (startHorizUncropped && Math.abs(dxPct) > 0.1) {
             horizontalCrop = 12;
             baseLeft = 6;
             createdHorizontalCrop = true;
           }
-          if (verticalCrop < 0.01 && Math.abs(dyPct) > 0.1) {
+          if (startVertUncropped && Math.abs(dyPct) > 0.1) {
             verticalCrop = 12;
             baseTop = 6;
             createdVerticalCrop = true;
@@ -1514,22 +1619,26 @@ export function SvgSlide({
               width: Math.max(8, cx * scale),
               height: Math.max(8, cy * scale)
             });
-          } else if (
-            start.cropPct.left + start.cropPct.right < 0.01 ||
-            start.cropPct.top + start.cropPct.bottom < 0.01
-          ) {
+          } else if (startHorizUncropped || startVertUncropped) {
             // Returning to the gesture origin must also discard an automatically
             // created frame crop from an earlier mousemove in this gesture.
             g.targets[0].pending = undefined;
             setBox(g.startBox);
           }
           // Drag the source image beneath a fixed crop frame, like PowerPoint.
-          next.cropPct.left = clamp(
+          next.cropPct.left = clampPan(
             baseLeft - dxPct * visibleW,
+            createdHorizontalCrop ? baseLeft : start.cropPct.left,
+            createdHorizontalCrop ? baseLeft : start.cropPct.right,
             horizontalCrop
           );
           next.cropPct.right = horizontalCrop - next.cropPct.left;
-          next.cropPct.top = clamp(baseTop - dyPct * visibleH, verticalCrop);
+          next.cropPct.top = clampPan(
+            baseTop - dyPct * visibleH,
+            createdVerticalCrop ? baseTop : start.cropPct.top,
+            createdVerticalCrop ? baseTop : start.cropPct.bottom,
+            verticalCrop
+          );
           next.cropPct.bottom = verticalCrop - next.cropPct.top;
         } else {
           const d = g.dir!;
@@ -1550,8 +1659,9 @@ export function SvgSlide({
               start.cropPct.left +
                 Math.max(0, 1 - MIN_EMU / s.cx) * visibleW * 100
             );
-            next.cropPct.left = clamp(
+            next.cropPct.left = clampRange(
               start.cropPct.left + (localDx / scale / s.cx) * visibleW * 100,
+              Math.min(0, start.cropPct.left),
               maxLeft
             );
             const effective =
@@ -1566,8 +1676,9 @@ export function SvgSlide({
               start.cropPct.right +
                 Math.max(0, 1 - MIN_EMU / s.cx) * visibleW * 100
             );
-            next.cropPct.right = clamp(
+            next.cropPct.right = clampRange(
               start.cropPct.right - (localDx / scale / s.cx) * visibleW * 100,
+              Math.min(0, start.cropPct.right),
               maxRight
             );
             const effective =
@@ -1581,8 +1692,9 @@ export function SvgSlide({
               start.cropPct.top +
                 Math.max(0, 1 - MIN_EMU / s.cy) * visibleH * 100
             );
-            next.cropPct.top = clamp(
+            next.cropPct.top = clampRange(
               start.cropPct.top + (localDy / scale / s.cy) * visibleH * 100,
+              Math.min(0, start.cropPct.top),
               maxTop
             );
             const effective =
@@ -1596,8 +1708,9 @@ export function SvgSlide({
               start.cropPct.bottom +
                 Math.max(0, 1 - MIN_EMU / s.cy) * visibleH * 100
             );
-            next.cropPct.bottom = clamp(
+            next.cropPct.bottom = clampRange(
               start.cropPct.bottom - (localDy / scale / s.cy) * visibleH * 100,
+              Math.min(0, start.cropPct.bottom),
               maxBottom
             );
             const effective =
@@ -1624,7 +1737,8 @@ export function SvgSlide({
         setCropPreview(next);
         const image = g.targets[0].gEl?.querySelector('image');
         if (image) {
-          const { cx, cy } = g.targets[0].startGeom;
+          const geom = g.targets[0].pending ?? g.targets[0].startGeom;
+          const { cx, cy } = geom;
           const left = next.cropPct.left / 100;
           const top = next.cropPct.top / 100;
           const right = next.cropPct.right / 100;
@@ -2012,7 +2126,7 @@ export function SvgSlide({
         return;
       }
       e.preventDefault();
-      select(anyShapeId);
+      if (!selectedIds.includes(anyShapeId)) select(anyShapeId);
       setShapeMenu({
         x: localX(hostRect),
         y: localY(hostRect),
@@ -2345,6 +2459,34 @@ export function SvgSlide({
       </div>
     );
 
+  const pasteboard = computePasteboardMargins(slide, slideSize);
+  const aspectRatio =
+    slideSize && slideSize.cx > 0 ? slideSize.cy / slideSize.cx : 0.75;
+  const frameStyle: React.CSSProperties = {
+    ...styles.frame,
+    width: `${zoom}%`,
+    ...(pasteboard.hasOffSlide
+      ? {
+          marginLeft:
+            pasteboard.leftRatio > 0
+              ? `${+(pasteboard.leftRatio * zoom).toFixed(2)}%`
+              : 'auto',
+          marginRight:
+            pasteboard.rightRatio > 0
+              ? `${+(pasteboard.rightRatio * zoom).toFixed(2)}%`
+              : 'auto',
+          marginTop:
+            pasteboard.topRatio > 0
+              ? `${+(pasteboard.topRatio * zoom * aspectRatio).toFixed(2)}%`
+              : 0,
+          marginBottom:
+            pasteboard.bottomRatio > 0
+              ? `${+(pasteboard.bottomRatio * zoom * aspectRatio).toFixed(2)}%`
+              : 0
+        }
+      : {})
+  };
+
   return (
     <div
       ref={hostRef}
@@ -2356,7 +2498,12 @@ export function SvgSlide({
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
     >
-      <div ref={svgHostRef} style={{ ...styles.frame, width: `${zoom}%` }} />
+      <div
+        ref={svgHostRef}
+        data-slide-canvas
+        data-has-offslide={pasteboard.hasOffSlide ? 'true' : undefined}
+        style={frameStyle}
+      />
       {tableMenu && (
         <div
           data-overlay
@@ -2544,39 +2691,95 @@ export function SvgSlide({
               {label}
             </button>
           ))}
-          {slide?.shapes.find((shape) => shape.id === shapeMenu.shapeId)
-            ?.type === 'group' && (
-            <button
-              type='button'
-              disabled={
-                !canUngroup(
-                  slide.shapes.find((shape) => shape.id === shapeMenu.shapeId)
-                )
-              }
-              title='Separate this group into individual editable objects. Rotated or scaled groups are not supported yet.'
-              style={{
-                padding: '7px 10px',
-                border: 'none',
-                borderRadius: 6,
-                background: 'transparent',
-                color: '#3f3f46',
-                fontSize: 12.5,
-                textAlign: 'left',
-                cursor: 'pointer'
-              }}
-              onClick={() => {
-                store.executeCommand({
-                  type: 'ungroup-shape',
-                  slideId: slide.path,
-                  shapeId: shapeMenu.shapeId
-                });
-                setShapeMenu(null);
-                select(null);
-              }}
-            >
-              Ungroup
-            </button>
-          )}
+          {(() => {
+            const targetShape = slide?.shapes.find(
+              (shape) => shape.id === shapeMenu.shapeId
+            );
+            if (!slide || targetShape?.type !== 'group') return null;
+            const ungroupable = canUngroup(targetShape);
+            return (
+              <>
+                <div
+                  style={{
+                    height: 1,
+                    background: '#e4e4e7',
+                    margin: '4px 0'
+                  }}
+                />
+                <button
+                  type='button'
+                  disabled={!ungroupable}
+                  title={
+                    ungroupable
+                      ? 'Separate this group into individual editable objects'
+                      : 'Rotated or flipped groups cannot be ungrouped yet.'
+                  }
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 9,
+                    width: '100%',
+                    padding: '7px 10px',
+                    border: 'none',
+                    borderRadius: 6,
+                    background: 'transparent',
+                    color: ungroupable ? '#3f3f46' : '#a1a1aa',
+                    fontSize: 12.5,
+                    textAlign: 'left',
+                    cursor: ungroupable ? 'pointer' : 'not-allowed',
+                    opacity: ungroupable ? 1 : 0.6
+                  }}
+                  onMouseEnter={(e) => {
+                    if (ungroupable)
+                      e.currentTarget.style.background = '#f4f4f5';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = 'transparent';
+                  }}
+                  onClick={() => {
+                    if (!ungroupable) return;
+                    const result = store.executeCommand({
+                      type: 'ungroup-shape',
+                      slideId: slide.path,
+                      shapeId: shapeMenu.shapeId
+                    });
+                    setShapeMenu(null);
+                    if (result?.createdShapeIds?.length) {
+                      store.selectMany(result.createdShapeIds);
+                    } else {
+                      select(null);
+                    }
+                  }}
+                >
+                  <svg
+                    viewBox='0 0 24 24'
+                    width={15}
+                    height={15}
+                    style={{
+                      flex: '0 0 auto',
+                      fill: 'none',
+                      stroke: 'currentColor',
+                      strokeWidth: 1.7,
+                      strokeLinecap: 'round',
+                      strokeLinejoin: 'round'
+                    }}
+                  >
+                    <rect x='3' y='3' width='8' height='8' rx='1.5' />
+                    <rect x='13' y='13' width='8' height='8' rx='1.5' />
+                    <path d='M14 5h5v5M10 19H5v-5' />
+                  </svg>
+                  Ungroup
+                </button>
+              </>
+            );
+          })()}
+          <div
+            style={{
+              height: 1,
+              background: '#e4e4e7',
+              margin: '4px 0'
+            }}
+          />
           <button
             type='button'
             onClick={() => {
@@ -2586,31 +2789,56 @@ export function SvgSlide({
               const st = store.getState();
               const sl = st.deck?.slides[st.activeSlide];
               if (!sl) return;
+              const idsToDelete = st.selectedIds.includes(menu.shapeId)
+                ? st.selectedIds
+                : [menu.shapeId];
               store.executeCommand(
                 {
                   type: 'delete-shapes',
                   slideId: sl.path,
-                  shapeIds: [menu.shapeId]
+                  shapeIds: idsToDelete
                 },
-                'Delete shape'
+                idsToDelete.length > 1 ? 'Delete shapes' : 'Delete shape'
               );
               select(null);
             }}
             style={{
-              display: 'block',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 9,
               width: '100%',
               padding: '7px 10px',
               border: 'none',
-              borderTop: '1px solid #e4e4e7',
               borderRadius: 6,
               background: 'transparent',
-              color: '#dc3a4b',
+              color: '#dc2626',
               fontSize: 12.5,
               textAlign: 'left',
               cursor: 'pointer'
             }}
+            onMouseEnter={(e) => (e.currentTarget.style.background = '#fef2f2')}
+            onMouseLeave={(e) =>
+              (e.currentTarget.style.background = 'transparent')
+            }
           >
-            Delete
+            <svg
+              viewBox='0 0 24 24'
+              width={15}
+              height={15}
+              style={{
+                flex: '0 0 auto',
+                fill: 'none',
+                stroke: 'currentColor',
+                strokeWidth: 1.7,
+                strokeLinecap: 'round',
+                strokeLinejoin: 'round'
+              }}
+            >
+              <path d='M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6' />
+            </svg>
+            {selectedIds.length > 1 && selectedIds.includes(shapeMenu.shapeId)
+              ? `Delete (${selectedIds.length})`
+              : 'Delete'}
           </button>
         </div>
       )}
@@ -2728,24 +2956,37 @@ export function SvgSlide({
                             top: `${imageTop}%`,
                             width: `${imageWidth}%`,
                             height: `${imageHeight}%`,
+                            maxWidth: 'none',
+                            objectFit: 'fill',
                             opacity: 0.3,
                             pointerEvents: 'none'
                           }}
                         />
-                        <img
-                          src={cropShape.imageSrc}
-                          alt=''
-                          draggable={false}
+                        <div
                           style={{
                             position: 'absolute',
-                            left: `${imageLeft}%`,
-                            top: `${imageTop}%`,
-                            width: `${imageWidth}%`,
-                            height: `${imageHeight}%`,
-                            clipPath: `inset(${top}% ${right}% ${bottom}% ${left}%)`,
+                            inset: 0,
+                            overflow: 'hidden',
+                            borderRadius: round,
                             pointerEvents: 'none'
                           }}
-                        />
+                        >
+                          <img
+                            src={cropShape.imageSrc}
+                            alt=''
+                            draggable={false}
+                            style={{
+                              position: 'absolute',
+                              left: `${imageLeft}%`,
+                              top: `${imageTop}%`,
+                              width: `${imageWidth}%`,
+                              height: `${imageHeight}%`,
+                              maxWidth: 'none',
+                              objectFit: 'fill',
+                              pointerEvents: 'none'
+                            }}
+                          />
+                        </div>
                       </>
                     )}
                   </div>
@@ -3149,6 +3390,7 @@ const styles: Record<string, React.CSSProperties> = {
     minHeight: 0,
     position: 'relative',
     overflow: 'auto',
+    scrollbarGutter: 'stable',
     display: 'flex',
     alignItems: 'flex-start',
     padding: 16,
@@ -3163,7 +3405,7 @@ const styles: Record<string, React.CSSProperties> = {
     // and auto margins center it while keeping the left edge reachable.
     flexShrink: 0,
     margin: '0 auto',
-    boxShadow: '0 2px 16px rgba(0,0,0,0.18)',
+    boxShadow: '0 2px 16px rgba(0,0,0,0.18), 0 0 0 1px rgba(15,23,42,0.12)',
     background: '#fff'
   },
   empty: {

@@ -2,11 +2,19 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { importDeck } from '../core/model/import';
 import { deckToJSON } from '../core/model/json';
-import { refreshShapeText } from '../core/model/read';
+import { readShapeNode, refreshShapeText } from '../core/model/read';
 import { renderSlideSvg } from '../core/render/svg';
 import { onFontMetricsSettled } from '../core/render/fonts';
 import { schemeColorHexAt } from '../core/render/color';
-import { child, childrenOf, el, setAttr, tagOf } from '../core/opc/xml';
+import {
+  child,
+  childrenOf,
+  descendant,
+  el,
+  root,
+  setAttr,
+  tagOf
+} from '../core/opc/xml';
 
 it('carries DrawingML autofit, paragraph spacing, tabs, and field identity into JSON and SVG text', () => {
   const deck = importDeck(
@@ -308,4 +316,78 @@ it('notifies subscribers when webfonts finish loading', () => {
   listeners.loadingdone?.();
   expect(seen).toHaveLength(1);
   delete (document as any).fonts;
+});
+
+it('inherits a:bodyPr insets and anchor from layout placeholders and applies rPr/@spc letter-spacing', () => {
+  const deck = importDeck(
+    new Uint8Array(readFileSync(resolve(__dirname, 'fixtures/sample.pptx')))
+  );
+  const slide = deck.slides[0];
+  const layoutPath = deck.pkg.layoutFor(slide.path)!;
+  const layoutTree = deck.pkg.tree(layoutPath);
+  const layoutSpTree = descendant(root(layoutTree), 'p:spTree')!;
+
+  // Add a custom placeholder idx="13" on the layout with zero insets and anchor="ctr"
+  childrenOf(layoutSpTree).push(
+    el('p:sp', undefined, [
+      el('p:nvSpPr', undefined, [
+        el('p:cNvPr', { id: '501', name: 'Layout Header' }),
+        el('p:cNvSpPr'),
+        el('p:nvPr', undefined, [el('p:ph', { idx: '13' })])
+      ]),
+      el('p:spPr', undefined, [
+        el('a:xfrm', undefined, [
+          el('a:off', { x: '474971', y: '464401' }),
+          el('a:ext', { cx: '1849129', cy: '164242' })
+        ])
+      ]),
+      el('p:txBody', undefined, [
+        el('a:bodyPr', { lIns: '0', tIns: '0', rIns: '0', bIns: '0', anchor: 'ctr' }),
+        el('a:lstStyle')
+      ])
+    ])
+  );
+
+  // Add a slide placeholder idx="13" with an empty <a:bodyPr/> and tracked run (spc="-30")
+  const spNode = el('p:sp', undefined, [
+    el('p:nvSpPr', undefined, [
+      el('p:cNvPr', { id: '502', name: 'Slide Header' }),
+      el('p:cNvSpPr'),
+      el('p:nvPr', undefined, [el('p:ph', { idx: '13' })])
+    ]),
+    el('p:spPr', undefined, [
+      el('a:xfrm', undefined, [
+        el('a:off', { x: '474971', y: '464401' }),
+        el('a:ext', { cx: '1849129', cy: '164242' })
+      ])
+    ]),
+    el('p:txBody', undefined, [
+      el('a:bodyPr'),
+      el('a:lstStyle'),
+      el('a:p', undefined, [
+        el('a:r', undefined, [
+          el('a:rPr', { lang: 'en-US', sz: '900', spc: '-30' }),
+          el('a:t', undefined, [{ '#text': 'HEALTH AND WELLNESS BENEFITS' }])
+        ])
+      ])
+    ])
+  ]);
+  const shape = readShapeNode(spNode)!;
+  slide.shapes.push(shape);
+
+  const svg = renderSlideSvg(deck, slide);
+  const textBody = svg.querySelector(
+    `[data-shape-id="502"] [data-textbody]`
+  ) as HTMLElement;
+  expect(textBody.style.padding).toBe('0px 0px 0px 0px');
+  expect(textBody.style.justifyContent).toBe('center');
+
+  const runSpan = svg.querySelector(
+    `[data-shape-id="502"] [data-source-run="0"]`
+  ) as HTMLElement;
+  // spc="-30" => -0.3pt => -0.4px at 96dpi
+  expect(Number.parseFloat(runSpan.style.letterSpacing)).toBeCloseTo(
+    (-0.3 * 96) / 72,
+    3
+  );
 });
