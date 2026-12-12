@@ -2,7 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { fieldValues } from '../../../utils/init';
 import { stringifyWithNull } from '../../../utils/primitives';
 import { Action, Column } from './types';
-import { compareSortableValues, parseSortableValue } from './utils';
+import {
+  columnHeader,
+  compareSortableValues,
+  parseSortableValue
+} from './utils';
 import { generateExampleData } from './exampleData';
 
 /**
@@ -43,7 +47,7 @@ function transposeTableData(
   }
 
   const transposedFieldValues: Record<string, any> = {
-    _transpose_field_name: columns.map((col) => col.name)
+    _transpose_field_name: columns.map(columnHeader)
   };
 
   for (const rowIdx of includedRowIndices) {

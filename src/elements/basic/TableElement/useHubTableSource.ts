@@ -106,6 +106,8 @@ type UseHubTableSourceProps = {
       hub_id_field_key?: string;
       hidden_hub_fields?: string[];
       readonly_hub_fields?: string[];
+      // Header labels keyed by hub field id; display only.
+      hub_field_labels?: Record<string, string>;
       hub_verification?: HubVerification;
       hub_filters?: HubFilter[];
       // Lets the form user send a verified row back to the staged set.
@@ -223,6 +225,7 @@ export function useHubTableSource({
   const hiddenHubFields = element.properties?.hidden_hub_fields;
   const readonlyHubFields: string[] | undefined =
     element.properties?.readonly_hub_fields;
+  const hubFieldLabels = element.properties?.hub_field_labels;
   // Omitted means verified-only, which is what the Hub API already defaults to.
   const verification: HubVerification =
     element.properties?.hub_verification ?? 'verified';
@@ -284,7 +287,8 @@ export function useHubTableSource({
             field_type: '',
             field_key: '',
             hub_field_id: field.id,
-            hub_field_key: field.key
+            hub_field_key: field.key,
+            label: hubFieldLabels?.[field.id] || undefined
           }))
       : userColumns.filter((col) => col.hub_field_id !== STATUS_HUB_FIELD_ID);
     if (!showStatusColumn || hidden.has(STATUS_HUB_FIELD_ID)) {
@@ -297,11 +301,18 @@ export function useHubTableSource({
         field_type: '',
         field_key: '',
         hub_field_id: STATUS_HUB_FIELD_ID,
-        hub_field_key: STATUS_HUB_FIELD_KEY
+        hub_field_key: STATUS_HUB_FIELD_KEY,
+        label: hubFieldLabels?.[STATUS_HUB_FIELD_ID] || undefined
       },
       ...fieldColumns
     ];
-  }, [schemaFields, userColumns, hiddenHubFields, showStatusColumn]);
+  }, [
+    schemaFields,
+    userColumns,
+    hiddenHubFields,
+    hubFieldLabels,
+    showStatusColumn
+  ]);
 
   // Columns whose runtime storage key points into the Hub-derived value map.
   // The status column has a storage key like the rest, so the grid can render
