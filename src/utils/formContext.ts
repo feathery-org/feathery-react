@@ -43,10 +43,12 @@ import {
   focusTableCell,
   getTableIssues,
   getTableRows,
+  getTableSelection,
   setTableCells,
   SetTableCellsInput,
   setTableFindings,
   SetTableFindingsInput,
+  setTableSelection,
   TableRowTarget,
   triggerTableAction
 } from './formActions/tables';
@@ -218,6 +220,11 @@ export const getFormContext = (formUuid: string) => {
       target: TableRowTarget,
       actionLabel?: string
     ) => triggerTableAction(formUuid, tableId, target, actionLabel),
+    // The rows checked in a table with row selection on, as { rowIndexes, rows }
+    getTableSelection: (tableId: string) =>
+      getTableSelection(formUuid, tableId),
+    setTableSelection: (tableId: string, rowIndexes: number[]) =>
+      setTableSelection(formUuid, tableId, rowIndexes),
     // Marks, focuses and reads the cells of a spreadsheet table the person is looking at
     setTableFindings: (tableId: string, findings: SetTableFindingsInput[]) =>
       setTableFindings(formUuid, tableId, findings),

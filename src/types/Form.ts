@@ -32,6 +32,9 @@ export type Trigger = {
   rowIndex?: number;
   action?: string;
   rowData?: Record<string, any>;
+  // Set for bulk actions run on the selected rows
+  rowIndexes?: number[];
+  rows?: Record<string, any>[];
   // Set for data-cell clicks; absent for row-level/action clicks
   columnIndex?: number;
   columnKey?: string;

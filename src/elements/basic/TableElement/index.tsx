@@ -23,6 +23,20 @@ import { Search } from './Search';
 import { SortHeader, SortIcon } from './Sort';
 import { Pagination } from './Pagination';
 import { ActionButtons, UnverifyIcon } from './Actions';
+import {
+  HeaderSelectionCheckbox,
+  SelectionBar,
+  SelectionCheckbox
+} from './SelectionControls';
+import {
+  headerCheckState,
+  keyForRow,
+  resolveSelection,
+  SelectionKey,
+  shiftForDelete,
+  shiftForInsert,
+  withoutKeys
+} from './rowSelection';
 import { EmptyState } from './EmptyState';
 import { EditableCell } from './EditableCell';
 import { getNextEditableCell } from './utils';
@@ -73,7 +87,8 @@ import {
   errorBannerStyle,
   deleteColumnStyle,
   deleteIconStyle,
-  unverifyIconStyle
+  unverifyIconStyle,
+  selectionColumnStyle
 } from './styles';
 import { TABLE_CLASS } from './classNames';
 
@@ -205,6 +220,7 @@ function TableElement({
     currentPage,
     setCurrentPage,
     sortedRowIndices,
+    filteredRowIndices,
     sortedBaseRowIndices,
     paginatedRowIndices,
     rowsPerPage,
@@ -216,6 +232,7 @@ function TableElement({
     // data
     columns,
     actions,
+    bulkActions,
     isTransposed,
     transposedRowIndices,
     totalRows,
@@ -304,6 +321,80 @@ function TableElement({
     [canUnverifyRows, hub.rowVerified, hub.entryIds]
   );
   const showStandaloneUnverifyColumn = canUnverifyRows && !hasOverflowMenu;
+
+  // Row selection is a classic-table feature: the spreadsheet selects cell
+  // ranges, and a transposed table's rows are fields rather than records.
+  const selectsRows =
+    element.properties?.row_selection === true &&
+    !isSpreadsheet &&
+    !isTransposed;
+  const clearsAfterBulkAction =
+    element.properties?.clear_selection_after_bulk_action !== false;
+  const selectionRowIds = isHub ? hub.rowIds : undefined;
+  const [selectionKeys, setSelectionKeysState] = useState<Set<SelectionKey>>(
+    () => new Set()
+  );
+  // The ref is the source of truth, so a logic rule reads its own write at once
+  const selectionKeysRef = useRef(selectionKeys);
+  const setSelectionKeys = useCallback(
+    (change: (keys: Set<SelectionKey>) => Set<SelectionKey>) => {
+      selectionKeysRef.current = change(selectionKeysRef.current);
+      setSelectionKeysState(selectionKeysRef.current);
+    },
+    []
+  );
+  const selectionRowIdsRef = useRef(selectionRowIds);
+  selectionRowIdsRef.current = selectionRowIds;
+  const baseNumRowsRef = useRef(baseNumRows);
+  baseNumRowsRef.current = baseNumRows;
+  const selectedRowIndexes = useMemo(
+    () =>
+      selectsRows
+        ? resolveSelection(selectionKeys, baseNumRows, selectionRowIds)
+        : [],
+    [selectsRows, selectionKeys, baseNumRows, selectionRowIds]
+  );
+  const selectRows = useCallback(
+    (rowIndexes: number[]) => {
+      setSelectionKeys(
+        () =>
+          new Set(
+            rowIndexes.map((rowIndex) =>
+              keyForRow(rowIndex, selectionRowIdsRef.current)
+            )
+          )
+      );
+    },
+    [setSelectionKeys]
+  );
+  const toggleRowSelected = useCallback(
+    (rowIndex: number) => {
+      const key = keyForRow(rowIndex, selectionRowIdsRef.current);
+      setSelectionKeys((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+    },
+    [setSelectionKeys]
+  );
+  const headerState = headerCheckState(selectedRowIndexes, filteredRowIndices);
+  const toggleAllSelected = useCallback(() => {
+    const keys = filteredRowIndices.map((rowIndex: number) =>
+      keyForRow(rowIndex, selectionRowIdsRef.current)
+    );
+    setSelectionKeys((prev) => {
+      const next = new Set(prev);
+      if (headerState === 'all') keys.forEach((key) => next.delete(key));
+      else keys.forEach((key) => next.add(key));
+      return next;
+    });
+  }, [filteredRowIndices, headerState, setSelectionKeys]);
+  const clearSelection = useCallback(
+    () => setSelectionKeys(() => new Set()),
+    [setSelectionKeys]
+  );
 
   const [pendingAddRows, setPendingAddRows] = useState<Set<number>>(new Set());
   // Findings Robin has placed on this table (see `setFindings` below)
@@ -398,6 +489,7 @@ function TableElement({
   const wrappedHandleAddRow = useCallback(() => {
     setDeleteRowIndex(null);
     bumpRowIdentity();
+    setSelectionKeys((keys) => shiftForInsert(keys, 0));
     handleAddRow();
     // Hub mutations don't own search/pagination; mirror the field-mode UX so the
     // new row is visible (field mode does this inside useTableMutations).
@@ -414,6 +506,7 @@ function TableElement({
   }, [
     handleAddRow,
     bumpRowIdentity,
+    setSelectionKeys,
     isHub,
     searchQuery,
     setSearchQuery,
@@ -424,10 +517,13 @@ function TableElement({
   const wrappedHandleDeleteRow = useCallback(
     (rowIndex: number) => {
       bumpRowIdentity();
+      setSelectionKeys((keys) =>
+        shiftForDelete(keys, rowIndex, selectionRowIdsRef.current)
+      );
       handleDeleteRow(rowIndex);
       setDeleteRowIndex(null);
     },
-    [bumpRowIdentity, handleDeleteRow]
+    [bumpRowIdentity, setSelectionKeys, handleDeleteRow]
   );
 
   const spreadsheetInsertRow = useCallback(
@@ -436,6 +532,7 @@ function TableElement({
       // Appending preserves every existing row index and its edit history.
       // Use the source count, which still includes pending deleted rows.
       if (atIndex < totalRows) bumpRowIdentity();
+      setSelectionKeys((keys) => shiftForInsert(keys, atIndex));
       handleInsertRow(atIndex);
       // The row lands in the source data straight away, so every buffered edit
       // at or below it now belongs to a different row index.
@@ -453,6 +550,7 @@ function TableElement({
     [
       handleInsertRow,
       bumpRowIdentity,
+      setSelectionKeys,
       totalRows,
       isHub,
       searchQuery,
@@ -887,6 +985,7 @@ function TableElement({
       canAddRows,
       canDeleteRows,
       showsActions: !isSpreadsheet && actions.length > 0,
+      ...(selectsRows ? { selectsRows: true } : {}),
       allowsRowClick: !isSpreadsheet && !isTransposed && !canEdit,
       buffersEdits,
       ...(isHub ? { entryIds: hub.entryIds } : {}),
@@ -932,6 +1031,7 @@ function TableElement({
     canDeleteRows,
     isSpreadsheet,
     actions.length,
+    selectsRows,
     isTransposed,
     buffersEdits,
     pendingEdits.writes,
@@ -1001,9 +1101,9 @@ function TableElement({
     wrappedHandleAddRow();
     return 0;
   }, [isSpreadsheet, spreadsheetInsertRow, baseNumRows, wrappedHandleAddRow]);
-  // The same payload a click on the row's action button sends
-  const runAction = useCallback(
-    async (rowIndex: number, actionLabel?: string) => {
+  // The rowData a click on the row's action button sends
+  const rowDataFor = useCallback(
+    (rowIndex: number) => {
       const rowData: Record<string, any> = {};
       baseColumns.forEach((column) => {
         const fieldValue = baseFieldValues[column.field_key];
@@ -1011,13 +1111,47 @@ function TableElement({
           ? fieldValue[rowIndex]
           : fieldValue;
       });
+      return rowData;
+    },
+    [baseColumns, baseFieldValues]
+  );
+  const runAction = useCallback(
+    async (rowIndex: number, actionLabel?: string) => {
+      const rowData = rowDataFor(rowIndex);
       await onClick(
         actionLabel
           ? { action: actionLabel, rowIndex, rowData }
           : { rowIndex, rowData }
       );
     },
-    [baseColumns, baseFieldValues, onClick]
+    [rowDataFor, onClick]
+  );
+
+  const getSelection = useCallback(() => {
+    const rowIndexes = resolveSelection(
+      selectionKeysRef.current,
+      baseNumRowsRef.current,
+      selectionRowIdsRef.current
+    );
+    return { rowIndexes, rows: rowIndexes.map(rowDataFor) };
+  }, [rowDataFor]);
+  const [bulkActionRunning, setBulkActionRunning] = useState(false);
+  // One click rule run for the whole selection, not one per row
+  const runBulkAction = useCallback(
+    async (actionLabel: string) => {
+      const ranOn = new Set(selectionKeysRef.current);
+      setBulkActionRunning(true);
+      try {
+        await onClick({ action: actionLabel, ...getSelection() });
+        // Rows checked while the rule ran stay selected
+        if (clearsAfterBulkAction) {
+          setSelectionKeys((keys) => withoutKeys(keys, ranOn));
+        }
+      } finally {
+        setBulkActionRunning(false);
+      }
+    },
+    [onClick, getSelection, clearsAfterBulkAction, setSelectionKeys]
   );
 
   // Only the findings that landed are kept, a saved hub row's by entry id so it follows the row
@@ -1153,6 +1287,8 @@ function TableElement({
       addRow,
       deleteRow: spreadsheetDeleteRow,
       runAction,
+      getSelection,
+      setSelection: selectRows,
       setFindings,
       focusCell,
       getIssues
@@ -1172,10 +1308,14 @@ function TableElement({
     addRow,
     spreadsheetDeleteRow,
     runAction,
+    getSelection,
+    selectRows,
     setFindings,
     focusCell,
     getIssues
   ]);
+
+  const selectedSet = new Set(selectedRowIndexes);
 
   const showEmptyState =
     (!hasData || !hasSearchResults) &&
@@ -1265,6 +1405,15 @@ function TableElement({
           </ul>
         </div>
       )}
+      {selectsRows && selectedRowIndexes.length > 0 && (
+        <SelectionBar
+          count={selectedRowIndexes.length}
+          bulkActions={bulkActions}
+          running={bulkActionRunning}
+          onAction={runBulkAction}
+          onClear={clearSelection}
+        />
+      )}
       {showEmptyState ? (
         <EmptyState hasSearchQuery={searchQuery.trim().length > 0} />
       ) : isSpreadsheet ? (
@@ -1313,6 +1462,7 @@ function TableElement({
           >
             {useFixedColumns && (
               <colgroup>
+                {selectsRows && <col css={utilityColStyle('40px')} />}
                 {columns.map((col: any) => (
                   <col key={col.field_key} />
                 ))}
@@ -1328,6 +1478,22 @@ function TableElement({
             {!isTransposed && (
               <thead className={TABLE_CLASS.header} css={theadStyle}>
                 <tr>
+                  {selectsRows && (
+                    <th
+                      scope='col'
+                      className={`${TABLE_CLASS.headerCell} ${TABLE_CLASS.selectionCell}`}
+                      css={{
+                        ...thStyle,
+                        ...selectionColumnStyle,
+                        ...styles.getTarget('th')
+                      }}
+                    >
+                      <HeaderSelectionCheckbox
+                        state={headerState}
+                        onToggle={toggleAllSelected}
+                      />
+                    </th>
+                  )}
                   <SortHeader
                     columns={columns}
                     enableSort={enableSort}
@@ -1387,6 +1553,7 @@ function TableElement({
                   });
                 }
 
+                const isRowSelected = selectsRows && selectedSet.has(rowIndex);
                 const handleRowClick = () => {
                   if (!isTransposed && !canEdit) {
                     onClick({
@@ -1403,6 +1570,27 @@ function TableElement({
                     css={{ ...rowStyle, ...styles.getTarget('tr') }}
                     onClick={handleRowClick}
                   >
+                    {selectsRows && (
+                      <td
+                        className={`${TABLE_CLASS.cell} ${TABLE_CLASS.selectionCell}`}
+                        css={{
+                          ...(cellStyle as any),
+                          ...selectionColumnStyle,
+                          ...styles.getTarget('td')
+                        }}
+                        // A near miss on the checkbox must not count as a row click
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <SelectionCheckbox
+                          checked={isRowSelected}
+                          label={`Select row ${
+                            stringifyWithNull(rowData[columns[0]?.name]) ||
+                            rowIndex + 1
+                          }`}
+                          onChange={() => toggleRowSelected(rowIndex)}
+                        />
+                      </td>
+                    )}
                     {columns.map((column, colIndex) => {
                       const fieldValue = activeFieldValues[column.field_key];
                       const cellValue = Array.isArray(fieldValue)

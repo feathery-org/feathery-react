@@ -43,6 +43,7 @@ export type TableLiveState = {
   canAddRows: boolean;
   canDeleteRows: boolean;
   showsActions: boolean;
+  selectsRows?: boolean;
   allowsRowClick: boolean;
   buffersEdits: boolean;
   entryIds?: Array<string | null>;
@@ -103,6 +104,11 @@ export type TableCellOutcome =
       message: string;
     };
 
+export type TableRowSelection = {
+  rowIndexes: number[];
+  rows: Record<string, unknown>[];
+};
+
 // Registered by the mounted grid, the only path by which the form's host reads or writes a table
 export type TableHandlers = {
   getLiveState: () => TableLiveState;
@@ -115,6 +121,9 @@ export type TableHandlers = {
   addRow: () => number;
   deleteRow: (rowIndex: number) => void;
   runAction: (rowIndex: number, actionLabel?: string) => Promise<void>;
+  // The rows the person has checked in a classic table with row selection on
+  getSelection: () => TableRowSelection;
+  setSelection: (rowIndexes: number[]) => void;
   setFindings: (findings: TableFinding[]) => TableFindingOutcome[];
   focusCell: (rowIndex: number, fieldKey?: string) => TableFocusOutcome;
   getIssues: (rowIndex?: number) => TableCellIssue[];
@@ -185,6 +194,14 @@ export type TriggerTableActionResult =
       navigated: { fromStepKey: string; toStepKey: string } | null;
       fieldErrors?: InlineErrorReport[];
     }
+  | TableActionFailure;
+
+export type GetTableSelectionResult =
+  | ({ ok: true } & TableRowSelection)
+  | TableActionFailure;
+
+export type SetTableSelectionResult =
+  | { ok: true; rowIndexes: number[] }
   | TableActionFailure;
 
 export type SetTableFindingsInput = TableRowTarget & {
@@ -541,6 +558,44 @@ export async function triggerTableAction(
     navigated: toStepKey !== fromStepKey ? { fromStepKey, toStepKey } : null,
     ...(fieldErrors.length > 0 ? { fieldErrors } : {})
   };
+}
+
+export function getTableSelection(
+  formUuid: string,
+  tableId: string
+): GetTableSelectionResult {
+  const found = findTable(formUuid, tableId);
+  if (!found.ok) return found;
+  const { handlers, live } = found;
+  if (!live.selectsRows) return notAllowed(tableId, 'row selection');
+  return { ok: true, ...handlers.getSelection() };
+}
+
+// Replaces the selection; an empty array clears it
+export function setTableSelection(
+  formUuid: string,
+  tableId: string,
+  rowIndexes: number[]
+): SetTableSelectionResult {
+  const found = findTable(formUuid, tableId);
+  if (!found.ok) return found;
+  const { handlers, live } = found;
+  if (!live.selectsRows) return notAllowed(tableId, 'row selection');
+  if (!Array.isArray(rowIndexes)) {
+    return {
+      ok: false,
+      reason: 'unknown_row',
+      message: 'Pass the rows to select as an array of row indexes.'
+    };
+  }
+  const unique = [...new Set(rowIndexes)].sort((a, b) => a - b);
+  for (const rowIndex of unique) {
+    const row = resolveRow({ rowIndex }, live);
+    if (!row.ok) return row;
+    if (!handlers.getRow(rowIndex)) return rowDeleted(rowIndex);
+  }
+  handlers.setSelection(unique);
+  return { ok: true, rowIndexes: unique };
 }
 
 export function setTableFindings(
