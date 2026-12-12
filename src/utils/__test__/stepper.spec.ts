@@ -1,4 +1,8 @@
-import { isStepperStepCompleted, isStepperStepReachable } from '../stepper';
+import {
+  getProgressBarFieldReferences,
+  isStepperStepCompleted,
+  isStepperStepReachable
+} from '../stepper';
 
 describe('stepper helpers', () => {
   describe('isStepperStepCompleted', () => {
@@ -52,5 +56,36 @@ describe('stepper helpers', () => {
     it('is unreachable for an uncompleted non-active step without all-step navigation', () => {
       expect(isStepperStepReachable(false, false, false)).toBe(false);
     });
+  });
+});
+
+describe('getProgressBarFieldReferences', () => {
+  it('collects the field keys progress bars on the step read', () => {
+    const step = {
+      progress_bars: [
+        { properties: { progress_field_key: 'pct' } },
+        {
+          properties: {
+            stepper: true,
+            entries: [
+              {
+                visibility_field_key: 'show_people'
+              },
+              { step_key: 'accounts' }
+            ]
+          }
+        },
+        {
+          properties: {
+            checklist: true,
+            checklist_entries: [{ fields: [{ field_key: 'ssn' }, {}] }]
+          }
+        }
+      ]
+    };
+    expect([...getProgressBarFieldReferences(step)].sort()).toEqual(
+      ['pct', 'show_people', 'ssn'].sort()
+    );
+    expect(getProgressBarFieldReferences({}).size).toBe(0);
   });
 });
