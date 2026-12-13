@@ -19,6 +19,11 @@ import {
   LogicRule,
   ServerSideLogicRule
 } from '../types/Form';
+import type {
+  ExecutorContextAdditions,
+  RuleRunnerContext
+} from '../types/logicRuleContext';
+import type { RunLogicRuleParams } from '../utils/formActions/runLogicRule';
 import Field from '../utils/entities/Field';
 import internalStateStore, { FormInternalState } from '../utils/internalState';
 import { getFormContext } from '../utils/formContext';
@@ -556,7 +561,7 @@ export const runClientSideLogic = async (
   props: Record<string, any>,
   // Tool inputs exposed to the rule code as `feathery.params`. Omitted for
   // ordinary event-triggered rule execution.
-  inputParams?: Record<string, any>
+  inputParams?: RunLogicRuleParams
 ): Promise<any> => {
   let logicRuleCode = logicRule.code;
 
@@ -595,14 +600,14 @@ export const runClientSideLogic = async (
     ...Object.keys(injectableFields),
     asyncWrappedCode
   );
+  const executorProps: ExecutorContextAdditions = {
+    http: httpHelpers(client, connectorFields),
+    params: inputParams ?? {}
+  };
   // Return the rule code's resolved value for tool dispatch (event execution
   // ignores it), failures propagate to the caller which reports them once
   return await fn(
-    {
-      ...props,
-      http: httpHelpers(client, connectorFields),
-      params: inputParams ?? {}
-    },
+    { ...props, ...executorProps },
     ...Object.values(injectableFields)
   );
 };
@@ -742,7 +747,7 @@ const diffChangedFieldDetails = (
 // via the `error` field
 export const runLogicRuleById = async (
   ruleId: string,
-  inputParams: Record<string, any> = {},
+  inputParams: RunLogicRuleParams = {},
   formUuid?: string,
   options: { documentPresent?: boolean } = {}
 ): Promise<RunLogicRuleResult> => {
@@ -786,7 +791,7 @@ export const runLogicRuleById = async (
   const before = snapshotFieldValues(state);
 
   try {
-    const props = {
+    const props: RuleRunnerContext = {
       ...getFormContext(resolvedUuid as string),
       ...getPrivateActions(resolvedUuid as string)
     };

@@ -155,6 +155,12 @@ import {
   Subgrid,
   Trigger
 } from '../types/Form';
+import type {
+  ErrorEventDetails,
+  RuleEvent,
+  RuleEventContext,
+  RuleEventProps
+} from '../types/logicRuleContext';
 import usePrevious from '../hooks/usePrevious';
 import ReactPortal from './components/ReactPortal';
 import { replaceTextVariables } from '../elements/components/TextNodes';
@@ -1387,7 +1393,7 @@ function Form({
       );
     trackEvent(integrations, 'FeatheryFormComplete', '', formName, fieldData);
 
-    await runUserLogic('form_complete');
+    await runUserLogic('form_complete', () => ({}));
   };
 
   // Executes user callbacks and backend logic rules for a given event (change, load, submit, etc).
@@ -1395,15 +1401,15 @@ function Form({
   // toAwait parameter allows delaying logic execution until async work completes (e.g., file uploads).
   // 'beforeSubmit' flag prevents double-execution on submit (initial validation vs final submission).
   // Returns true if any logic ran, false if all skipped (useful for conditional behavior).
-  const runUserLogic = async (
-    event: string,
-    getProps: () => Record<string, any> = () => ({}),
+  const runUserLogic = async <E extends RuleEvent>(
+    event: E,
+    getProps: () => RuleEventProps[E],
     // Container id for container clicks; tab group link_id for tab clicks
     altMatchId?: string | undefined,
     toAwait?: Promise<any>,
     flush = true
   ) => {
-    const props = {
+    const props: RuleEventContext<E> = {
       ...getFormContext(_internalId),
       ...getPrivateActions(_internalId),
       ...getProps()
@@ -1485,8 +1491,8 @@ function Form({
     runUserLogic('document_review', () => ({ trigger }));
 
   const getErrorCallback =
-    (props1 = {}) =>
-    (props2 = {}) =>
+    (props1: { trigger?: Trigger } = {}) =>
+    (props2: ErrorEventDetails) =>
       runUserLogic('error', () => ({
         ...props1,
         ...props2
@@ -1974,9 +1980,9 @@ function Form({
     setUserLogicRunning(true);
     if (!formLoadRan.current) {
       formLoadRan.current = true;
-      await runUserLogic('form_load');
+      await runUserLogic('form_load', () => ({}));
     }
-    await runUserLogic('load');
+    await runUserLogic('load', () => ({}));
     setUserLogicRunning(false);
 
     if (trackHashes.current) {

@@ -19,7 +19,8 @@ import {
   ForwardInboxEmailOptions,
   PageSelectionInput
 } from '@feathery/client-utils';
-import type { DocumentReviewTrigger } from '../types/Form';
+import type { DocumentReviewTrigger, Trigger } from '../types/Form';
+import type { ErrorEventDetails } from '../types/logicRuleContext';
 
 export type AlloyEntities = Record<string, any>[];
 export type LoanProCustomerObject = Record<string, any>;
@@ -265,9 +266,9 @@ export interface FormInternalState {
   trackHashes?: boolean;
   formRef: React.MutableRefObject<any>;
   formSettings: any;
-  getErrorCallback: (
-    props1?: Record<string, unknown>
-  ) => (props2?: Record<string, unknown>) => Promise<boolean>;
+  getErrorCallback: (props1?: {
+    trigger?: Trigger;
+  }) => (props2: ErrorEventDetails) => Promise<boolean>;
   navigate: any;
   inlineErrors: InlineErrors;
   setInlineErrors: React.Dispatch<React.SetStateAction<InlineErrors>>;

@@ -25,6 +25,7 @@ import internalState from './internalState';
 import { setSavedStepKey } from './stepHelperFunctions';
 import { createHttpHelpers } from '@feathery/client-utils';
 import { applyCspNonce, applyCspNonceToTree } from './csp';
+import type { ErrorEventDetails } from '../types/logicRuleContext';
 
 export function isStoreFieldValueAction(el: any) {
   (el.properties?.actions ?? []).some(
@@ -192,7 +193,7 @@ export function updateSessionValues(session: any, formKey?: string) {
 interface SetFormElementErrorArgs {
   formRef?: React.MutableRefObject<any>;
   errorType?: string;
-  errorCallback?: (props: Record<string, unknown>) => unknown;
+  errorCallback?: (props: ErrorEventDetails) => unknown;
   fieldKey?: string;
   inputKey?: string;
   message?: string;
