@@ -46,6 +46,7 @@
     "jest-preview": "jest-preview",
     "lint": "eslint ./src",
     "typecheck": "tsc -p tsconfig.typecheck.json",
+    "logic-api:prototype": "node scripts/generate-logic-api-dts.prototype.mjs",
     "release": "standard-version",
     "prepare": "husky"
   },
