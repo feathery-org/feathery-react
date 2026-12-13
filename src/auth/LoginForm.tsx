@@ -46,6 +46,40 @@ export const authState = {
   onLogout: () => {}
 };
 
+/**
+ * Shows your login and signup form (built with Firebase login in Feathery)
+ * and gates the rest of your app behind it. Use it instead of {@link Form} for login flows.
+ *
+ * @param props - The login form's props.
+ *
+ * @remarks
+ * Logged-out users see the login form. Once they log in and finish the form
+ * (including any onboarding steps), `children` render instead, with the auth
+ * client available through {@link useAuthClient}. Users are logged out after a
+ * period of inactivity once their session expires.
+ *
+ * @example
+ * ```tsx
+ * import { init, LoginForm } from '@feathery/react';
+ *
+ * init('<SDKKey>');
+ *
+ * export default function App() {
+ *   return (
+ *     <LoginForm
+ *       formProps={{ formId: 'aBcDeF' }}
+ *       loginPath='/'
+ *       onLogin={loadAccount}
+ *       onLogout={() => (window.location.href = window.location.origin)}
+ *     >
+ *       <Dashboard />
+ *     </LoginForm>
+ *   );
+ * }
+ * ```
+ *
+ * @category Login
+ */
 const LoginForm = ({
   authId: authIdProp,
   formProps,
@@ -55,14 +89,32 @@ const LoginForm = ({
   onClientReady = () => {},
   children
 }: {
+  /** The user's auth token. Passing it marks the user as logged in and submits it to Feathery. */
   authId?: string;
+  /** Props for the login form, rendered as a {@link Form}. `formId` is required. */
   formProps: FormProps;
+  /**
+   * Path the login form is shown on, which must be allowlisted in your auth provider
+   * (OAuth requires it). New logins are redirected here.
+   */
   loginPath?: string;
+  /**
+   * Runs after the user logs in. It finishes before `children` render, so load
+   * what your app needs here. Can be async.
+   */
   onLogin?: () => void;
+  /** Runs after the user logs out, including when the session expires. */
   onLogout?: () => void;
+  /** Runs once the auth provider's SDK is initialized, with that client as its argument. */
   onClientReady?: (authClient: any) => void;
-  /** @deprecated No-op; kept so existing callers still typecheck. */
+  /**
+   * @deprecated No-op; kept so existing callers still typecheck.
+   * @internal
+   */
   _featheryHosted?: boolean;
+  /**
+   * The logged-in part of your app. Leave it out to only show the login form.
+   */
   children?: ReactNode;
 }) => {
   const [_internalId] = useState(uuidv4());

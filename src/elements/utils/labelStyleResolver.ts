@@ -44,6 +44,8 @@ export function getLabelGapDefault(fieldType?: string): number {
  * unset; text-align and gap fall back to the renderer's forced defaults.
  *
  * `opts.fieldType` is needed only to resolve the gap default (checkbox has none).
+ *
+ * @internal
  */
 export function resolveLabelStyle(
   style: Record<string, any> = {},

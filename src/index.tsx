@@ -23,9 +23,45 @@ import './utils/polyfills';
 
 const mountedForms: Record<string, Root> = {};
 /**
- * Utility function which renders a form with the provided props in the DOM element with the provided ID.
- * @param {string} elementId The ID of the DOM element to hold the form
- * @param {Object} props The props defined on the *Form* component
+ * Renders a Feathery form into an existing DOM element. This is the entry point
+ * for the JavaScript SDK, where it replaces the {@link Form} component.
+ *
+ * @param elementId - ID of the DOM element to render the form into.
+ * @param props - The same props the {@link Form} component takes, e.g. `formId` and event handlers.
+ * @param loginEnabled - Pass `true` if the form uses Firebase for login, so it renders as a {@link LoginForm}. Defaults to `false`.
+ * @returns The form's {@link FormContext} plus a `destroy()` method that unmounts the form.
+ *
+ * @remarks
+ * Load the SDK from the CDN to use it without React; it attaches a global `Feathery`
+ * object with `init`, `renderAt`, `setFieldValues`, `getFieldValues`, `updateUserId`
+ * and `updateTheme`. Call {@link init} first.
+ *
+ * Calling `renderAt` again with the same `elementId` destroys the form already
+ * rendered there before rendering the new one.
+ *
+ * @example
+ * ```html
+ * <script src="https://cdn.jsdelivr.net/npm/@feathery/react@latest/umd/index.js"></script>
+ * <div id="container"></div>
+ * <script>
+ *   Feathery.init('<SDKKey>');
+ *   const context = Feathery.renderAt('container', {
+ *     formId: '<formId>',
+ *     onSubmit: (context) => console.log(context.submitFields)
+ *   });
+ *   // Later, e.g. on a button click
+ *   const errors = context.validateStep();
+ * </script>
+ * ```
+ *
+ * @example
+ * Unmount the form when you no longer need it:
+ * ```js
+ * const { destroy } = Feathery.renderAt('container', { formId: 'aBcDeF' });
+ * destroy();
+ * ```
+ *
+ * @category Components
  */
 function renderAt(elementId: any, props: FormProps, loginEnabled = false) {
   const container = featheryDoc().getElementById(elementId);
@@ -62,6 +98,7 @@ function renderAt(elementId: any, props: FormProps, loginEnabled = false) {
 }
 
 // Entrypoint for globally namespaced JS library
+/** @internal */
 const Feathery = {
   Form,
   Elements,

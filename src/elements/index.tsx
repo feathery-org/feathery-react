@@ -29,6 +29,7 @@ const Basic = {
   TabsElement
 };
 
+/** @internal */
 const Elements = { ...Basic, ...Fields };
 
 Object.entries(Elements).map(([key, Element]) => {

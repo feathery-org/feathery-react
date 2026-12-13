@@ -3,10 +3,21 @@ import { validate as uuidValidate } from 'uuid';
 import LoaderContainer from '../elements/components/LoaderContainer';
 import FeatherySpinner from '../elements/components/Spinner';
 
+/** Loader shown while a form first loads. */
 export interface InitialLoader {
+  /**
+   * `true` always shows the loader, `false` never does. By default it only shows
+   * while waiting on login.
+   */
   show?: boolean;
+  /**
+   * The loader to show. A JSX element in React, or an HTML string such as
+   * `'<div class="loader"></div>'` in the JavaScript SDK. Defaults to a grey spinner.
+   */
   loader?: string | ReactNode;
+  /** Any CSS height for the loading container, e.g. `'300px'`. Defaults to `'min-content'`. */
   initialContainerHeight?: string;
+  /** Any CSS width for the loading container, e.g. `'100vw'`. Defaults to `'100%'`. */
   initialContainerWidth?: string;
 }
 

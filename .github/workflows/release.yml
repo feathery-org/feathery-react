@@ -20,6 +20,10 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      published: ${{ steps.publish.outcome == 'success' }}
+      version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.version.outputs.sha }}
     env:
       # Where sign stages the signed SBOM so filing can be retried. It names
       # the attempt, so re-running the job signs a new copy and cannot file
@@ -106,6 +110,12 @@ jobs:
         id: publish
         run: npm publish "$RUNNER_TEMP"/package/*.tgz
 
+      - name: Record Published Version
+        id: version
+        run: |
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Push Changes
         env:
           GITHUB_TOKEN: ${{ secrets.FEATHERY_BOT_TOKEN }}
@@ -136,3 +146,67 @@ jobs:
             echo "::error::If a newer release was filed in the meantime, add --rollback only if this older version is really what is live; otherwise do not file it."
             exit 1
           fi
+
+  # Separate, non-blocking job so a docs failure never fails or rolls back the release.
+  # It checks out the release commit, so it fails (with an error annotation) if Push Changes didn't land it.
+  update-docs:
+    needs: release
+    if: ${{ !cancelled() && needs.release.outputs.published == 'true' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    environment: docs-publish
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - name: Checkout Released Code
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+          path: react
+          persist-credentials: false
+
+      - name: Checkout Docs
+        uses: actions/checkout@v6
+        with:
+          repository: feathery-org/docs
+          ref: starlight
+          token: ${{ secrets.DOCS_BOT_TOKEN }}
+          path: docs
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'yarn'
+          cache-dependency-path: react/yarn.lock
+
+      # TypeDoc resolves imported types through the checkout's own node_modules.
+      - name: Install Dependencies
+        run: |
+          (cd react && yarn install --frozen-lockfile --ignore-scripts)
+          (cd docs && npm ci)
+
+      - name: Generate SDK Reference
+        run: node docs/scripts/gen-sdk.mjs --repo "$GITHUB_WORKSPACE/react"
+
+      - name: Push SDK Reference
+        working-directory: docs
+        run: |
+          git add -A -- src/content/docs/sdk-reference src/generated/sdk-sidebar.json
+          if git diff --cached --quiet; then
+            echo "SDK reference unchanged for v$VERSION"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update SDK reference to v$VERSION"
+          git push origin HEAD:starlight || { git pull --rebase origin starlight && git push origin HEAD:starlight; }
+
+      - name: Report Failure
+        if: failure()
+        run: |
+          msg="The v$VERSION release shipped, but the SDK reference was not updated. Re-run this job, or run gen-sdk locally against v$VERSION and push to the docs repo's starlight branch."
+          echo "::error::$msg"
+          echo "**SDK docs not updated:** $msg" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,115 @@
+name: public docs preview
+
+# Untrusted half: runs the PR's own code with no write access and no deploy secrets.
+# The trusted "public docs comment" workflow deploys the preview and comments from the artifact.
+on:
+  pull_request:
+    branches:
+      - master
+      - 'feat/robin-v*'
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-docs-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  docs-diff:
+    # Fork PRs get no secrets, so they can't read the private docs repo.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      ARTIFACT_DIR: ${{ runner.temp }}/public-docs
+    steps:
+      - name: Checkout PR (merge ref)
+        uses: actions/checkout@v6
+        with:
+          path: head
+          persist-credentials: false
+
+      - name: Checkout base
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      # No workflow-level paths filter, so a PR that drops its src changes still gets its comment cleaned up.
+      - name: Check for src changes
+        id: src
+        run: |
+          if git diff --no-index --quiet base/src head/src; then echo "changed=false" >> "$GITHUB_OUTPUT"; else echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+
+      # Read-only token, the only secret this workflow uses.
+      - name: Checkout docs
+        if: steps.src.outputs.changed == 'true'
+        uses: actions/checkout@v6
+        with:
+          repository: feathery-org/docs
+          ref: starlight
+          token: ${{ secrets.DOCS_READ_TOKEN }}
+          path: docs
+          persist-credentials: false
+
+      - name: Setup Node.js
+        if: steps.src.outputs.changed == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'yarn'
+          cache-dependency-path: |
+            head/yarn.lock
+            base/yarn.lock
+
+      # TypeDoc resolves imported types through each checkout's own node_modules.
+      - name: Install dependencies
+        if: steps.src.outputs.changed == 'true'
+        run: |
+          (cd head && yarn install --frozen-lockfile --ignore-scripts)
+          (cd base && yarn install --frozen-lockfile --ignore-scripts)
+          (cd docs && npm ci)
+
+      # The generator writes into the docs checkout, so each run's output is copied out before the next.
+      - name: Generate SDK reference (base, then head)
+        if: steps.src.outputs.changed == 'true'
+        run: |
+          out=docs/src/content/docs/sdk-reference
+          node docs/scripts/gen-sdk.mjs --repo "$GITHUB_WORKSPACE/base"
+          cp -R "$out" "$RUNNER_TEMP/sdk-base"
+          node docs/scripts/gen-sdk.mjs --repo "$GITHUB_WORKSPACE/head"
+          cp -R "$out" "$RUNNER_TEMP/sdk-head"
+
+      # The trusted workflow swaps the placeholder for the real deploy URL.
+      - name: Diff public docs
+        id: diff
+        env:
+          SRC_CHANGED: ${{ steps.src.outputs.changed }}
+        run: |
+          mkdir -p "$ARTIFACT_DIR"
+          jq -n --argjson number "$PR_NUMBER" --arg head_sha "$HEAD_SHA" '{number: $number, head_sha: $head_sha}' > "$ARTIFACT_DIR/pr.json"
+          : > "$ARTIFACT_DIR/diff.md"
+          if [ "$SRC_CHANGED" = "true" ]; then
+            (cd docs && node scripts/docs-diff.mjs sdk "$RUNNER_TEMP/sdk-base" "$RUNNER_TEMP/sdk-head" --preview "https://PREVIEW_URL_PLACEHOLDER") > "$ARTIFACT_DIR/diff.md"
+          fi
+          if [ -s "$ARTIFACT_DIR/diff.md" ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; else echo "changed=false" >> "$GITHUB_OUTPUT"; fi
+
+      # The docs checkout still holds the head output from the last generator run.
+      - name: Build docs preview
+        if: steps.diff.outputs.changed == 'true'
+        working-directory: docs
+        run: |
+          npm run build
+          cp -R dist "$ARTIFACT_DIR/dist"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: public-docs
+          path: ${{ env.ARTIFACT_DIR }}
+          retention-days: 7
+          if-no-files-found: error

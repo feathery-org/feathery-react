@@ -45,23 +45,57 @@ export type FieldValues = {
   [fieldKey: string]: FeatheryFieldTypes;
 };
 
+/** Options accepted by {@link init}. */
 type InitOptions = {
+  /**
+   * Unique ID of the user filling out forms. Anything unique per user works.
+   * If omitted, Feathery generates one and tracks it with `userTracking`.
+   */
   userId?: string;
+  /**
+   * When `userId` is passed and differs from the ID in the tracking cookie,
+   * save it to the cookie so later visits resume as that user. Defaults to `true`.
+   */
   cacheUserId?: boolean;
+  /** @internal */
   collaboratorId?: string;
+  /** @internal */
   collaboratorReview?: '' | 'readOnly' | 'editable';
+  /**
+   * IDs of forms to fetch during initialization, so they render faster later.
+   * The `firebase` global is available after preloading a form with Firebase login enabled.
+   */
   preloadForms?: string[];
+  /**
+   * How Feathery generates and remembers user IDs when `userId` isn't passed.
+   * Cookies can be cleared by the user; fingerprints persist. Defaults to `'cookie'`.
+   */
   userTracking?: 'cookie' | 'fingerprint';
+  /**
+   * Comma-separated ISO 639-1 codes, in priority order, e.g. `'es,fr'`. Forms show
+   * in the first language that has an uploaded translation, or as written in the editor otherwise.
+   */
   language?: string;
+  /**
+   * Name of a dashboard theme to apply to every form shown this session instead of
+   * each form's own theme, e.g. for dark mode. Assets missing from the new theme
+   * are swapped for same-named assets or dropped.
+   */
   theme?: string;
+  /** Don't send form data to Feathery's servers. Available on the Business plan. */
   noSave?: boolean;
-  // Token from a one-time or expiring access link. Read from the `_lt` URL
-  // param when not passed.
+  /**
+   * Token from a one-time or expiring access link. Read from the `_lt` URL
+   * param when not passed.
+   */
   linkToken?: string;
-  // Content-Security-Policy nonce of the host page. Added to every script and
-  // style tag the SDK injects, including those inside custom component
-  // iframes, so forms render under a strict CSP without 'unsafe-inline'.
+  /**
+   * Content-Security-Policy nonce of the host page. Feathery adds it to every
+   * script and style tag it injects, including those inside custom component
+   * iframes, so forms render under a strict CSP without `'unsafe-inline'`.
+   */
   cspNonce?: string;
+  /** @internal */
   _enterpriseRegion?: string;
   _localBackendUrl?: string;
 };
@@ -147,6 +181,44 @@ export const fileRetryStatus: Record<string, boolean> = {};
 // File fields whose values were restored from the server, not uploaded here
 export const restoredFileKeys = new Set<string>();
 
+/**
+ * Initializes the SDK with your SDK key and the current user. Call it once, before
+ * rendering a form or using any other SDK function.
+ *
+ * @param sdkKey - Admin or user SDK key, from your Feathery dashboard. With a user SDK key the user ID is inferred from the key.
+ * @param options - User, preloading, language and theme options.
+ * @returns A promise that resolves with the user ID the session ended up with.
+ *
+ * @remarks
+ * Only the first call takes effect; later calls resolve with the current user ID
+ * and ignore their options. Use {@link updateUserId} or {@link updateTheme} to
+ * change the user or theme afterwards.
+ *
+ * Throws if `sdkKey` is missing or if `options.userId` is passed but empty.
+ *
+ * @example
+ * ```tsx
+ * import { init, Form } from '@feathery/react';
+ *
+ * init('<SDKKey>', {
+ *   userId: 'user-123',
+ *   preloadForms: ['aBcDeF'],
+ *   language: 'es,fr'
+ * });
+ *
+ * export default function App() {
+ *   return <Form formId='aBcDeF' />;
+ * }
+ * ```
+ *
+ * @example
+ * Wait for the user ID Feathery assigned:
+ * ```ts
+ * const userId = await init('<SDKKey>');
+ * ```
+ *
+ * @category Setup
+ */
 function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
   if (!sdkKey || typeof sdkKey !== 'string') {
     throw new errors.SDKKeyError();
@@ -305,6 +377,29 @@ function resetSubmissionState(): void {
   initState.fieldValuesInitialized = false;
 }
 
+/**
+ * Switches the session to a different user, or renames the current user.
+ *
+ * @param newUserId - The user ID to switch to. If omitted, Feathery generates a new unique ID.
+ * @param merge - If `true`, the current user's data (field values, metrics) is merged into `newUserId` and the form stays mounted. If `false`, the session starts fresh as `newUserId`. Defaults to `false`.
+ *
+ * @remarks
+ * Without `merge`, field values from the previous user are cleared, internal `_`
+ * URL parameters are stripped, and every rendered form remounts (the page reloads
+ * if the user is logged in through {@link LoginForm}).
+ *
+ * The new ID is saved to the tracking cookie when `userTracking` is `'cookie'`.
+ *
+ * @example
+ * ```ts
+ * import { updateUserId } from '@feathery/react';
+ *
+ * // After your own login, attach the anonymous session to the real user
+ * await updateUserId(account.id, true);
+ * ```
+ *
+ * @category Setup
+ */
 async function updateUserId(newUserId?: string, merge = false): Promise<void> {
   if (!newUserId) newUserId = uuidv4();
   if (merge) await defaultClient.updateUserId(newUserId, true);
@@ -354,6 +449,25 @@ function adoptLinkRedemption(token: string, redemption: LinkRedemption): void {
   resetSubmissionState();
 }
 
+/**
+ * Switches every rendered form to a different dashboard theme, e.g. to follow the
+ * site's dark mode.
+ *
+ * @param newTheme - Name of the theme as it appears in your dashboard. Pass an empty string to go back to each form's own theme.
+ *
+ * @remarks
+ * Forms remount to apply the theme. It overrides the `theme` option passed to {@link init}.
+ *
+ * @example
+ * ```ts
+ * import { updateTheme } from '@feathery/react';
+ *
+ * const dark = window.matchMedia('(prefers-color-scheme: dark)');
+ * dark.addEventListener('change', (e) => updateTheme(e.matches ? 'Dark' : ''));
+ * ```
+ *
+ * @category Setup
+ */
 async function updateTheme(newTheme = '') {
   initState.theme = newTheme;
   await remountAllForms(true);
@@ -379,7 +493,34 @@ export function normalizeKnownAsciiValues<T extends Record<string, any>>(
   return normalizeAsciiFieldValues(values, fields, fields.size > 0);
 }
 
-/** Convert user-provided files to the promises expected by file fields. */
+/**
+ * Sets field values for the current user and saves them to Feathery.
+ *
+ * @param userVals - Object of the shape `{ <fieldId>: <value> }`, keyed by form field or hidden field ID.
+ * @param rerender - Rerender rendered forms so they show the new values. Defaults to `true`.
+ * @param skipServerSubmit - Only update the values in the browser, without saving them. Defaults to `false`.
+ *
+ * @remarks
+ * Value types depend on the field: a `File` (or array of them) for file upload
+ * fields, a Base64 PNG data URL for signature fields, an array for repeating or
+ * multi-select fields, and a string, number or boolean otherwise. Base64 images
+ * are converted to PNG files, and files are stored as promises of `File`.
+ *
+ * Inside event handlers you can also write `context.fields[<fieldId>].value` directly.
+ *
+ * @example
+ * ```ts
+ * import { setFieldValues } from '@feathery/react';
+ *
+ * setFieldValues({
+ *   first_name: 'Ada',
+ *   plan: 'pro',          // hidden field
+ *   id_document: file     // File from an <input type="file">
+ * });
+ * ```
+ *
+ * @category Field values
+ */
 function setFieldValues(
   userVals: FieldValues,
   rerender = true,
@@ -398,6 +539,29 @@ function setFieldValues(
   if (rerender) rerenderAllForms();
 }
 
+/**
+ * Returns all form and hidden field values of the current user.
+ *
+ * @returns A copy of the values, shaped `{ <fieldId>: <value> }`.
+ *
+ * @remarks
+ * File values, including signatures set from a Base64 image, are promises of a
+ * `File`. Repeating fields hold an array. Values load when a form session starts,
+ * so they may be empty before the first form renders.
+ *
+ * The result is a copy: changing it doesn't update the form. Use {@link setFieldValues}.
+ *
+ * @example
+ * ```ts
+ * import { getFieldValues } from '@feathery/react';
+ *
+ * const values = getFieldValues();
+ * const email = values.email as string;
+ * const idFile = await (values.id_document as Promise<File>);
+ * ```
+ *
+ * @category Field values
+ */
 function getFieldValues() {
   // Make a copy so users can't set fieldValues directly
   return { ...fieldValues };

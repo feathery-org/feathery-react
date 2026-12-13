@@ -1,0 +1,136 @@
+name: public docs comment
+
+# Trusted half: runs from the default branch, never checks out or runs PR code.
+# Everything in the artifact was produced by PR code, so it is treated as untrusted data.
+on:
+  workflow_run:
+    workflows: [public docs preview]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: public-docs-comment-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  comment:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment: docs-preview
+    env:
+      ARTIFACT_DIR: ${{ runner.temp }}/artifact
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: public-docs
+          path: ${{ env.ARTIFACT_DIR }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Validate artifact
+        id: pr
+        env:
+          EXPECTED_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          number=$(jq -r '.number' "$ARTIFACT_DIR/pr.json")
+          sha=$(jq -r '.head_sha' "$ARTIFACT_DIR/pr.json")
+          if ! [[ "$number" =~ ^[1-9][0-9]{0,9}$ ]] || [ "$number" != "$EXPECTED_NUMBER" ]; then
+            echo "::error::Artifact PR number does not match the triggering run's PR"
+            exit 1
+          fi
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || [ "$sha" != "$EXPECTED_SHA" ]; then
+            echo "::error::Artifact head sha does not match the triggering run"
+            exit 1
+          fi
+          diff="$ARTIFACT_DIR/diff.md"
+          if [ ! -f "$diff" ] || [ -L "$diff" ]; then
+            echo "::error::Artifact has no diff.md"
+            exit 1
+          fi
+          if [ -s "$diff" ]; then
+            if [ ! -d "$ARTIFACT_DIR/dist" ] || [ -L "$ARTIFACT_DIR/dist" ]; then
+              echo "::error::Artifact has a diff but no dist/"
+              exit 1
+            fi
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+      # A newer push has its own run, so an older run must not overwrite its preview or comment.
+      - name: Skip if PR head moved
+        id: fresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)
+          if [ "$current" = "$EXPECTED_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "PR head is now $current, not $EXPECTED_SHA; skipping."
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Runs from an empty directory so a netlify.toml or functions folder in the artifact is never picked up.
+      - name: Deploy docs preview
+        id: deploy
+        if: steps.fresh.outputs.current == 'true' && steps.pr.outputs.changed == 'true'
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_DOCS_SITE_ID }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          work=$(mktemp -d)
+          (cd "$work" && npx --yes netlify-cli@27.29.0 deploy --no-build --dir "$ARTIFACT_DIR/dist" --alias "react-pr-${PR_NUMBER}" --site "$NETLIFY_SITE_ID" --message "feathery-react PR #${PR_NUMBER}" --json) > "$RUNNER_TEMP/deploy.json"
+          url=$(jq -r '.deploy_url' "$RUNNER_TEMP/deploy.json")
+          if ! [[ "$url" =~ ^https://[A-Za-z0-9.-]+$ ]]; then
+            echo "::error::Unexpected deploy URL from Netlify"
+            exit 1
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Update PR comment and label
+        if: steps.fresh.outputs.current == 'true'
+        uses: actions/github-script@v8
+        env:
+          CHANGED: ${{ steps.pr.outputs.changed }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          PREVIEW_URL: ${{ steps.deploy.outputs.url }}
+          DIFF_FILE: ${{ env.ARTIFACT_DIR }}/diff.md
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- public-docs-diff -->';
+            const label = 'public docs';
+            const issue = { owner: context.repo.owner, repo: context.repo.repo, issue_number: Number(process.env.PR_NUMBER) };
+            const comments = await github.paginate(github.rest.issues.listComments, issue);
+            const existing = comments.find((c) => c.user.login === 'github-actions[bot]' && c.body.startsWith(marker));
+
+            if (process.env.CHANGED === 'true') {
+              const diff = fs.readFileSync(process.env.DIFF_FILE, 'utf8').split(marker).join('').trim();
+              let body = `${marker}\n${diff.split('https://PREVIEW_URL_PLACEHOLDER').join(process.env.PREVIEW_URL)}\n`;
+              // GitHub rejects comment bodies over 65536 characters.
+              if (body.length > 65000) body = body.slice(0, 65000) + '\n\n_Diff truncated; see the preview for the full pages._\n';
+              if (existing) await github.rest.issues.updateComment({ ...issue, comment_id: existing.id, body });
+              else await github.rest.issues.createComment({ ...issue, body });
+              await github.rest.issues.addLabels({ ...issue, labels: [label] });
+            } else {
+              if (existing) await github.rest.issues.deleteComment({ ...issue, comment_id: existing.id });
+              try {
+                await github.rest.issues.removeLabel({ ...issue, name: label });
+              } catch (e) {
+                if (e.status !== 404) throw e;
+              }
+            }

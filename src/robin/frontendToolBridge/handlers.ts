@@ -218,6 +218,7 @@ const RENDER_ACTIONS: ReadonlySet<string> = new Set<FormToolActionName>([
   'document_resolve'
 ]);
 
+/** @internal */
 export function createFormToolActions(
   deps: FormToolHandlerDeps
 ): Record<string, FormToolAction> {

@@ -339,41 +339,346 @@ export * from './grid/StyledContainer';
 const isDocusignDraft = (draft: boolean, data: any) =>
   data?.docusign_status ? data.docusign_status === 'created' : draft;
 
+/** Props of the {@link Form} component, also accepted by `renderAt`. */
 export interface Props {
+  /**
+   * ID of the form to show, from the form's settings page in the dashboard.
+   * @category Basics
+   */
   formId: string;
+  /**
+   * Runs every time the user changes one or more field values.
+   *
+   * @remarks
+   * Not called for values set from code with `setFieldValues` or `field.value`. Can be async.
+   *
+   * @example
+   * ```tsx
+   * <Form
+   *   formId='aBcDeF'
+   *   onChange={(context) => {
+   *     const { country, ssn } = context.fields;
+   *     if (context.trigger.id === 'country') ssn.required = country.equals('US');
+   *   }}
+   * />
+   * ```
+   * @category Event handlers
+   */
   onChange?: null | ((context: ContextOnChange) => Promise<any> | void);
+  /**
+   * Runs every time a step loads, including the first one.
+   *
+   * @remarks
+   * Use `context.getStepProperties().stepName` to tell steps apart. Can be async.
+   *
+   * @example
+   * ```tsx
+   * <Form
+   *   formId='aBcDeF'
+   *   onLoad={(context) => {
+   *     const { stepName } = context.getStepProperties();
+   *     analytics.track('Step viewed', { stepName });
+   *   }}
+   * />
+   * ```
+   * @category Event handlers
+   */
   onLoad?: null | ((context: FormContext) => Promise<any> | void);
+  /**
+   * Runs once when the form first loads, before the first `onLoad`.
+   *
+   * @example
+   * ```tsx
+   * <Form
+   *   formId='aBcDeF'
+   *   onFormLoad={(context) => {
+   *     context.fields.referrer.value = document.referrer;
+   *   }}
+   * />
+   * ```
+   * @category Event handlers
+   */
   onFormLoad?: null | ((context: FormContext) => Promise<any> | void);
+  /**
+   * Runs once when the user completes the form, after any submit or load events.
+   *
+   * @remarks
+   * Also runs when the user comes back to a form they completed that has edits
+   * disabled. In mobile webviews, Feathery also posts `Form completed` to a WebKit
+   * message handler named `feathery`, calls `onComplete()` on an Android
+   * `FeatheryInterface`, or posts to the React Native WebView, if present. Can be async.
+   *
+   * @example
+   * ```tsx
+   * <Form
+   *   formId='aBcDeF'
+   *   onFormComplete={(context) => context.openUrl('/dashboard', '_self')}
+   * />
+   * ```
+   * @category Event handlers
+   */
   onFormComplete?: null | ((context: FormContext) => Promise<any> | void);
+  /**
+   * Runs when a step is about to be submitted, after it passes validation and
+   * before the data is saved.
+   *
+   * @remarks
+   * Setting a field error here, e.g. `context.fields.email.setError('Taken')`,
+   * stops the submission. Can be async; return a promise to make the submission wait.
+   *
+   * @example
+   * ```tsx
+   * <Form
+   *   formId='aBcDeF'
+   *   onSubmit={async (context) => {
+   *     const email = context.submitFields.email?.value as string;
+   *     if (email && !(await isEmailAvailable(email)))
+   *       context.fields.email.setError('That email is already registered');
+   *   }}
+   * />
+   * ```
+   * @category Event handlers
+   */
   onSubmit?: null | ((context: ContextOnSubmit) => Promise<any> | void);
+  /**
+   * Runs when the form hits an error, such as invalid user input or a failed integration.
+   *
+   * @remarks
+   * Not called for errors you set yourself with `field.setError`. Can be async.
+   *
+   * @example
+   * ```tsx
+   * <Form
+   *   formId='aBcDeF'
+   *   onError={(context) => logError(context.errorFieldId, context.errorMessage)}
+   * />
+   * ```
+   * @category Event handlers
+   */
   onError?: null | ((context: ContextOnError) => Promise<any> | void);
+  /**
+   * Runs when an element listed in `onViewElements` enters or leaves the viewport.
+   *
+   * @remarks
+   * Runs once per change in visibility of each listed element. Can be async.
+   *
+   * @example
+   * ```tsx
+   * <Form
+   *   formId='aBcDeF'
+   *   onViewElements={['terms-text']}
+   *   onView={(context) => {
+   *     const { elementId, isVisible } = context.visibilityStatus;
+   *     if (elementId === 'terms-text' && isVisible) markTermsSeen();
+   *   }}
+   * />
+   * ```
+   * @category Event handlers
+   */
   onView?: null | ((context: ContextOnView) => Promise<any> | void);
+  /**
+   * Runs when the user triggers an element's actions, usually by clicking a button
+   * or container.
+   *
+   * @remarks
+   * Runs twice per click: once before the element's actions run and once after.
+   * `context.beforeClickActions` is `true` on the first run. If the step has
+   * validation errors it doesn't run until they are fixed and the element is
+   * clicked again. Can be async; the actions wait for a returned promise.
+   *
+   * @example
+   * ```tsx
+   * <Form
+   *   formId='aBcDeF'
+   *   onAction={(context) => {
+   *     if (context.trigger.id === 'talk-to-sales') context.goToStep('Contact');
+   *   }}
+   * />
+   * ```
+   * @category Event handlers
+   */
   onAction?: null | ((context: ContextOnAction) => Promise<any> | void);
-  // Runs after a toolbar action (Sign / Create Draft / Download / Save /
-  // Continue) on the Generate Documents review screen has completed.
+  /**
+   * Runs after the user completes an action (Sign, Create Draft, Download, Save or
+   * Continue) on the Generate Documents review screen.
+   *
+   * @remarks
+   * The Sign button reads "Send for signature" unless the user is the only signer
+   * and signs with Feathery eSign; either way its `action` is `'sign'`.
+   *
+   * @example
+   * ```tsx
+   * <Form
+   *   formId='aBcDeF'
+   *   onDocumentReview={(context) => {
+   *     const { action, envelopeIds } = context.trigger;
+   *     if (action === 'sign') markSentForSignature(envelopeIds);
+   *   }}
+   * />
+   * ```
+   * @category Event handlers
+   */
   onDocumentReview?:
     | null
     | ((context: ContextOnDocumentReview) => Promise<any> | void);
+  /**
+   * IDs of elements whose visibility `onView` reports.
+   * @category Event handlers
+   */
   onViewElements?: string[];
+  /**
+   * Save the page's URL query parameters as field values, keyed by parameter name.
+   * Also enabled by the form's own setting in the dashboard. Defaults to `false`.
+   * @category Basics
+   */
   saveUrlParams?: boolean;
+  /**
+   * Starting field values, shaped `{ <fieldId>: <value> }`. Values are cast to each field's type and saved.
+   * @category Basics
+   */
   initialValues?: FieldValues;
+  /**
+   * ID of the step the user sees first, instead of the form's starting step.
+   * @category Basics
+   */
   initialStepId?: string;
+  /**
+   * Hide the navigation bar shown on test and draft forms. Defaults to `false`.
+   * @category Display
+   */
   hideTestUI?: boolean;
+  /**
+   * Comma-separated ISO 639-1 codes, in priority order, for this form only.
+   * Overrides the `language` passed to `init`. Changing it remounts the form.
+   * @category Basics
+   */
   language?: string;
+  /**
+   * Loader to show while the form first loads.
+   *
+   * @remarks
+   * By default no loader shows, except while waiting on login. `show: true` always
+   * shows it and `show: false` never does.
+   *
+   * @example
+   * ```tsx
+   * <Form
+   *   formId='aBcDeF'
+   *   initialLoader={{
+   *     show: true,
+   *     loader: <Spinner />,
+   *     initialContainerHeight: '400px'
+   *   }}
+   * />
+   * ```
+   * @category Display
+   */
   initialLoader?: InitialLoader;
+  /**
+   * Shows the form as a popup over the page instead of inline. The page behind is
+   * dimmed and blurred.
+   *
+   * @remarks
+   * Pass both `show` and `onHide`: the user closes the popup by clicking outside
+   * it or on its `X`, which only calls `onHide`.
+   *
+   * @example
+   * ```tsx
+   * function App() {
+   *   const [open, setOpen] = useState(false);
+   *   return (
+   *     <>
+   *       <button onClick={() => setOpen(true)}>Get started</button>
+   *       <Form
+   *         formId='aBcDeF'
+   *         popupOptions={{ show: open, onHide: () => setOpen(false) }}
+   *       />
+   *     </>
+   *   );
+   * }
+   * ```
+   * @category Display
+   */
   popupOptions?: PopupOptions;
+  /**
+   * Extra props per element, keyed by element ID.
+   *
+   * @example
+   * ```tsx
+   * <Form
+   *   formId='aBcDeF'
+   *   elementProps={{ promo_code: { style: { visibility: 'hidden' } } }}
+   * />
+   * ```
+   * @category Customization
+   */
   elementProps?: ElementProps;
+  /**
+   * A ref that receives the form's {@link FormContext} once the form renders, so
+   * you can read state and call its functions from outside event handlers.
+   *
+   * @example
+   * ```tsx
+   * const context = useRef<FormContext>(null);
+   * // ...
+   * <Form formId='aBcDeF' contextRef={context} />
+   * // later
+   * context.current?.goToStep('Review');
+   * ```
+   * @category Customization
+   */
   contextRef?: React.MutableRefObject<null | FormContext>;
+  /**
+   * Props for the underlying HTML `<form>` element, e.g. `{ autoComplete: 'off' }`.
+   * @category Customization
+   */
   formProps?: Record<string, any>;
+  /**
+   * Your own components to place inside specific containers, keyed by container ID.
+   * A component is added after anything the container already holds.
+   *
+   * @example
+   * ```tsx
+   * <Form
+   *   formId='aBcDeF'
+   *   customComponents={{ 'plan-summary': <PlanSummary /> }}
+   * />
+   * ```
+   * @category Customization
+   */
   customComponents?: Record<string, any>;
+  /**
+   * Inline styles for the form element.
+   * @category Display
+   */
   style?: { [cssProperty: string]: string };
+  /**
+   * CSS class names for the form element.
+   * @category Display
+   */
   className?: string;
+  /**
+   * Components rendered on every step, absolutely positioned within the form, e.g. animations.
+   * @category Customization
+   */
   children?: ReactNode;
+  /** @internal */
   _draft?: boolean;
+  /**
+   * Show the form read-only: fields can't be edited, and validation and
+   * submission are off. Defaults to `false`.
+   * @category Basics
+   */
   readOnly?: boolean;
+  /**
+   * Track the current step in the URL hash so the browser's back and forward
+   * buttons move between steps. Overrides the form's "Track Step with URL Hash" setting.
+   * @category Display
+   */
   hashNavigation?: boolean;
   // Registers feathery_get_step/fill_step/next_step on document.modelContext
   // when present
+  /** @internal */
   enableFormTools?: boolean;
 }
 
@@ -4639,6 +4944,38 @@ export function JSForm({
   else return null;
 }
 
+/**
+ * Renders a Feathery form. Place it wherever the form should appear in your React app.
+ *
+ * @param props - See the props below. Only `formId` is required.
+ *
+ * @remarks
+ * Call {@link init} before the form renders. The form renders as an HTML `<form>`
+ * element, and only in the browser: during server-side rendering it renders nothing.
+ *
+ * Event handler props receive a {@link FormContext} with form state and functions,
+ * plus extra properties for that event. They can be async.
+ *
+ * @example
+ * ```tsx
+ * import { init, Form } from '@feathery/react';
+ *
+ * init('<SDKKey>');
+ *
+ * export default function Signup() {
+ *   return (
+ *     <Form
+ *       formId='aBcDeF'
+ *       initialValues={{ email: 'ada@example.com' }}
+ *       onSubmit={(context) => saveToBackend(context.submitFields)}
+ *       onFormComplete={() => router.push('/welcome')}
+ *     />
+ *   );
+ * }
+ * ```
+ *
+ * @category Components
+ */
 export default function ReactForm(props: Props) {
   let [internalId, setInternalId] = useState('');
   // Cannot use uuidv4 on server-side
