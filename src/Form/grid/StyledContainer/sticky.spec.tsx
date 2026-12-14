@@ -2,26 +2,36 @@ import { render, renderHook } from '@testing-library/react';
 import { StyledContainer } from '.';
 import { useFormattedNode } from './hooks';
 import { getContainerStyles } from './styles';
-import { FORM_Z_INDEX } from '../../../utils/styles';
+import {
+  FIXED_CONTAINER_Z_INDEX,
+  STICKY_CONTAINER_Z_INDEX
+} from '../../../utils/styles';
 
 const BREAKPOINT = 480;
 const MOBILE = `@media (max-width: ${BREAKPOINT}px)`;
 const STICKY_KEYS = ['position', 'top', 'alignSelf', 'zIndex'];
 
+// gig's axis is inverted vs CSS: a parent with axis 'column' lays its
+// children side by side (a sidebar beside content), 'row' stacks them
 const containerNode = ({
   styles = {},
   mobileStyles,
-  parentAxis = 'row',
-  width = 'fill'
+  parentAxis = 'column',
+  parentMobileAxis,
+  width = 'fill',
+  height = 'fit'
 }: {
   styles?: Record<string, unknown>;
   mobileStyles?: Record<string, unknown>;
   parentAxis?: string;
+  parentMobileAxis?: string;
   width?: string;
+  height?: string;
 } = {}) => {
   const parent: any = {
     id: 'row',
     axis: parentAxis,
+    ...(parentMobileAxis ? { mobile_axis: parentMobileAxis } : {}),
     height: 'fit',
     styles: {},
     parent: { id: 'root' }
@@ -35,7 +45,7 @@ const containerNode = ({
     children: [],
     properties: {},
     axis: 'column',
-    height: 'fit',
+    height,
     width,
     styles,
     ...(mobileStyles ? { mobile_styles: mobileStyles } : {})
@@ -80,7 +90,7 @@ describe('sticky container styles', () => {
       position: 'sticky',
       top: '16px',
       alignSelf: 'flex-start',
-      zIndex: FORM_Z_INDEX
+      zIndex: STICKY_CONTAINER_Z_INDEX
     };
     expect(pick(desktop)).toEqual(sticky);
     expect(pick(mobile)).toEqual(sticky);
@@ -90,6 +100,7 @@ describe('sticky container styles', () => {
     [0, '0px'],
     [72, '72px'],
     ['24', '24px'],
+    [-10, '0px'],
     ['', '16px'],
     [null, '16px']
   ])('pins at a sticky_top of %p', (stickyTop, top) => {
@@ -99,19 +110,34 @@ describe('sticky container styles', () => {
     expect(desktop.top).toBe(top);
   });
 
-  it('wins over the row alignment the container would otherwise take', () => {
+  it('wins over the vertical alignment and fill height it would otherwise take', () => {
+    const centred = containerStyles(
+      containerNode({
+        styles: { position: 'sticky', vertical_layout: 'center' }
+      })
+    );
+    expect(centred.desktop.alignSelf).toBe('flex-start');
+    const fill = containerStyles(
+      containerNode({ styles: { position: 'sticky' }, height: 'fill' })
+    );
+    expect(fill.desktop.alignSelf).toBe('flex-start');
+  });
+
+  it('keeps the horizontal alignment of a container stacked in a column', () => {
     const { desktop } = containerStyles(
       containerNode({
         styles: { position: 'sticky', layout: 'center' },
+        parentAxis: 'row',
         width: '200px'
       })
     );
-    expect(desktop.alignSelf).toBe('flex-start');
+    expect(desktop.position).toBe('sticky');
+    expect(desktop.alignSelf).toBe('center');
   });
 
   it('leaves alignment in a column to the column', () => {
     const { desktop } = containerStyles(
-      containerNode({ styles: { position: 'sticky' }, parentAxis: 'column' })
+      containerNode({ styles: { position: 'sticky' }, parentAxis: 'row' })
     );
     expect(desktop.position).toBe('sticky');
     expect(desktop.alignSelf).toBeUndefined();
@@ -133,12 +159,34 @@ describe('sticky container styles', () => {
     });
   });
 
-  it('keeps the row alignment of a container sticky on desktop only', () => {
+  it('keeps the vertical alignment of a container sticky on desktop only', () => {
+    const { mobile } = containerStyles(
+      containerNode({
+        styles: { position: 'sticky', vertical_layout: 'center' },
+        mobileStyles: { position: '' }
+      })
+    );
+    expect(mobile.alignSelf).toBe('center');
+  });
+
+  it('unpins on mobile when the row stacks into a column there', () => {
+    const { desktop, mobile } = containerStyles(
+      containerNode({
+        styles: { position: 'sticky' },
+        parentMobileAxis: 'row'
+      })
+    );
+    expect(desktop.alignSelf).toBe('flex-start');
+    expect(mobile.position).toBe('sticky');
+    expect(mobile.alignSelf).toBe('auto');
+  });
+
+  it('takes the mobile horizontal alignment when the row stacks on mobile', () => {
     const { mobile } = containerStyles(
       containerNode({
         styles: { position: 'sticky', layout: 'center' },
-        width: '200px',
-        mobileStyles: { position: '' }
+        parentMobileAxis: 'row',
+        width: '200px'
       })
     );
     expect(mobile.alignSelf).toBe('center');
@@ -151,14 +199,13 @@ describe('sticky container styles', () => {
     expect(pick(desktop)).toEqual({
       position: 'relative',
       top: 'auto',
-      alignSelf: 'auto',
       zIndex: 'auto'
     });
     expect(pick(mobile)).toEqual({
       position: 'sticky',
       top: '8px',
       alignSelf: 'flex-start',
-      zIndex: FORM_Z_INDEX
+      zIndex: STICKY_CONTAINER_Z_INDEX
     });
   });
 
@@ -182,6 +229,15 @@ describe('sticky container styles', () => {
     expect(pick(mobile)).toEqual({});
   });
 
+  it('only sticks containers below the root, as the editor allows', () => {
+    const root = containerNode({ styles: { position: 'sticky' } });
+    delete root.parent;
+    expect(pick(containerStyles(root).desktop)).toEqual({});
+    const element = containerNode({ styles: { position: 'sticky' } });
+    element.isElement = true;
+    expect(pick(containerStyles(element).desktop).position).toBeUndefined();
+  });
+
   it.each([
     ['not positioned', {}],
     ['fixed', { position: 'fixed' }]
@@ -189,6 +245,11 @@ describe('sticky container styles', () => {
     const { desktop, mobile } = containerStyles(containerNode({ styles }));
     expect(pick(desktop)).toEqual({});
     expect(pick(mobile)).toEqual({});
+  });
+
+  it('stacks above inputs scrolling past and below fixed containers', () => {
+    expect(STICKY_CONTAINER_Z_INDEX).toBeGreaterThan(1);
+    expect(FIXED_CONTAINER_Z_INDEX).toBeGreaterThan(STICKY_CONTAINER_Z_INDEX);
   });
 });
 
@@ -230,7 +291,9 @@ describe('StyledContainer sticky rendering', () => {
       container.querySelectorAll('.styled-container')
     );
     expect(getComputedStyle(fixedCopy).position).toBe('fixed');
-    expect(getComputedStyle(fixedCopy).zIndex).toBe(String(FORM_Z_INDEX + 1));
+    expect(getComputedStyle(fixedCopy).zIndex).toBe(
+      String(FIXED_CONTAINER_Z_INDEX)
+    );
     expect(fixedCopy).toHaveTextContent('Summary');
     expect(getComputedStyle(placeholder).visibility).toBe('hidden');
     expect(placeholder).not.toHaveTextContent('Summary');

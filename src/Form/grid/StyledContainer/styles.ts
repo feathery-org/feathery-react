@@ -2,7 +2,7 @@ import ResponsiveStyles from '../../../elements/styles';
 import { isFill, isFit, isPx } from '../../../utils/hydration';
 import { getElementType, isTableElement } from './utils';
 import { isNum } from '../../../utils/primitives';
-import { FORM_Z_INDEX } from '../../../utils/styles';
+import { STICKY_CONTAINER_Z_INDEX } from '../../../utils/styles';
 
 export const DEFAULT_MIN_SIZE = 50;
 // Offset from the top of the viewport a sticky container pins at, in px
@@ -10,24 +10,37 @@ export const DEFAULT_STICKY_TOP = 16;
 
 const STICKY_KEYS = ['position', 'sticky_top', 'parent_axis'];
 
+// gig's parent_axis is inverted vs CSS: 'column' lays the parent's children
+// side by side (flex-direction: row), so alignSelf is vertical there. Only
+// then does a sticky container need pinning to the top, since stretching to
+// the row's height leaves it no room to stick.
+const pinsToTop = (position: any, parentAxis: any) =>
+  position === 'sticky' && parentAxis === 'column';
+
 /**
  * Sticky containers use native position: sticky, keeping their place in the
  * layout. A viewport that isn't sticky gets neutral values so a mobile
  * override can undo a desktop sticky (and vice versa). Neutrals go first so
  * later alignment rules still set alignSelf; sticky values go last to win.
  */
-const applyStickyNeutral = (styles: ResponsiveStyles) =>
+const applyStickyNeutral = (styles: ResponsiveStyles) => {
+  const desktop = styles.styles ?? {};
+  // Only a desktop pin has to be undone (on mobile); resetting alignSelf
+  // anywhere else would override alignment rules that emit nothing on mobile
+  const desktopPinned = pinsToTop(desktop.position, desktop.parent_axis);
   styles.apply('container', STICKY_KEYS, (position: any, _: any, axis: any) => {
-    if (position === 'sticky') return {};
-    const s: any = { top: 'auto' };
+    const s: any = {};
+    if (desktopPinned && !pinsToTop(position, axis)) s.alignSelf = 'auto';
+    if (position === 'sticky') return s;
+    s.top = 'auto';
     // Fixed containers have their position and stacking set by the fixed copy
     if (position !== 'fixed') {
       s.position = 'relative';
       s.zIndex = 'auto';
     }
-    if (axis === 'row') s.alignSelf = 'auto';
     return s;
   });
+};
 
 const applySticky = (styles: ResponsiveStyles) =>
   styles.apply(
@@ -35,15 +48,15 @@ const applySticky = (styles: ResponsiveStyles) =>
     STICKY_KEYS,
     (position: any, stickyTop: any, axis: any) => {
       if (position !== 'sticky') return {};
-      const top = isNum(stickyTop) ? parseFloat(stickyTop) : DEFAULT_STICKY_TOP;
+      const top = isNum(stickyTop)
+        ? Math.max(0, parseFloat(stickyTop))
+        : DEFAULT_STICKY_TOP;
       const s: any = {
         position: 'sticky',
         top: `${top}px`,
-        // Below fixed containers, above content scrolling past
-        zIndex: FORM_Z_INDEX
+        zIndex: STICKY_CONTAINER_Z_INDEX
       };
-      // In a row, stretching to the row's height leaves no room to stick
-      if (axis === 'row') s.alignSelf = 'flex-start';
+      if (pinsToTop(position, axis)) s.alignSelf = 'flex-start';
       return s;
     }
   );
@@ -95,9 +108,12 @@ export const getContainerStyles = (
     breakpoint
   );
 
-  // node.uuid indicates that the node is from the editor
+  // node.uuid indicates that the node is from the editor. Like the editor,
+  // only containers below the root can stick.
   const isSticky =
     !node.uuid &&
+    !node.isElement &&
+    Boolean(node.parent) &&
     [styles.styles?.position, styles.mobileStyles?.position].includes('sticky');
   if (isSticky) applyStickyNeutral(styles);
 

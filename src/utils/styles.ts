@@ -1,4 +1,7 @@
 export const FORM_Z_INDEX = 1;
+// Above inputs and icons at FORM_Z_INDEX scrolling past, below fixed ones
+export const STICKY_CONTAINER_Z_INDEX = FORM_Z_INDEX + 1;
+export const FIXED_CONTAINER_Z_INDEX = FORM_Z_INDEX + 2;
 export const DEV_NAV_BAR_Z_INDEX = FORM_Z_INDEX + 9;
 export const MODAL_Z_INDEX = DEV_NAV_BAR_Z_INDEX + 9;
 

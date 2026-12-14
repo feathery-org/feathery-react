@@ -10,7 +10,7 @@ import {
   useFormattedNode,
   useNodeType
 } from './hooks';
-import { FORM_Z_INDEX } from '../../../utils/styles';
+import { FIXED_CONTAINER_Z_INDEX } from '../../../utils/styles';
 import { getCellStyle } from './styles';
 import { useFixedContainer } from './hooks/useFixedContainer';
 import classNames from 'classnames';
@@ -246,7 +246,7 @@ export const StyledContainer = forwardRef<HTMLDivElement, StyledContainerProps>(
             css={{
               ...styles,
               position: 'fixed',
-              zIndex: FORM_Z_INDEX + 1
+              zIndex: FIXED_CONTAINER_Z_INDEX
             }}
             ref={fixedContainerRef}
             data-feathery-id={node.key}
