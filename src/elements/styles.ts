@@ -12,13 +12,6 @@ import { CSSProperties } from 'react';
 
 export const DEFAULT_MOBILE_BREAKPOINT = 478;
 
-/**
- * A builder color (hex without '#') as CSS. 'transparent' and an already
- * '#'-prefixed value pass through, as applyBorders treats them.
- */
-export const cssColor = (color: string) =>
-  color === 'transparent' || color.startsWith('#') ? color : `#${color}`;
-
 export const getViewport = (breakpoint = DEFAULT_MOBILE_BREAKPOINT) => {
   return featheryWindow().innerWidth > breakpoint ? 'desktop' : 'mobile';
 };
@@ -603,9 +596,10 @@ export const borderColorProps = [
   'border_left_color'
 ];
 
-// Style colors are stored as hex without the '#', except 'transparent'.
+// Style colors are stored as hex without the '#', except 'transparent'. An
+// already '#'-prefixed value passes through, as applyBorders treats it.
 export const cssColor = (color: string) =>
-  color === 'transparent' ? color : `#${color}`;
+  color === 'transparent' || color.startsWith('#') ? color : `#${color}`;
 
 /**
  * Handles the translation of server-side properties into responsive CSS
