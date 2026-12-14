@@ -1,4 +1,9 @@
 import { getFieldValues } from './init';
+import {
+  getVisiblePositions,
+  stepElementTypes,
+  VisiblePositions
+} from './hideAndRepeats';
 import { isFieldValueEmpty } from './validation';
 
 export type ChecklistStatus = 'complete' | 'partial' | 'empty';
@@ -63,13 +68,41 @@ function locateField(
   return { key, onActiveStep: false };
 }
 
-const isVisible = (
-  { element, onActiveStep }: TrackedField,
-  visiblePositions?: Record<string, boolean[]>
-) => {
-  // Show/hide rules are only evaluated for the open step
-  if (!onActiveStep || !visiblePositions) return true;
-  const flags = visiblePositions[positionKey(element)];
+/**
+ * Show/hide flags by step: the open step's come from the form; other steps'
+ * are worked out on demand (once per step) from the current field values, so
+ * a field a rule hides on another step doesn't count against its section
+ */
+type VisibilityLookup = (field: TrackedField) => boolean[] | undefined;
+
+function visibilityLookup(
+  visiblePositions?: VisiblePositions,
+  steps?: Record<string, any>,
+  internalId?: string
+): VisibilityLookup {
+  const byStep: Record<string, VisiblePositions | null> = {};
+  return ({ element, stepKey, onActiveStep }) => {
+    const key = positionKey(element);
+    if (onActiveStep) return visiblePositions?.[key];
+    if (!stepKey || !internalId) return undefined;
+    if (!(stepKey in byStep)) {
+      const step = steps?.[stepKey];
+      // A copy, since working out the flags sorts the step's containers, with
+      // every element list present
+      const copy = step ? { ...step } : null;
+      if (copy)
+        stepElementTypes.forEach((type: string) => {
+          copy[type] = Array.isArray(step[type]) ? [...step[type]] : [];
+        });
+      byStep[stepKey] = copy ? getVisiblePositions(copy, internalId) : null;
+    }
+    return byStep[stepKey]?.[key];
+  };
+}
+
+const isVisible = (field: TrackedField, lookup: VisibilityLookup) => {
+  if (!field.element) return true;
+  const flags = lookup(field);
   return !flags || flags.some(Boolean);
 };
 
@@ -128,8 +161,8 @@ function isFieldFilled({ key, element }: TrackedField): boolean {
 }
 
 /**
- * How filled in an entry's fields are. Fields on the current step that a
- * show/hide rule hides don't count, and a section whose fields are all hidden
+ * How filled in an entry's fields are. Fields a show/hide rule hides, on any
+ * step, don't count, and a section whose fields are all hidden
  * has nothing left to fill, so it's complete. When any tracked field is
  * required only the required ones decide "complete"; otherwise every field
  * must be filled. `steps` (the form's steps by key) lets fields on other
@@ -139,12 +172,14 @@ export function getChecklistStatus(
   entry: ChecklistEntry,
   step?: any,
   visiblePositions?: Record<string, boolean[]>,
-  steps?: Record<string, any>
+  steps?: Record<string, any>,
+  internalId?: string
 ): ChecklistStatus {
   const keys = getChecklistKeys(entry);
+  const lookup = visibilityLookup(visiblePositions, steps, internalId);
   const tracked = keys
     .map((key) => locateField(key, step, steps))
-    .filter((field) => isVisible(field, visiblePositions));
+    .filter((field) => isVisible(field, lookup));
   if (!tracked.length) return keys.length ? 'complete' : 'empty';
 
   const required = tracked.filter(({ element }) => element?.servar?.required);
@@ -166,13 +201,14 @@ export function getChecklistTarget(
   entry: ChecklistEntry,
   step?: any,
   visiblePositions?: Record<string, boolean[]>,
-  steps?: Record<string, any>
+  steps?: Record<string, any>,
+  internalId?: string
 ): ChecklistTarget | null {
-  const fields = getChecklistKeys(entry).map((key) =>
-    locateField(key, step, steps)
-  );
-  if (fields.some((f) => f.onActiveStep && isVisible(f, visiblePositions)))
-    return { type: 'scroll' };
+  const lookup = visibilityLookup(visiblePositions, steps, internalId);
+  const fields = getChecklistKeys(entry)
+    .map((key) => locateField(key, step, steps))
+    .filter((f) => isVisible(f, lookup));
+  if (fields.some((f) => f.onActiveStep)) return { type: 'scroll' };
   const elsewhere = fields.find((f) => !f.onActiveStep && f.stepKey);
   return elsewhere?.stepKey
     ? { type: 'step', stepKey: elsewhere.stepKey }

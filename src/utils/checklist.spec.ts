@@ -75,6 +75,56 @@ describe('getChecklistStatus', () => {
     );
   });
 
+  describe('fields a rule hides on another step', () => {
+    // Step 2 shows "spouse" only when marital_status is "married"
+    const steps = {
+      'step-2': {
+        key: 'step-2',
+        subgrids: [{ position: [] }],
+        servar_fields: [
+          {
+            ...field('spouse', 'text_field', true, [0]),
+            show_logic: true,
+            hide_ifs: [
+              {
+                index: 0,
+                field_type: 'servar',
+                field_key: 'marital_status',
+                comparison: 'equal',
+                values: ['married']
+              }
+            ]
+          }
+        ]
+      }
+    };
+
+    it('do not count, so the section is complete while hidden', () => {
+      Object.assign(fieldValues, { marital_status: 'single' });
+      expect(
+        getChecklistStatus(entry('spouse'), step, visible, steps, 'form-1')
+      ).toBe('complete');
+    });
+
+    it('count again once the rule shows them', () => {
+      Object.assign(fieldValues, { marital_status: 'married' });
+      expect(
+        getChecklistStatus(entry('spouse'), step, visible, steps, 'form-1')
+      ).toBe('empty');
+    });
+
+    it('are not a click target while hidden', () => {
+      Object.assign(fieldValues, { marital_status: 'single' });
+      expect(
+        getChecklistTarget(entry('spouse'), step, visible, steps, 'form-1')
+      ).toBeNull();
+      Object.assign(fieldValues, { marital_status: 'married' });
+      expect(
+        getChecklistTarget(entry('spouse'), step, visible, steps, 'form-1')
+      ).toEqual({ type: 'step', stepKey: 'step-2' });
+    });
+  });
+
   it('is complete when every tracked field is hidden', () => {
     // e.g. a Revocation section hidden because the trust is irrevocable
     expect(getChecklistStatus(entry('outside_name'), step, visible)).toBe(

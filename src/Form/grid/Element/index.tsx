@@ -115,6 +115,7 @@ const Element = ({ node, form }: any) => {
         stepKey={activeStep?.key}
         activeStep={activeStep}
         steps={form.steps}
+        internalId={form.formInstanceId}
         visiblePositions={visiblePositions}
         runElementActions={runElementActions}
         client={form.client}

@@ -163,6 +163,8 @@ function ProgressBarElement({
   visiblePositions,
   // The form's steps by key, to resolve fields and targets on other steps
   steps,
+  // The form instance, to evaluate show/hide rules on other steps
+  internalId,
   children
 }: any) {
   const styles = useMemo(
@@ -217,12 +219,24 @@ function ProgressBarElement({
     const statuses = entries.map((entry) =>
       editMode
         ? 'empty'
-        : getChecklistStatus(entry, activeStep, visiblePositions, steps)
+        : getChecklistStatus(
+            entry,
+            activeStep,
+            visiblePositions,
+            steps,
+            internalId
+          )
     );
     const targets = entries.map((entry) =>
       editMode
         ? null
-        : getChecklistTarget(entry, activeStep, visiblePositions, steps)
+        : getChecklistTarget(
+            entry,
+            activeStep,
+            visiblePositions,
+            steps,
+            internalId
+          )
     );
     const onEntryClick = (entry: ChecklistEntry, index: number) => {
       const target = targets[index];
