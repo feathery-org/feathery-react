@@ -13,6 +13,7 @@ import HiddenValueInput from '../../components/HiddenValueInput';
 import useSalesforceSync from '../../../hooks/useSalesforceSync';
 import { hasIconGlyph, IconGlyph } from '../../components/icons/iconGlyph';
 import { getInitials, resolveButtonGroupOptions } from './options';
+import { fieldValues } from '../../../utils/init';
 import OptionIndicator from './OptionIndicator';
 import { registerDynamicOptionLabels } from '../../../utils/optionLabels';
 
@@ -30,6 +31,8 @@ function ButtonGroupField({
   editMode,
   formSettings,
   onClick = () => {},
+  // Sets the selection when field-sourced options no longer offer some of it
+  onSourceOptionsChange = () => {},
   elementProps = {},
   errorAttributes = {},
   disabled = false,
@@ -66,6 +69,23 @@ function ButtonGroupField({
     dynamicOptions,
     editMode: !!editMode
   });
+
+  // A selection the source field no longer offers (e.g. a name deleted on an
+  // earlier step) would stay invisible yet pass required validation and be
+  // submitted, so drop it. Only once the source field holds a value, so a
+  // saved answer isn't cleared before its source has loaded.
+  const sourceValuesKey = fromSource
+    ? JSON.stringify(options.map(({ value }) => value))
+    : '';
+  const sourceFieldKey = properties.options_source_field_key;
+  const sourceLoaded = !!sourceFieldKey && sourceFieldKey in fieldValues;
+  useEffect(() => {
+    if (!sourceValuesKey || !sourceLoaded || editMode) return;
+    if (!Array.isArray(fieldVal) || !fieldVal.length) return;
+    const offered = new Set<string>(JSON.parse(sourceValuesKey));
+    const kept = fieldVal.filter((value: any) => offered.has(String(value)));
+    if (kept.length !== fieldVal.length) onSourceOptionsChange(kept);
+  }, [sourceValuesKey, sourceLoaded, fieldVal]);
 
   // Field-sourced options never reach servar.metadata, so register their
   // labels for text variables like {{field}} the way fetched options are
