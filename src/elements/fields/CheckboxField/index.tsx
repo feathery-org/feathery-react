@@ -273,6 +273,9 @@ function CheckboxField({
   elementProps = {},
   errorAttributes = {},
   disabled = false,
+  // Resolved by the field wrapper, which also points aria-describedby at it
+  helperText = '',
+  helperTextId,
   children
 }: any) {
   const styles = useMemo(
@@ -291,7 +294,8 @@ function CheckboxField({
         ...responsiveStyles.getTarget('fc'),
         position: 'relative',
         display: 'flex',
-        alignItems: 'center'
+        // A description under the label keeps the box by its first line
+        alignItems: element.properties?.helper_text ? 'flex-start' : 'center'
       }}
       {...elementProps}
     >
@@ -330,7 +334,8 @@ function CheckboxField({
         <div css={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
           {fieldLabel}
           <FieldHelperText
-            element={element}
+            text={helperText}
+            id={helperTextId}
             responsiveStyles={responsiveStyles}
           />
         </div>

@@ -1,4 +1,4 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo, useId, useMemo } from 'react';
 import { isFit } from '../../utils/hydration';
 import { isNum } from '../../utils/primitives';
 import {
@@ -24,6 +24,7 @@ import {
   applyFieldDecorationStyles,
   FieldHelperText,
   OptionalLabel,
+  resolveHelperText,
   showsOptionalLabel
 } from '../components/FieldDecorations';
 
@@ -752,6 +753,24 @@ Object.entries(Fields).map(([key, Field]: any) => {
         fieldRequired && element.styles?.mark_required_asterisk;
       const showOptional = showsOptionalLabel(element, fieldRequired);
       const hasHelperText = !!element.properties?.helper_text;
+      // Unique per rendered field, so repeated rows don't share an id
+      const helperTextId = useId();
+      const helperText = hasHelperText
+        ? resolveHelperText(element, props.editMode)
+        : '';
+      // Screen readers announce the helper text with the field, as they do its
+      // inline error
+      const errorAttributes = helperText
+        ? {
+            ...props.errorAttributes,
+            'aria-describedby': [
+              props.errorAttributes?.['aria-describedby'],
+              helperTextId
+            ]
+              .filter(Boolean)
+              .join(' ')
+          }
+        : props.errorAttributes;
       // Label editing is only enabled in the form builder canvas
       const labelEditable =
         props.editMode === 'editable' && !!labelCallbacks?.setLabel;
@@ -805,9 +824,11 @@ Object.entries(Fields).map(([key, Field]: any) => {
           fieldLabel={fieldLabel}
           responsiveStyles={styles}
           {...props}
+          errorAttributes={errorAttributes}
+          // Single checkboxes show helper text under their inline label
+          {...(servar?.type === 'checkbox' ? { helperText, helperTextId } : {})}
         />
       );
-      // Single checkboxes show helper text under their inline label instead
       if (!hasHelperText || servar?.type === 'checkbox') return field;
       return (
         <div
@@ -817,11 +838,17 @@ Object.entries(Fields).map(([key, Field]: any) => {
             width: '100%',
             // Stands in for the field's own full height in the cell
             height: '100%',
-            '& > :first-child': styles.getTarget('decoratedField')
+            // The field's box sits just before the helper text. Not its first
+            // child: a signature field's modal renders ahead of its box.
+            '& > :nth-last-child(2)': styles.getTarget('decoratedField')
           }}
         >
           {field}
-          <FieldHelperText element={element} responsiveStyles={styles} />
+          <FieldHelperText
+            text={helperText}
+            id={helperTextId}
+            responsiveStyles={styles}
+          />
         </div>
       );
     }
