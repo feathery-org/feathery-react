@@ -90,4 +90,56 @@ describe('ProgressBarElement stepper', () => {
       else Reflect.deleteProperty(window, 'matchMedia');
     }
   });
+
+  const withMobileViewport = async (run: () => Promise<void>) => {
+    const previous = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: jest.fn(() => ({
+        matches: true,
+        addEventListener: jest.fn(),
+        removeEventListener: jest.fn()
+      }))
+    });
+    try {
+      await run();
+    } finally {
+      if (previous) Object.defineProperty(window, 'matchMedia', previous);
+      else Reflect.deleteProperty(window, 'matchMedia');
+    }
+  };
+
+  it('reads the mobile bar direction and text placement', () =>
+    withMobileViewport(async () => {
+      const { container } = await renderStepper(
+        stepper(
+          {},
+          { bar_direction: 'horizontal' },
+          {
+            mobile_styles: {
+              bar_direction: 'vertical',
+              percent_text_layout: 'none'
+            }
+          }
+        )
+      );
+      // Vertical (no horizontal grid) and without labels
+      expect(container.querySelector('[style*="grid"]')).toBeNull();
+      expect(screen.queryByText('Household')).toBeNull();
+    }));
+
+  it("ignores mobile overrides in the editor's desktop preview", () =>
+    withMobileViewport(async () => {
+      await renderStepper(
+        stepper(
+          {},
+          { stepper_active_label_color: 'ff0000' },
+          { mobile_styles: { stepper_active_label_color: '00ff00' } }
+        ),
+        { editMode: 'editable' }
+      );
+      expect(window.getComputedStyle(screen.getByText('Household')).color).toBe(
+        'rgb(255, 0, 0)'
+      );
+    }));
 });

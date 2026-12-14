@@ -118,4 +118,26 @@ describe('StepperBar', () => {
     expect(style('Two').fontWeight).toBe('700');
     expect(style('One').color).not.toBe('rgb(255, 0, 0)');
   });
+
+  it('sizes the horizontal node row and icons to the circle size', () => {
+    const { container } = render(
+      <StepperBar
+        styles={{ getTarget: () => ({}) }}
+        stepConfigs={[
+          { label: 'One', step_key: 'one' },
+          { label: 'Two', step_key: 'two' }
+        ]}
+        stepKey='two'
+        pendingStepKey='one'
+        stepperStyle={{ circleSize: 40 }}
+      />
+    );
+    const grid = container.querySelector('[style*="grid-template-rows"]');
+    expect((grid as HTMLElement).style.gridTemplateRows).toBe('40px auto');
+    // eslint-disable-next-line no-restricted-globals -- jsdom test
+    const spinner = window.getComputedStyle(
+      container.querySelector('[role="status"]') as HTMLElement
+    );
+    expect(spinner.width).toBe('20px');
+  });
 });

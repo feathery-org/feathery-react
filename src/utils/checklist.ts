@@ -99,7 +99,8 @@ function isAnswered(value: unknown, servar: any): boolean {
     case 'rating':
       return Number(value) > 0;
     case 'slider': {
-      const start = meta.default_value ?? servar.min_length ?? 0;
+      // As the slider starts: a blank default falls back to the minimum
+      const start = meta.default_value || (servar.min_length ?? 0);
       return Number(value) !== Number(start);
     }
     case 'hex_color':

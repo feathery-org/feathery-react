@@ -78,9 +78,9 @@ describe('ProgressBarElement checklist', () => {
     expect(statuses).toEqual(['complete', 'partial', 'empty']);
   });
 
-  it('labels each row with its status for screen readers', () => {
-    const { getByLabelText } = renderChecklist();
-    expect(getByLabelText('Revocation, in progress')).toBeTruthy();
+  it('names a clickable row by its visible text', () => {
+    const { getByRole } = renderChecklist();
+    expect(getByRole('button', { name: 'Revocation' })).toBeTruthy();
   });
 
   it('reads mobile style overrides under the breakpoint', () => {
@@ -132,6 +132,24 @@ describe('ProgressBarElement checklist', () => {
     expect(input.scrollIntoView).toHaveBeenCalled();
     expect(document.activeElement).toBe(input);
     input.remove();
+  });
+
+  it.each([
+    ['color picker', 'reg-swatch'],
+    ['file upload', 'reg-add'],
+    ['matrix', 'reg-0-0'],
+    ['rating', 'reg-1']
+  ])('scrolls to a %s by its first control', (_, id) => {
+    const target = document.createElement('div');
+    target.id = id;
+    target.tabIndex = 0;
+    target.scrollIntoView = jest.fn();
+    document.body.appendChild(target);
+    const { getByText } = renderChecklist();
+    fireEvent.click(getByText('Registration'));
+    expect(target.scrollIntoView).toHaveBeenCalled();
+    expect(document.activeElement).toBe(target);
+    target.remove();
   });
 
   it('is a static preview in the builder', () => {

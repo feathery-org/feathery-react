@@ -18,12 +18,6 @@ export type ChecklistStyle = {
   gap?: number;
 };
 
-const STATUS_TEXT: Record<ChecklistStatus, string> = {
-  complete: 'complete',
-  partial: 'in progress',
-  empty: 'not started'
-};
-
 function StatusIcon({
   status,
   colors
@@ -130,9 +124,6 @@ export default function ChecklistBar({
       {entries.map((entry, index) => {
         const status = statuses[index] ?? 'empty';
         const detail = details[index];
-        const ariaLabel = [entry.label, detail, STATUS_TEXT[status]]
-          .filter(Boolean)
-          .join(', ');
         const content = (
           <>
             <StatusIcon status={status} colors={colors} />
@@ -167,12 +158,10 @@ export default function ChecklistBar({
           <li
             key={`${entry.label}-${index}`}
             data-feathery-checklist-status={status}
-            aria-label={isClickable ? undefined : ariaLabel}
           >
             {isClickable ? (
               <button
                 type='button'
-                aria-label={ariaLabel}
                 onClick={() => onEntryClick(entry, index)}
                 css={{
                   ...rowStyle,
@@ -182,7 +171,7 @@ export default function ChecklistBar({
                   background: 'none',
                   font: 'inherit',
                   color: 'inherit',
-                  textAlign: 'left',
+                  textAlign: 'start',
                   cursor: 'pointer',
                   borderRadius: '4px'
                 }}

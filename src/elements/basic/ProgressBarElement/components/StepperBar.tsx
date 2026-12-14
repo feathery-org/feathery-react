@@ -9,7 +9,6 @@ import { hex } from './color';
 
 const DEFAULT_CIRCLE_SIZE = 28;
 const VERTICAL_CONNECTOR_GAP = 4;
-const PENDING_SPINNER_SIZE = 14;
 const DEFAULT_INACTIVE_COLOR = '#e9ecef';
 const DEFAULT_INACTIVE_TEXT_COLOR = '#888';
 
@@ -62,6 +61,8 @@ function StepperBar({
   stepperStyle?: StepperStyle;
 }) {
   const CIRCLE_SIZE = stepperStyle.circleSize || DEFAULT_CIRCLE_SIZE;
+  // The checkmark and spinner scale with the circle (14px at the default 28)
+  const ICON_SIZE = Math.round(CIRCLE_SIZE / 2);
   const inactiveColor =
     hex(stepperStyle.inactiveColor) ?? DEFAULT_INACTIVE_COLOR;
   const inactiveTextColor =
@@ -121,8 +122,8 @@ function StepperBar({
       aria-label='Loading'
       role='status'
       css={{
-        width: `${PENDING_SPINNER_SIZE}px`,
-        height: `${PENDING_SPINNER_SIZE}px`,
+        width: `${ICON_SIZE}px`,
+        height: `${ICON_SIZE}px`,
         borderRadius: '50%',
         border: '2px solid currentColor',
         borderTopColor: 'transparent',
@@ -144,8 +145,8 @@ function StepperBar({
       pendingSpinner
     ) : isCompleted ? (
       <svg
-        width='14'
-        height='14'
+        width={ICON_SIZE}
+        height={ICON_SIZE}
         viewBox='0 0 24 24'
         fill='none'
         stroke='currentColor'
@@ -288,9 +289,9 @@ function StepperBar({
           gridTemplateColumns: horizontalGridColumns,
           gridTemplateRows: showLabels
             ? labelsOnTop
-              ? 'auto 28px'
-              : '28px auto'
-            : '28px',
+              ? `auto ${CIRCLE_SIZE}px`
+              : `${CIRCLE_SIZE}px auto`
+            : `${CIRCLE_SIZE}px`,
           rowGap: showLabels ? '6px' : '0',
           alignItems: 'center',
           width: '100%'

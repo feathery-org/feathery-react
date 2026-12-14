@@ -86,14 +86,28 @@ function getChecklistStyle(styles: any = {}): ChecklistStyle {
   };
 }
 
+// DOM ids a field's first focusable control can have, most specific first.
+// Fields with options put a hidden error input at the bare key, so their first
+// option wins; most other fields render their input at the key.
+const fieldTargetIds = (key: string) => [
+  `${key}-0`, // button group, radio and checkbox group options, PIN input
+  `${key}-0-0`, // matrix: first question's first option
+  `${key}-1`, // rating: first star
+  `${key}-swatch`, // color picker
+  `${key}-add`, // file upload
+  key
+];
+
 /** Scroll to and focus the first tracked field that's on the page */
 function scrollToChecklistEntry(entry: ChecklistEntry) {
   const doc = featheryDoc();
   if (!doc.getElementById) return;
   for (const key of getChecklistKeys(entry)) {
-    // Button groups put a hidden error input at the key, so prefer the first
-    // option; other fields render their input at the key
-    const target = doc.getElementById(`${key}-0`) ?? doc.getElementById(key);
+    let target: HTMLElement | null = null;
+    for (const id of fieldTargetIds(key)) {
+      target = doc.getElementById(id);
+      if (target) break;
+    }
     if (!target) continue;
     target.scrollIntoView({ behavior: 'smooth', block: 'center' });
     target.focus?.({ preventScroll: true });
@@ -156,12 +170,17 @@ function ProgressBarElement({
     [responsiveStyles]
   );
 
-  // Stepper and checklist styles are resolved in JS rather than media queries,
-  // so read the mobile overrides while under the form's breakpoint
+  // Stepper and checklist styles, the bar direction and the text placement are
+  // resolved in JS rather than media queries, so read the mobile overrides
+  // while under the form's breakpoint. The editor merges mobile styles itself
+  // when previewing mobile, so a narrow editor window mustn't apply them.
   const isMobileViewport = useMobileViewport(
     responsiveStyles.getMobileBreakpoint()
   );
-  const viewportStyles = getViewportStyles(element, isMobileViewport);
+  const viewportStyles = getViewportStyles(
+    element,
+    !editMode && isMobileViewport
+  );
 
   const [, rerender] = useReducer((x) => x + 1, 0);
   // Step whose click is still running (e.g. a slow action logic rule)
@@ -173,7 +192,7 @@ function ProgressBarElement({
     if (isStepper) loadCompletedSteps(client).then(() => rerender());
   }, [isStepper]);
 
-  const vertical = element.styles.bar_direction === 'vertical';
+  const vertical = viewportStyles.bar_direction === 'vertical';
   // Without the step map every target is assumed to exist, as before
   const stepExists = (key?: string) => !!key && (!steps || !!steps[key]);
 
@@ -276,7 +295,7 @@ function ProgressBarElement({
           styles={styles}
           stepConfigs={stepConfigs}
           stepKey={stepKey}
-          textPlacement={element.styles.percent_text_layout}
+          textPlacement={viewportStyles.percent_text_layout}
           onStepClick={onStepClick}
           pendingStepKey={pendingStepKey}
           allowAllNavigation={allowAllNavigation}
@@ -305,7 +324,7 @@ function ProgressBarElement({
     ? userProgress
     : Math.round((100 * (curDepth + 1)) / ((maxDepth || 1) + 1));
 
-  const textPlacement = element.styles.percent_text_layout;
+  const textPlacement = viewportStyles.percent_text_layout;
   const showText = textPlacement && textPlacement !== 'none';
 
   const progressText = getProgressText(element, percent);
@@ -352,8 +371,8 @@ function ProgressBarElement({
           : { marginBottom: '10px' })
       }}
     >
-      <span>{title}</span>
-      <span>{progressText}</span>
+      <span style={{ minWidth: 0 }}>{title}</span>
+      <span style={{ flexShrink: 0 }}>{progressText}</span>
     </div>
   ) : (
     <div

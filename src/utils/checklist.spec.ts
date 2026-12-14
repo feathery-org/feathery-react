@@ -138,6 +138,13 @@ describe('getChecklistStatus', () => {
       });
       Object.assign(fieldValues, { amount: 50 });
       expect(status('amount', withDefault)).toBe('empty');
+      // A cleared default starts the slider at its minimum, as the form does
+      const clearedDefault = field('amount', 'slider', false, [0], {
+        min_length: 10,
+        metadata: { default_value: '' }
+      });
+      Object.assign(fieldValues, { amount: 10 });
+      expect(status('amount', clearedDefault)).toBe('empty');
     });
 
     it('treats the default color as not answered', () => {
