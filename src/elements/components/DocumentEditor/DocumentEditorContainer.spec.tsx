@@ -1653,3 +1653,224 @@ describe("DocumentEditorContainer: Robin's document session", () => {
     debug.mockRestore();
   });
 });
+
+describe('DocumentEditorContainer driven by feathery.generateDocuments', () => {
+  beforeEach(() => {
+    initState.formSchemas = {
+      'standalone-form': {
+        steps: [
+          {
+            id: 'step-editor',
+            buttons: [],
+            subgrids: [
+              {
+                id: 'standalone-container',
+                key: 'ProposalEditor',
+                properties: { document_editor: true }
+              }
+            ]
+          }
+        ]
+      }
+    };
+    (featheryWindow() as any)[PENDING_DRAFTS_KEY] = {};
+    mockFinalizeEnvelope.mockReset();
+    mockFinalizeEnvelopeReview.mockReset();
+    mockGetCurrentEnvelope.mockReset().mockResolvedValue({});
+  });
+
+  it('opens a same-step editor and uses runtime toolbar/DocuSign config with no button in schema', async () => {
+    mockFinalizeEnvelope.mockResolvedValue({
+      id: 'env-rule-1',
+      file: 'https://example.com/finalized.pdf',
+      type: 'pdf',
+      signed: false
+    });
+    mockFinalizeEnvelopeReview.mockResolvedValue({
+      docusign_envelope_id: 'ds-rule-1',
+      status: 'sent'
+    });
+
+    const view = render(
+      <DocumentEditorContainer
+        containerId='standalone-container'
+        formId='form-instance-1'
+      />
+    );
+    expect(
+      view.getByText(/No document yet — generate it to start editing/)
+    ).toBeInTheDocument();
+
+    const ruleAction = {
+      type: ACTION_GENERATE_ENVELOPES,
+      documents: ['tpl-proposal'],
+      envelope_action: 'open_in_editor',
+      editor_mode: 'standalone-container',
+      editor_toolbar_actions: ['sign', 'download'],
+      sign_method: 'docusign',
+      envelope_signers: [
+        { document_id: 'tpl-proposal', email: 'client@example.com' }
+      ]
+    };
+
+    await act(async () => {
+      featheryWindow().dispatchEvent(
+        new CustomEvent('feathery-docx-editor-refresh', {
+          detail: {
+            containerId: 'standalone-container',
+            documents: ['tpl-proposal'],
+            envelopes: [
+              {
+                id: 'env-rule-1',
+                document: 'tpl-proposal',
+                file: 'https://example.com/proposal.docx',
+                type: 'docx',
+                signed: false
+              }
+            ],
+            action: ruleAction,
+            formKey: 'standalone-form'
+          }
+        })
+      );
+    });
+
+    await waitFor(() =>
+      expect(
+        view.getByTestId('editor:https://example.com/proposal.docx')
+      ).toBeInTheDocument()
+    );
+
+    const FeatheryClientMock = jest.requireMock(
+      '../../../utils/featheryClient'
+    ).default;
+    expect(FeatheryClientMock).toHaveBeenCalledWith('standalone-form');
+
+    fireEvent.click(view.getByTestId('terminal:sign'));
+    await waitFor(() =>
+      expect(mockFinalizeEnvelopeReview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sign_method: 'docusign',
+          source_element_id: undefined
+        }),
+        {
+          envelopes: [{ envelopeId: 'env-rule-1' }],
+          envelopeAction: 'sign',
+          draft: false
+        }
+      )
+    );
+    expect(mockFinalizeEnvelope).toHaveBeenCalledWith(
+      'env-rule-1',
+      [
+        expect.objectContaining({
+          document_id: 'tpl-proposal',
+          email: 'client@example.com'
+        })
+      ],
+      'docusign'
+    );
+  });
+
+  it('loads pending runtime packet action on mount (different-step editor) without leaking another button id', async () => {
+    // Even if an unrelated button targets the same container, a runtime packet
+    // from feathery.generateDocuments owns the toolbar config and must not pass
+    // the button's source_element_id.
+    initState.formSchemas = {
+      'mixed-form': {
+        steps: [
+          {
+            id: 'step-1',
+            buttons: [
+              {
+                id: 'unrelated-button',
+                properties: {
+                  actions: [
+                    {
+                      type: ACTION_GENERATE_ENVELOPES,
+                      editor_mode: 'standalone-container',
+                      documents: ['tpl-other'],
+                      editor_toolbar_actions: ['download']
+                    }
+                  ]
+                }
+              }
+            ],
+            subgrids: [
+              {
+                id: 'standalone-container',
+                key: 'ProposalEditor',
+                properties: { document_editor: true }
+              }
+            ]
+          }
+        ]
+      }
+    };
+    const ruleAction = {
+      type: ACTION_GENERATE_ENVELOPES,
+      documents: ['tpl-proposal'],
+      envelope_action: 'open_in_editor',
+      editor_mode: 'standalone-container',
+      editor_toolbar_actions: ['draft'],
+      sign_method: 'docusign',
+      envelope_signers: [
+        { document_id: 'tpl-proposal', email: 'client@example.com' }
+      ]
+    };
+    (featheryWindow() as any)[PENDING_DRAFTS_KEY] = {
+      'standalone-container': {
+        containerId: 'standalone-container',
+        documents: ['tpl-proposal'],
+        envelopes: [
+          {
+            id: 'env-rule-2',
+            document: 'tpl-proposal',
+            file: 'https://example.com/proposal-2.docx',
+            type: 'docx',
+            signed: false
+          }
+        ],
+        action: ruleAction,
+        formKey: 'mixed-form'
+      }
+    };
+    mockFinalizeEnvelope.mockResolvedValue({
+      id: 'env-rule-2',
+      file: 'https://example.com/finalized-2.pdf',
+      type: 'pdf',
+      signed: false
+    });
+    mockFinalizeEnvelopeReview.mockResolvedValue({
+      docusign_envelope_id: 'ds-draft-2',
+      status: 'created'
+    });
+
+    const view = render(
+      <DocumentEditorContainer
+        containerId='standalone-container'
+        formId='form-instance-2'
+      />
+    );
+    await waitFor(() =>
+      expect(
+        view.getByTestId('editor:https://example.com/proposal-2.docx')
+      ).toBeInTheDocument()
+    );
+
+    fireEvent.click(view.getByTestId('terminal:draft'));
+    await waitFor(() =>
+      expect(mockFinalizeEnvelopeReview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sign_method: 'docusign',
+          source_element_id: undefined
+        }),
+        {
+          envelopes: [{ envelopeId: 'env-rule-2' }],
+          envelopeAction: 'sign',
+          draft: true
+        }
+      )
+    );
+  });
+});

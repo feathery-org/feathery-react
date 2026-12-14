@@ -19,6 +19,8 @@ export interface DocumentPacket {
   containerId?: string;
   documents?: GenerateDocumentRef[];
   envelopes?: EditorEnvelope[];
+  action?: Record<string, any>;
+  formKey?: string;
 }
 
 export interface DocumentTab {

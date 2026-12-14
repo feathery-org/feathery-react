@@ -86,10 +86,17 @@ export type QuikDocumentSource = {
 export type FileUploadDocumentSource =
   | { kind: 'file_upload'; field_id: string; field_key?: never }
   | { kind: 'file_upload'; field_key: string; field_id?: never };
+// A form or hidden field whose runtime value holds template UUID(s) or key(s).
+export type FieldDocumentSource = {
+  kind: 'field';
+  field_id: string;
+  field_type?: 'servar' | 'hidden';
+};
 export type GenerateDocumentRef =
   | string
   | QuikDocumentSource
   | FileUploadDocumentSource
+  | FieldDocumentSource
   | {
       kind: 'template';
       document_id: string;
@@ -117,6 +124,7 @@ const documentRefCacheKey = (doc: GenerateDocumentRef) => {
   if (typeof doc === 'string') return doc;
   if (doc.kind === 'quik') return 'quik';
   if (doc.kind === 'file_upload') return `file_upload:${doc.field_id}`;
+  if (doc.kind === 'field') return `field:${doc.field_id}`;
   return String(doc.document_id);
 };
 
@@ -910,10 +918,16 @@ export default class IntegrationClient {
       (doc: GenerateDocumentRef) => typeof doc !== 'string'
     );
 
+    const hasNonTemplateNonFieldSource = documentIds.some(
+      (doc: GenerateDocumentRef) =>
+        typeof doc !== 'string' &&
+        (doc.kind === 'quik' || doc.kind === 'file_upload')
+    );
+
     if (
       !openInEditor &&
       editorContainerId(action) &&
-      templateIdOrNull.includes(null)
+      hasNonTemplateNonFieldSource
     ) {
       return {
         status: 'error',
@@ -1249,8 +1263,9 @@ export default class IntegrationClient {
   }
 
   // The newest envelope for this submission + document, loaded by the in-form
-  // document editor container. Returns {id, file, editor_file, type, signed}
-  // or {} — the editor opens editor_file (controls intact) when present.
+  // document editor container. Returns {id, file, editor_file, document, key,
+  // type, signed, sent, sent_via} or {} — the editor opens editor_file
+  // (controls intact) when present.
   getCurrentEnvelope(documentId: string) {
     const { userId } = initInfo();
     // The form key scopes the lookup to envelopes this form generated.
@@ -1260,6 +1275,26 @@ export default class IntegrationClient {
       ...(this.formKey ? { form_key: this.formKey } : {})
     });
     const url = `${API_URL}document/current-envelope/?${params}`;
+    return this._fetch(url, {}, false).then(async (response) => {
+      if (response) {
+        if (response.ok) return await response.json();
+        else throw Error(parseAPIError(await response.json()));
+      }
+    });
+  }
+
+  // Fetch a specific existing envelope by id for this submission (and form,
+  // when scoped). Used by feathery.openDocumentEditor to open already-generated
+  // documents without re-generating them.
+  getEnvelope(envelopeId: string) {
+    const { userId } = initInfo();
+    const params = encodeGetParams({
+      fuser_key: userId,
+      ...(this.formKey ? { form_key: this.formKey } : {})
+    });
+    const url = `${API_URL}document/envelope/${encodeURIComponent(
+      envelopeId
+    )}/file/?${params}`;
     return this._fetch(url, {}, false).then(async (response) => {
       if (response) {
         if (response.ok) return await response.json();

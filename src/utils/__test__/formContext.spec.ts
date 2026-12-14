@@ -873,6 +873,293 @@ describe('feathery.generateDocuments logic-rule method routing', () => {
       })
     ).rejects.toThrow('cannot be merged');
   });
+
+  it('targets a Document Editor container by key or UUID via editorContainer', async () => {
+    setFormInternalState(uuid, {
+      fields: {},
+      client,
+      generateEnvelopeFlow: flow,
+      steps: {
+        step1: {
+          subgrids: [
+            {
+              id: 'sg-plain',
+              key: 'PlainContainer',
+              properties: {}
+            }
+          ]
+        },
+        step2: {
+          subgrids: [
+            {
+              id: 'sg-doc-uuid',
+              key: 'ProposalEditor',
+              properties: { document_editor: true }
+            }
+          ]
+        }
+      }
+    } as any);
+
+    // By container key (the "ID" shown in the Form Builder); defaults
+    // envelopeAction to 'open_in_editor'.
+    await getFormContext(uuid).generateDocuments({
+      documentIds: ['tpl-docx'],
+      editorContainer: 'ProposalEditor',
+      toolbarActions: ['sign', 'download'],
+      readOnly: true,
+      signMethod: 'docusign',
+      signers: [{ documentId: 'tpl-docx', email: 'signer@example.com' }]
+    });
+    expect(flow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        envelope_action: 'open_in_editor',
+        editor_mode: 'sg-doc-uuid',
+        editor_toolbar_actions: ['sign', 'download'],
+        editor_read_only: true,
+        sign_method: 'docusign'
+      })
+    );
+
+    // By internal UUID as well.
+    flow.mockClear();
+    await getFormContext(uuid).generateDocuments({
+      documentIds: ['tpl-pptx'],
+      envelopeAction: 'open_in_editor',
+      editorContainer: 'sg-doc-uuid'
+    });
+    expect(flow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        envelope_action: 'open_in_editor',
+        editor_mode: 'sg-doc-uuid'
+      })
+    );
+  });
+
+  it('rejects invalid editorContainer configurations fast', async () => {
+    setFormInternalState(uuid, {
+      fields: {},
+      client,
+      generateEnvelopeFlow: flow,
+      steps: {
+        step1: {
+          subgrids: [
+            { id: 'sg-plain', key: 'PlainContainer', properties: {} },
+            {
+              id: 'sg-doc',
+              key: 'DocEditor',
+              properties: { document_editor: true }
+            }
+          ]
+        }
+      }
+    } as any);
+
+    await expect(
+      getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        editorContainer: '   '
+      })
+    ).rejects.toThrow(/non-empty container id/);
+
+    await expect(
+      getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        editorContainer: 'MissingContainer'
+      })
+    ).rejects.toThrow(/no container found with id 'MissingContainer'/);
+
+    await expect(
+      getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        editorContainer: 'PlainContainer'
+      })
+    ).rejects.toThrow(/does not have Document Editor enabled/);
+
+    await expect(
+      getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        editorContainer: 'DocEditor',
+        envelopeAction: 'download'
+      })
+    ).rejects.toThrow(/requires envelopeAction 'open_in_editor'/);
+
+    await expect(
+      getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        editorContainer: 'DocEditor',
+        signMethod: 'docusign',
+        draft: true
+      })
+    ).rejects.toThrow(/draft cannot combine with editorContainer/);
+
+    await expect(
+      getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        editorContainer: 'DocEditor',
+        signMethod: 'docusign',
+        mergeGroups: [['tpl-1']]
+      })
+    ).rejects.toThrow(/cannot combine with mergeGroups or repeat_start/);
+
+    await expect(
+      getFormContext(uuid).generateDocuments({
+        documentIds: [
+          { kind: 'template', document_id: 'tpl-1', repeat_start: 2 }
+        ],
+        editorContainer: 'DocEditor'
+      })
+    ).rejects.toThrow(/cannot combine with mergeGroups or repeat_start/);
+
+    const headlessUuid = 'formContext-test-headless-editor-container';
+    setFormInternalState(headlessUuid, { fields: {}, client } as any);
+    await expect(
+      getFormContext(headlessUuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        editorContainer: 'DocEditor'
+      })
+    ).rejects.toThrow(/editorContainer requires a mounted <Form \/>/);
+
+    expect(flow).not.toHaveBeenCalled();
+    expect(client.generateDocuments).not.toHaveBeenCalled();
+  });
+});
+
+describe('feathery.openDocumentEditor logic-rule method', () => {
+  const uuid = 'formContext-open-document-editor-test';
+  let openFlow: jest.Mock;
+
+  beforeEach(() => {
+    openFlow = jest.fn().mockResolvedValue({ envelopes: [] });
+    setFormInternalState(uuid, {
+      fields: {},
+      client: { flushCustomFields: jest.fn().mockResolvedValue(undefined) },
+      openDocumentEditorFlow: openFlow,
+      steps: [
+        {
+          id: 'step-1',
+          subgrids: [
+            {
+              id: 'sg-editor-uuid',
+              key: 'ProposalEditor',
+              properties: { document_editor: true }
+            },
+            {
+              id: 'sg-plain-uuid',
+              key: 'PlainBox',
+              properties: { document_editor: false }
+            }
+          ]
+        }
+      ]
+    } as any);
+  });
+
+  it('opens existing envelope objects in a resolved Document Editor container', async () => {
+    const env = {
+      id: 'env-1',
+      file: 'https://example.com/a.docx',
+      type: 'docx',
+      document: 'tpl-1'
+    };
+
+    await getFormContext(uuid).openDocumentEditor({
+      envelopes: [env],
+      editorContainer: 'ProposalEditor',
+      toolbarActions: ['download', 'sign'],
+      readOnly: true
+    });
+
+    expect(openFlow).toHaveBeenCalledWith({
+      envelopes: [env],
+      envelopeIds: undefined,
+      documentIds: undefined,
+      action: expect.objectContaining({
+        envelope_action: 'open_in_editor',
+        editor_mode: 'sg-editor-uuid',
+        editor_toolbar_actions: ['download', 'sign'],
+        editor_read_only: true
+      })
+    });
+  });
+
+  it('normalizes single envelopeIds or documentIds and defaults editorContainer to overlay', async () => {
+    await getFormContext(uuid).openDocumentEditor({
+      envelopeIds: 'env-pdf-1',
+      toolbarActions: ['download']
+    });
+    expect(openFlow).toHaveBeenLastCalledWith({
+      envelopes: undefined,
+      envelopeIds: ['env-pdf-1'],
+      documentIds: undefined,
+      action: expect.objectContaining({
+        editor_mode: 'overlay',
+        editor_toolbar_actions: ['download']
+      })
+    });
+
+    await getFormContext(uuid).openDocumentEditor({
+      documentIds: 'tpl-docx-1',
+      editorContainer: 'sg-editor-uuid'
+    });
+    expect(openFlow).toHaveBeenLastCalledWith({
+      envelopes: undefined,
+      envelopeIds: undefined,
+      documentIds: ['tpl-docx-1'],
+      action: expect.objectContaining({
+        documents: ['tpl-docx-1'],
+        editor_mode: 'sg-editor-uuid'
+      })
+    });
+  });
+
+  it('validates sources, container eligibility, and mounted form requirement', async () => {
+    await expect(
+      getFormContext(uuid).openDocumentEditor({
+        editorContainer: 'ProposalEditor'
+      })
+    ).rejects.toThrow(/provide envelopes, envelopeIds, or documentIds/);
+
+    await expect(
+      getFormContext(uuid).openDocumentEditor({
+        envelopeIds: ['env-1'],
+        documentIds: ['tpl-1']
+      })
+    ).rejects.toThrow(
+      /pass only one of envelopes, envelopeIds, or documentIds/
+    );
+
+    await expect(
+      getFormContext(uuid).openDocumentEditor({
+        envelopeIds: ['env-1'],
+        editorContainer: 'PlainBox'
+      })
+    ).rejects.toThrow(/does not have Document Editor enabled/);
+
+    await expect(
+      getFormContext(uuid).openDocumentEditor({
+        envelopeIds: ['env-1'],
+        editorContainer: 'MissingBox'
+      })
+    ).rejects.toThrow(/no container found with id 'MissingBox'/);
+
+    await expect(
+      getFormContext(uuid).openDocumentEditor({
+        envelopeIds: ['env-1'],
+        ccRecipients: ['cc@example.com']
+      })
+    ).rejects.toThrow(/ccRecipients require signMethod 'docusign'/);
+
+    const headlessUuid = 'formContext-open-editor-headless';
+    setFormInternalState(headlessUuid, { fields: {} } as any);
+    await expect(
+      getFormContext(headlessUuid).openDocumentEditor({
+        envelopeIds: ['env-1']
+      })
+    ).rejects.toThrow(/requires a mounted <Form \/>/);
+
+    expect(openFlow).not.toHaveBeenCalled();
+  });
 });
 
 describe('feathery.runComputerAgent return shape', () => {
