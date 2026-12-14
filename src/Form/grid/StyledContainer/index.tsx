@@ -58,7 +58,7 @@ export type StyledContainerProps = PropsWithChildren & {
   [key: string]: any;
   viewportOnly?: boolean;
   breakpoint: number;
-  documentEditorPreviewType?: 'docx' | 'pptx' | 'generic';
+  documentEditorPreviewType?: 'docx' | 'pptx' | 'pdf' | 'generic';
   /**
    * Editor mode shares the host's page, so it renders custom HTML only as
    * this function returns it, and none without it. Live forms ignore it.
