@@ -195,12 +195,13 @@ function TextField({
   // sign along with it — backspacing the last digit off "-0.1" would blank the
   // field instead of leaving "-0.".
   //
-  // imask passes an input event only for the filler's typing. Without one, the
-  // mask is reformatting a value it was given, such as one logic set, or
-  // finishing an edit the filler already typed, so the accept is reported as
-  // a mask sync rather than as the filler's input.
+  // imask passes an input event only for the filler's typing, and marks the
+  // filler's undo and redo as a history change. Without either, the mask is
+  // reformatting a value it was given, such as one logic set, or finishing an
+  // edit the filler already typed, so the accept is reported as a mask sync
+  // rather than as the filler's input.
   const handleAccept = (value: any, mask: any, inputEvent?: InputEvent) => {
-    const accept = { isMaskSync: !inputEvent };
+    const accept = { isMaskSync: !inputEvent && !mask._historyChanging };
     if (servar.type === 'integer_field' && isSignWithoutMagnitude(value)) {
       heldSignRef.current = value;
       if (rawValue) onAccept('', mask, accept);
