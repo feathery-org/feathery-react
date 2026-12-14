@@ -44,7 +44,7 @@ export default function OptionIndicator({
         // The indicator colors (mobile overrides included) set `color`, which
         // the border and a checked box's fill follow
         color: DEFAULT_COLOR,
-        ...styles.getTargets('indicator', selected ? 'indicatorSelected' : ''),
+        ...styles.getTarget(selected ? 'indicatorSelected' : 'indicator'),
         borderColor: 'currentColor',
         // The centre shows the option's own background, so it suits light
         // and dark themes alike

@@ -65,4 +65,29 @@ describe('required button group with options from a field', () => {
     (fieldValues as any).person = ['Ann'];
     expect(validate().invalid).toBe(false);
   });
+
+  it('enforces required in a row whose options setFieldOptions set', () => {
+    (fieldValues as any).people = [];
+    const perRow = {
+      ...buttonGroup,
+      servar: {
+        ...buttonGroup.servar,
+        repeated: true,
+        metadata: { options: [], repeat_options: [['Ann', 'Bo']] }
+      }
+    };
+    (getVisibleElements as jest.Mock).mockReturnValue([
+      { element: perRow, repeat: 0, last: true, type: 'servar_fields' }
+    ]);
+    (fieldValues as any).person = [[]];
+    const { invalid } = validateElements({
+      step: { servar_fields: [perRow] },
+      visiblePositions: {},
+      triggerErrors: false,
+      errorType: 'html5',
+      formRef: { current: null } as any,
+      setInlineErrors: () => {}
+    } as any);
+    expect(invalid).toBe(true);
+  });
 });

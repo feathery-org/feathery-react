@@ -49,13 +49,21 @@ export function getSourceOptions(
   const seen = new Set<string>();
   const options: ButtonGroupOption[] = [];
   values.forEach((entry, index) => {
-    const entries = Array.isArray(entry) ? entry : [entry];
-    entries.forEach((raw) => {
+    const nested = Array.isArray(entry);
+    const entries = nested ? entry : [entry];
+    const labelEntry = labels[index];
+    entries.forEach((raw, innerIndex) => {
       if (!isPrimitive(raw) || isEmpty(raw)) return;
       const value = String(raw);
       if (seen.has(value)) return;
       seen.add(value);
-      const label = labels[index];
+      // A nested row of values takes its labels from the matching nested row;
+      // a single label can't name each value in a row, so they show as is
+      const label = nested
+        ? Array.isArray(labelEntry)
+          ? labelEntry[innerIndex]
+          : undefined
+        : labelEntry;
       options.push({
         value,
         label: isPrimitive(label) && !isEmpty(label) ? String(label) : value,
@@ -69,10 +77,24 @@ export function getSourceOptions(
 /**
  * True when the options come from a field that currently holds no values, so
  * there is nothing to choose. Validation skips such a field even if required,
- * as it does a state field whose country has no states.
+ * as it does a state field whose country has no states. Salesforce and
+ * per-row (setFieldOptions) options take precedence over the source field
+ * when rendering, so the field isn't optionless while either applies.
  */
-export function buttonGroupHasNoSourceOptions(element: any): boolean {
-  if (element?.servar?.type !== 'button_group') return false;
+export function buttonGroupHasNoSourceOptions(
+  element: any,
+  repeat?: number | null
+): boolean {
+  const servar = element?.servar;
+  if (servar?.type !== 'button_group') return false;
+  const meta = servar.metadata ?? {};
+  if (meta.salesforce_sync) return false;
+  if (
+    repeat !== undefined &&
+    repeat !== null &&
+    meta.repeat_options?.[repeat] !== undefined
+  )
+    return false;
   const sourceOptions = getSourceOptions(element.properties);
   return !!sourceOptions && sourceOptions.length === 0;
 }
@@ -172,4 +194,23 @@ export function getInitials(label: unknown): string {
   const first = firstGrapheme(names[0]);
   const last = names.length > 1 ? firstGrapheme(names[names.length - 1]) : '';
   return (first + last).toLocaleUpperCase();
+}
+
+/**
+ * Keys of the fields button groups on a step read their options and labels
+ * from, so typing in one re-renders the group on the same step
+ */
+export function getButtonGroupSourceFieldReferences(step: any): Set<string> {
+  const keys = new Set<string>();
+  (step?.servar_fields ?? []).forEach((field: any) => {
+    if (field?.servar?.type !== 'button_group') return;
+    const props = field.properties ?? {};
+    [
+      props.options_source_field_key,
+      props.options_source_label_field_key
+    ].forEach((key) => {
+      if (typeof key === 'string' && key) keys.add(key);
+    });
+  });
+  return keys;
 }

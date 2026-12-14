@@ -7,6 +7,7 @@ import ResponsiveStyles from '../../../styles';
 import { applyFieldStyles } from '../../index';
 import {
   buttonGroupHasNoSourceOptions,
+  getButtonGroupSourceFieldReferences,
   getInitials,
   getSourceOptions
 } from '../options';
@@ -184,6 +185,32 @@ describe('ButtonGroupField option extensions', () => {
     expect(onClick).not.toHaveBeenCalled();
     fireEvent.click(getByRole('button', { name: 'Irrevocable' }));
     expect(onClick).toHaveBeenCalledWith('irrevocable');
+  });
+
+  it('ignores Enter and Space on a disabled option', () => {
+    const onClick = jest.fn();
+    const { getByRole } = renderField(
+      element({ option_disabled: [true, false] }),
+      { onClick }
+    );
+    const disabled = getByRole('button', { name: 'Revocable' });
+    fireEvent.keyDown(disabled, { key: 'Enter' });
+    fireEvent.keyDown(disabled, { key: ' ' });
+    expect(onClick).not.toHaveBeenCalled();
+    fireEvent.keyDown(getByRole('button', { name: 'Irrevocable' }), {
+      key: 'Enter'
+    });
+    expect(onClick).toHaveBeenCalledWith('irrevocable');
+  });
+
+  it('lays the title out as a block so it follows text_align', () => {
+    const { getByText } = renderField(
+      element({ option_descriptions: ['The grantor can change it.', null] })
+    );
+    // eslint-disable-next-line no-restricted-globals -- jsdom test
+    expect(window.getComputedStyle(getByText('Revocable')).display).toBe(
+      'block'
+    );
   });
 
   it('takes its options from the source field', () => {
@@ -370,6 +397,44 @@ describe('ButtonGroupField option extensions', () => {
     );
   });
 
+  it('keeps the selected indicator color under a mobile unselected override', () => {
+    const el: any = element(
+      {},
+      {},
+      { indicator_color: 'd1d5db', selected_indicator_color: '2563eb' }
+    );
+    el.mobile_styles = { indicator_color: '9ca3af' };
+    const styles = applyFieldStyles(el, new ResponsiveStyles(el, [], true));
+    const selected = styles.getTarget('indicatorSelected');
+    expect(selected.color).toBe('#2563eb');
+    expect(selected['@media (max-width: 478px)']).toEqual({
+      color: '#2563eb'
+    });
+    expect(styles.getTarget('indicator')['@media (max-width: 478px)']).toEqual({
+      color: '#9ca3af'
+    });
+  });
+
+  it('falls back to the unselected indicator color when selected', () => {
+    const el = element({}, {}, { indicator_color: 'd1d5db' });
+    const styles = applyFieldStyles(el, new ResponsiveStyles(el, [], false));
+    expect(styles.getTarget('indicatorSelected').color).toBe('#d1d5db');
+  });
+
+  it("passes 'transparent' and '#'-prefixed colors through", () => {
+    const el = element(
+      {},
+      {},
+      {
+        description_font_color: 'transparent',
+        selected_shadow_color: '#2563eb33'
+      }
+    );
+    const styles = applyFieldStyles(el, new ResponsiveStyles(el, [], false));
+    expect(styles.getTarget('description').color).toBe('transparent');
+    expect(styles.getTarget('active').boxShadow).toBe('0px 0px 0px #2563eb33');
+  });
+
   it('applies no selected shadow without a color', () => {
     const el = element({}, {}, { selected_shadow_spread_radius: 3 });
     const styles = applyFieldStyles(el, new ResponsiveStyles(el, [], false));
@@ -416,6 +481,69 @@ describe('button group option helpers', () => {
       ['p3', 'p3']
     ]);
     expect(JSON.stringify(options)).not.toContain('[object Object]');
+  });
+
+  it('labels nested rows from the matching nested label row', () => {
+    fieldValues.people = [['p1', 'p2'], ['p3']] as any;
+    fieldValues.people_names = [['Tim', 'Ann'], ['Bo']] as any;
+    const props = {
+      options_source_field_key: 'people',
+      options_source_label_field_key: 'people_names'
+    };
+    const pairs = () =>
+      getSourceOptions(props)!.map(({ value, label }) => [value, label]);
+    expect(pairs()).toEqual([
+      ['p1', 'Tim'],
+      ['p2', 'Ann'],
+      ['p3', 'Bo']
+    ]);
+    // A flat label can't name each value in a nested row
+    fieldValues.people_names = ['Row one', 'Row two'];
+    expect(pairs()).toEqual([
+      ['p1', 'p1'],
+      ['p2', 'p2'],
+      ['p3', 'p3']
+    ]);
+  });
+
+  it('collects the source fields of button groups on a step', () => {
+    const step = {
+      servar_fields: [
+        element(
+          {},
+          {
+            options_source_field_key: 'people',
+            options_source_label_field_key: 'people_names'
+          }
+        ),
+        element({}, { options_source_field_key: '' }),
+        {
+          servar: { type: 'text_field' },
+          properties: { options_source_field_key: 'other' }
+        }
+      ]
+    };
+    expect([...getButtonGroupSourceFieldReferences(step)].sort()).toEqual([
+      'people',
+      'people_names'
+    ]);
+    expect(getButtonGroupSourceFieldReferences({}).size).toBe(0);
+  });
+
+  it('is not optionless while Salesforce or per-row options apply', () => {
+    fieldValues.people = [];
+    const sourced = (metadata: any) =>
+      element(metadata, { options_source_field_key: 'people' });
+    expect(buttonGroupHasNoSourceOptions(sourced({}))).toBe(true);
+    expect(
+      buttonGroupHasNoSourceOptions(
+        sourced({ salesforce_sync: { object_name: 'Contact' } })
+      )
+    ).toBe(false);
+    const perRow = sourced({ repeat_options: [undefined, ['a', 'b']] });
+    expect(buttonGroupHasNoSourceOptions(perRow, 1)).toBe(false);
+    expect(buttonGroupHasNoSourceOptions(perRow, 0)).toBe(true);
+    expect(buttonGroupHasNoSourceOptions(perRow)).toBe(true);
   });
 
   it('flags a source field with no values', () => {

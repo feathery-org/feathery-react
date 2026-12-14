@@ -78,7 +78,7 @@ function validateElements({
         }
         // Likewise a button group whose options come from a field that has no
         // values yet: there is nothing to pick, so it can't block the step
-        if (buttonGroupHasNoSourceOptions(element)) return errors;
+        if (buttonGroupHasNoSourceOptions(element, repeat)) return errors;
         type = element.servar.type;
         key = element.servar.key;
       } else {

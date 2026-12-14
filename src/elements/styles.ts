@@ -12,6 +12,13 @@ import { CSSProperties } from 'react';
 
 export const DEFAULT_MOBILE_BREAKPOINT = 478;
 
+/**
+ * A builder color (hex without '#') as CSS. 'transparent' and an already
+ * '#'-prefixed value pass through, as applyBorders treats them.
+ */
+export const cssColor = (color: string) =>
+  color === 'transparent' || color.startsWith('#') ? color : `#${color}`;
+
 export const getViewport = (breakpoint = DEFAULT_MOBILE_BREAKPOINT) => {
   return featheryWindow().innerWidth > breakpoint ? 'desktop' : 'mobile';
 };
@@ -909,7 +916,7 @@ export default class ResponsiveStyles {
         return {
           boxShadow: `${x ?? 0}px ${y ?? 0}px ${
             blur ?? 0
-          }px${spreadPx} #${color}`
+          }px${spreadPx} ${cssColor(color)}`
         };
       }
     );
