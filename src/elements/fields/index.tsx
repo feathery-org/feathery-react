@@ -2,6 +2,7 @@ import React, { memo, useMemo } from 'react';
 import { isFit } from '../../utils/hydration';
 import { isNum } from '../../utils/primitives';
 import {
+  cssColor,
   DEFAULT_CHEVRON_GAP,
   DROPDOWN_CHEVRON_CLEARANCE,
   DROPDOWN_FIELDS,
@@ -11,6 +12,7 @@ import {
   INPUT_BOX_FIELDS,
   rendersPlaceholderStyles,
   MULTISELECT_FIELD,
+  optionDetailLayoutStyles,
   RESET_INLINE_PADDING_CSS
 } from '../styles';
 import {
@@ -492,6 +494,58 @@ export function applyFieldStyles(field: any, styles: any) {
       styles.applyColor('active', 'selected_font_color', 'color');
       styles.apply('active', 'selected_font_color', optionIconStateColor);
       styles.applyImageStateColor('active', 'selected_', OPTION_IMAGE_SELECTOR);
+      // Selected option outline, e.g. a focus ring around a selected card
+      styles.applyPrefixedBoxShadow('active', 'selected_');
+
+      // Option description, tag, avatar and selection indicator
+      styles.addTargets(
+        'description',
+        'tag',
+        'avatar',
+        'indicator',
+        'indicatorSelected',
+        'indicatorLayout',
+        'indicatorLayoutTop',
+        'optionContent'
+      );
+      // Space the indicator and avatar towards the icon and text, which the
+      // icon position can put beside, below or above them
+      styles.apply(
+        'indicatorLayout',
+        'flex_direction',
+        optionDetailLayoutStyles('10px', 'center')
+      );
+      styles.apply(
+        'indicatorLayoutTop',
+        'flex_direction',
+        optionDetailLayoutStyles('10px', 'top')
+      );
+      styles.apply('avatar', 'flex_direction', optionDetailLayoutStyles('8px'));
+      // A description under the label lines up with the label text
+      styles.applyTextAlign('optionContent');
+      styles.apply('description', 'description_font_size', (a: any) =>
+        a ? { fontSize: `${a}px` } : {}
+      );
+      styles.apply('description', 'description_font_color', (a: any) =>
+        // An explicit color replaces the default dimmed description
+        a ? { color: cssColor(a), opacity: 1 } : {}
+      );
+      styles.applyColor('tag', 'tag_font_color', 'color');
+      styles.applyColor('tag', 'tag_background_color', 'backgroundColor');
+      styles.applyColor('avatar', 'avatar_font_color', 'color');
+      styles.applyColor('avatar', 'avatar_background_color', 'backgroundColor');
+      // The indicator's border and checked fill follow its text color. The
+      // selected color falls back to the unselected one, resolved together
+      // so a mobile override of one can't leak into the other's state.
+      styles.applyColor('indicator', 'indicator_color', 'color');
+      styles.apply(
+        'indicatorSelected',
+        ['indicator_color', 'selected_indicator_color'],
+        (unselected: any, selected: any) => {
+          const color = selected || unselected;
+          return color ? { color: cssColor(color) } : {};
+        }
+      );
       break;
     case 'dropdown':
     case 'gmap_state':

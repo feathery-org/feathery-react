@@ -432,6 +432,9 @@ const Element = ({ node, form }: any) => {
               }
               onChange({ submitData: !multiple && autosubmit && selected });
             }}
+            onSourceOptionsChange={(kept: string[]) =>
+              changeValue(kept, el, index, true, false)
+            }
             repeatIndex={index}
           />
         );

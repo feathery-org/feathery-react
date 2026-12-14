@@ -75,6 +75,7 @@ import {
 } from '../utils/hideAndRepeats';
 import { getValueBoundReferences } from '../utils/valueBounds';
 import { getProgressBarFieldReferences } from '../utils/stepper';
+import { getButtonGroupSourceFieldReferences } from '../elements/fields/ButtonGroupField/options';
 import {
   ensurePhoneValidator,
   isFieldValueEmpty,
@@ -1011,11 +1012,15 @@ function Form({
   // Same idea for fields interpolated as {{key}} into text, buttons, tooltips,
   // etc. Without this, typing only rerenders on the empty -> non-empty
   // transition, so the interpolated value appears to lag by a whole value.
-  // Progress bars read their own field keys (progress, stepper visibility, checklist)
+  // Progress bars read their own field keys (progress, stepper visibility,
+  // checklist), and button groups the fields their options come from
   const textVariableFieldReferences = useMemo(() => {
     if (!activeStep) return new Set<string>();
     const refs = getTextVariableReferences(getAllElements(activeStep));
     getProgressBarFieldReferences(activeStep).forEach((key) => refs.add(key));
+    getButtonGroupSourceFieldReferences(activeStep).forEach((key) =>
+      refs.add(key)
+    );
     return refs;
   }, [activeStep?.id]);
 
