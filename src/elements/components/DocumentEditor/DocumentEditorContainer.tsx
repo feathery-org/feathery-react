@@ -186,9 +186,14 @@ export default function DocumentEditorContainer({
     formKey,
     buttonId
   } = useMemo(() => resolveTargetAction(containerId), [containerId]);
-  // Carries the form key because the DocuSign sign path posts form_key; the
-  // other envelope calls only need initInfo().
-  const client = useMemo(() => new FeatheryClient(formKey ?? ''), [formKey]);
+  // Carries the form key and draft flag so getCurrentEnvelope,
+  // finalizeEnvelope, and finalizeEnvelopeReview scope to the workflow and
+  // resolve unpublished draft document overrides in draft preview.
+  const draft = Boolean(formId && internalState[formId]?.client?.draft);
+  const client = useMemo(
+    () => new FeatheryClient(formKey ?? '', undefined, draft),
+    [formKey, draft]
+  );
   const beforeReplaceRef = useRef<(() => Promise<unknown>) | null>(null);
   const registerBeforeReplace = useCallback(
     (save: (() => Promise<unknown>) | null) => {
