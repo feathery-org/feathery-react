@@ -84,17 +84,16 @@ function shouldElementHide(
   return show ? !result : result;
 }
 
-const getTextVariables = (el: any) => {
-  let textVariables = [];
+// Properties StyledContainer and the text elements fill {{key}} into per row
+const TEXT_VARIABLE_PROPERTIES = ['text', 'custom_html', 'iframe_url'];
 
-  const text = el?.properties?.text;
-  if (text) {
-    const match = text.match(TEXT_VARIABLE_PATTERN);
-    if (match) textVariables = match;
-  }
-
-  return textVariables.map((variable: any) => variable.slice(2, -2));
-};
+const getTextVariables = (el: any) =>
+  TEXT_VARIABLE_PROPERTIES.flatMap((property) => {
+    const value = el?.properties?.[property];
+    if (typeof value !== 'string') return [];
+    const match = value.match(TEXT_VARIABLE_PATTERN) ?? [];
+    return match.map((variable: string) => variable.slice(2, -2));
+  });
 
 /**
  * Gets the set of field keys referenced by {{key}} tokens anywhere on a step,
@@ -122,7 +121,9 @@ const repeatCountByTextVariables = (
   repeatKey: string | undefined
 ) => {
   let textVariables: string[] = [];
-  [...step.buttons, ...step.texts]
+  // Containers count too: a repeat may show its rows only through
+  // custom HTML or an iframe URL
+  [...step.buttons, ...step.texts, ...(step.subgrids ?? [])]
     .filter(
       (el: any) => repeatKey && inRepeat(getPositionKey(el), repeatKey, true)
     )

@@ -2,6 +2,7 @@ import { render } from '@testing-library/react';
 import { StyledContainer } from '.';
 import { fieldValues, setFieldValues } from '../../../utils/init';
 import { featheryWindow } from '../../../utils/browser';
+import { setCspNonce } from '../../../utils/csp';
 
 jest.mock('../../../elements/components/DocxEditor', () => {
   const React = jest.requireActual('react');
@@ -641,6 +642,23 @@ describe('StyledContainer custom HTML', () => {
 describe('StyledContainer custom HTML in repeating containers', () => {
   afterEach(() => {
     delete fieldValues.row_name;
+    setCspNonce(undefined);
+  });
+
+  it('resolves {{field}} to the row value under a CSP nonce', () => {
+    setCspNonce('n1');
+    setFieldValues({ row_name: ['Tim Barr', 'John Bond'] }, false, true);
+    const { container } = render(
+      <StyledContainer
+        node={{
+          ...baseNode,
+          repeat: 1,
+          properties: { custom_html: '<span class="name">{{row_name}}</span>' }
+        }}
+        breakpoint={480}
+      />
+    );
+    expect(container.querySelector('.name')?.textContent).toBe('John Bond');
   });
 
   it('resolves {{field}} to the value of the container row', () => {
@@ -672,5 +690,35 @@ describe('StyledContainer custom HTML in repeating containers', () => {
     expect(container.querySelector('.name')?.textContent).toBe(
       'Tim Barr, John Bond'
     );
+  });
+});
+
+describe('StyledContainer iframe URLs in repeating containers', () => {
+  afterEach(() => {
+    delete fieldValues.row_id;
+  });
+
+  const iframeSrc = (repeat?: number) =>
+    render(
+      <StyledContainer
+        node={{
+          ...baseNode,
+          ...(repeat === undefined ? {} : { repeat }),
+          properties: { iframe_url: 'https://example.com/view?id={{row_id}}' }
+        }}
+        breakpoint={480}
+      />
+    )
+      .container.querySelector('iframe')
+      ?.getAttribute('src');
+
+  it('resolves {{field}} to the value of the container row', () => {
+    setFieldValues({ row_id: ['a1', 'b2'] }, false, true);
+    expect(iframeSrc(1)).toBe('https://example.com/view?id=b2');
+  });
+
+  it('joins every value outside a repeat', () => {
+    setFieldValues({ row_id: ['a1', 'b2'] }, false, true);
+    expect(iframeSrc()).toBe('https://example.com/view?id=a1, b2');
   });
 });
