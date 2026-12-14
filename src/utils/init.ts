@@ -244,10 +244,14 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
 function _fetchFormData(formIds: string[]) {
   formIds.forEach((key) => {
     const formClient = new FeatheryClient(key);
-    formClient.fetchCacheForm().then((stepsResponse: any) => {
-      initState.formSchemas[key] = stepsResponse;
-      registerTextVariableFields(stepsResponse);
-    });
+    formClient
+      .fetchCacheForm()
+      .then((stepsResponse: any) => {
+        initState.formSchemas[key] = stepsResponse;
+        registerTextVariableFields(stepsResponse);
+      })
+      // The form fetches its own schema when it mounts
+      .catch((error) => console.warn('Feathery: form preload failed', error));
   });
 }
 
