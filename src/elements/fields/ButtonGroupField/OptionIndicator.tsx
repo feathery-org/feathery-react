@@ -50,7 +50,8 @@ export default function OptionIndicator({
         // and dark themes alike
         backgroundColor: !radio && selected ? 'currentColor' : 'transparent',
         transition: '0.15s ease all',
-        pointerEvents: 'none'
+        pointerEvents: 'none',
+        ...styles.getTarget(alignTop ? 'indicatorLayoutTop' : 'indicatorLayout')
       }}
     >
       {!radio && selected && (

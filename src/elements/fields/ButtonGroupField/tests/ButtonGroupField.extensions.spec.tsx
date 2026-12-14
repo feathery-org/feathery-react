@@ -3,7 +3,7 @@ import { render, fireEvent } from '@testing-library/react';
 import { createButtonGroupProps, resetMockFieldValue } from './test-utils';
 import { createBaseElement } from '../../shared/tests/field-test-utils';
 import ButtonGroupField from '../index';
-import ResponsiveStyles from '../../../styles';
+import ResponsiveStyles, { optionDetailLayoutStyles } from '../../../styles';
 import { applyFieldStyles } from '../../index';
 import {
   buttonGroupHasNoSourceOptions,
@@ -599,5 +599,48 @@ describe('button group option helpers', () => {
     fieldValues.people = '';
     expect(buttonGroupHasNoSourceOptions(el)).toBe(true);
     expect(buttonGroupHasNoSourceOptions(element())).toBe(false);
+  });
+});
+
+describe('optionDetailLayoutStyles', () => {
+  const indicator = optionDetailLayoutStyles('10px', 'center');
+  const cardIndicator = optionDetailLayoutStyles('10px', 'top');
+
+  it('spaces towards the icon and text along the flex direction', () => {
+    expect(indicator(undefined)).toMatchObject({
+      marginInlineEnd: '10px',
+      marginBottom: 0,
+      alignSelf: 'center'
+    });
+    expect(indicator('row-reverse')).toMatchObject({
+      marginInlineStart: '10px',
+      marginInlineEnd: 0
+    });
+    expect(indicator('column')).toMatchObject({
+      marginBottom: '10px',
+      marginInlineEnd: 0,
+      alignSelf: 'auto'
+    });
+    expect(indicator('column-reverse')).toMatchObject({
+      marginTop: '10px',
+      marginBottom: 0
+    });
+  });
+
+  it('lines a card indicator up with the first text line only in a row', () => {
+    expect(cardIndicator('row')).toMatchObject({
+      alignSelf: 'flex-start',
+      marginTop: '0.15em'
+    });
+    expect(cardIndicator('column')).toMatchObject({
+      alignSelf: 'auto',
+      marginTop: 0
+    });
+  });
+
+  it('leaves the avatar alignment alone', () => {
+    expect(optionDetailLayoutStyles('8px')('column')).not.toHaveProperty(
+      'alignSelf'
+    );
   });
 });

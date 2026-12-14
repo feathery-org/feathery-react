@@ -12,6 +12,7 @@ import {
   INPUT_BOX_FIELDS,
   rendersPlaceholderStyles,
   MULTISELECT_FIELD,
+  optionDetailLayoutStyles,
   RESET_INLINE_PADDING_CSS
 } from '../styles';
 import {
@@ -503,8 +504,23 @@ export function applyFieldStyles(field: any, styles: any) {
         'avatar',
         'indicator',
         'indicatorSelected',
+        'indicatorLayout',
+        'indicatorLayoutTop',
         'optionContent'
       );
+      // Space the indicator and avatar towards the icon and text, which the
+      // icon position can put beside, below or above them
+      styles.apply(
+        'indicatorLayout',
+        'flex_direction',
+        optionDetailLayoutStyles('10px', 'center')
+      );
+      styles.apply(
+        'indicatorLayoutTop',
+        'flex_direction',
+        optionDetailLayoutStyles('10px', 'top')
+      );
+      styles.apply('avatar', 'flex_direction', optionDetailLayoutStyles('8px'));
       // A description under the label lines up with the label text
       styles.applyTextAlign('optionContent');
       styles.apply('description', 'description_font_size', (a: any) =>

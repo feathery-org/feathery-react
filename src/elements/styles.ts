@@ -2310,6 +2310,36 @@ export function nativeIconGapStyles(flexDirection?: string) {
   };
 }
 
+const OPTION_DETAIL_GAP_SIDE: Record<string, string> = {
+  'row-reverse': 'marginInlineStart',
+  column: 'marginBottom',
+  'column-reverse': 'marginTop'
+};
+
+// A button group option's indicator and avatar come before its icon and text,
+// so their gap faces the side the flex direction (icon position) puts those
+// on. Every margin is set so a mobile direction fully replaces the desktop one.
+// With align, the indicator centres beside the text in a row, or lines up with
+// a card's first text line (top), and follows text_align when stacked.
+export function optionDetailLayoutStyles(
+  gap: string,
+  align?: 'center' | 'top'
+) {
+  return (flexDirection?: string) => {
+    const vertical = isDirectionColumn(flexDirection);
+    return {
+      marginTop: align === 'top' && !vertical ? '0.15em' : 0,
+      marginBottom: 0,
+      marginInlineStart: 0,
+      marginInlineEnd: 0,
+      ...(align && {
+        alignSelf: vertical ? 'auto' : align === 'top' ? 'flex-start' : 'center'
+      }),
+      [OPTION_DETAIL_GAP_SIDE[flexDirection ?? ''] ?? 'marginInlineEnd']: gap
+    };
+  };
+}
+
 // Authored image margins own the spacing; the default gap only fills in when none are set.
 export function hasImageMargins(element: any) {
   return [element.styles, element.mobile_styles].some((styles) =>
