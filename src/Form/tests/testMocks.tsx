@@ -56,7 +56,8 @@ jest.mock('../../utils/array', () => ({
 jest.mock('../../utils/repeat', () => ({
   getContainerById: () => undefined,
   getFieldsInRepeat: () => [],
-  getRepeatedContainer: () => undefined
+  getRepeatedContainer: () => undefined,
+  getRepeatErrorOwnerIds: () => []
 }));
 
 // Hide and repeats

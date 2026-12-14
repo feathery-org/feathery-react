@@ -1077,7 +1077,8 @@ function Form({
     // which removeRepeatedRow handles itself (html5 clear + inline reindex).
     updateFieldValues(updatedValues, {
       triggerErrors: false,
-      clearErrors: false
+      clearErrors: false,
+      markSetOutsideLogic: false
     });
     return updatedValues;
   }

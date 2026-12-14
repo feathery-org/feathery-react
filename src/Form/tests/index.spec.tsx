@@ -33,7 +33,11 @@ import {
   markFieldsSetByLogic,
   resetFieldValueSources
 } from '../../utils/fieldValueSources';
-import { ACTION_STORE_FIELD } from '../../utils/elementActions';
+import {
+  ACTION_ADD_REPEATED_ROW,
+  ACTION_REMOVE_REPEATED_ROW,
+  ACTION_STORE_FIELD
+} from '../../utils/elementActions';
 
 let originalFetchForm: any;
 
@@ -177,6 +181,8 @@ describe('field value sources', () => {
     delete fieldValues.approved;
     delete fieldValues.country;
     delete fieldValues.options;
+    delete fieldValues.guests;
+    delete (internalState as any)['iid-repeat-row'];
   });
 
   it('counts a store-field button as a non-logic write of a field logic set', async () => {
@@ -282,6 +288,41 @@ describe('field value sources', () => {
     expect(fieldValues.country).toBe('CA');
     expect(getFieldsSetOnlyByLogic(['country'])).toEqual(['country']);
   });
+
+  it.each([
+    [ACTION_ADD_REPEATED_ROW, ['logic'], ['logic', '']],
+    [ACTION_REMOVE_REPEATED_ROW, ['logic', 'second'], ['logic']]
+  ])(
+    'leaves a repeated field logic set as set by logic after %s',
+    async (actionType, initialValues, expectedValues) => {
+      const RepeatMod = jest.requireMock('../../utils/repeat');
+      const container = { id: 'guests-container' };
+      jest.spyOn(RepeatMod, 'getContainerById').mockReturnValue(container);
+      jest.spyOn(RepeatMod, 'getFieldsInRepeat').mockReturnValue([
+        { servar: { key: 'guests', type: 'text_field' } }
+      ]);
+      (internalState as any)['iid-repeat-row'] = {
+        updateFieldOptions: jest.fn()
+      };
+
+      render(<JSForm formId='f1' _internalId='iid-repeat-row' />);
+      await screen.findByTestId('btn');
+      fieldValues.guests = initialValues;
+      markFieldsSetByLogic(['guests']);
+
+      await act(async () => {
+        await GridMod._spies.form.runElementActions({
+          actions: [{ type: actionType, repeat_container: container.id }],
+          element: { id: 'b1', properties: {}, repeat: 1 },
+          elementType: 'button',
+          submit: false
+        });
+      });
+
+      expect(fieldValues.guests).toEqual(expectedValues);
+      expect(getFieldsSetOnlyByLogic(['guests'])).toEqual(['guests']);
+    }
+  );
 });
 
 describe('submit field snapshot', () => {
