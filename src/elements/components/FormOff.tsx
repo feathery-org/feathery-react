@@ -8,6 +8,9 @@ export const COLLAB_DIRECT_DISABLED = 'direct_submission_disabled';
 export const COLLAB_COMPLETED = 'collab_completed';
 export const NO_BUSINESS_EMAIL = 'no_business_email';
 export const LINK_REQUIRED = 'link_required';
+// For a form that failed to load, which is not closed: a reload may fix it
+export const LOAD_FAILED_MESSAGE =
+  "We couldn't load this form. Please refresh the page.";
 const messages: any = {
   [FILLED_OUT]: 'You have successfully filled out the form.',
   [CLOSED]: "This form isn't currently collecting responses.",

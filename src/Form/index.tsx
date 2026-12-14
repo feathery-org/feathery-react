@@ -130,8 +130,10 @@ import FormOff, {
   COLLAB_DIRECT_DISABLED,
   FILLED_OUT,
   LINK_REQUIRED,
+  LOAD_FAILED_MESSAGE,
   NO_BUSINESS_EMAIL
 } from '../elements/components/FormOff';
+import FormErrorBoundary from './FormErrorBoundary';
 import LinkContinue from '../elements/components/LinkContinue';
 import { canPersistLinkSecret } from '../utils/accessLink';
 import type { LinkConfirmOutcome, LinkRedemption } from '../utils/accessLink';
@@ -317,13 +319,6 @@ const DocumentViewer = React.lazy(
 // container entry points have no index, so they announce under their own ids.
 const ENVELOPE_FLOW_TOAST_ID = 'envelope-flow';
 const ENVELOPE_CONTAINER_TOAST_ID = 'envelope-container';
-
-// Shown instead of the closed-form copy when the session request itself fails
-// on a form only the session can open (an access link, or a session-gated
-// form). That path is reachable on an ordinary connectivity failure, where the
-// form is not closed at all and a reload is all the user needs.
-const SESSION_FAILED_MESSAGE =
-  "We couldn't load this form. Please refresh the page.";
 
 // Bottom-right overlays stack rather than overlap: each one clears the boxes
 // already sitting below it, plus a gap. An absent box contributes nothing.
@@ -2261,7 +2256,9 @@ function Form({
           authState.hasRedirected
         ) {
           formOffReason.current = CLOSED;
-          formOffMessage.current = SESSION_FAILED_MESSAGE;
+          // Reachable on an ordinary connectivity failure, where the form is
+          // not closed at all and a reload is all the user needs
+          formOffMessage.current = LOAD_FAILED_MESSAGE;
           setRender((render) => ({ ...render }));
           return;
         }
@@ -4625,15 +4622,17 @@ export function JSForm({
   if (formId && runningInClient())
     return (
       <FeatheryCacheProvider>
-        <RouterProvider confirmPopNavigation={confirmPopNavigationGuard}>
-          <Form
-            {...props}
-            formId={formId}
-            key={`${formId}_${remount}`}
-            _internalId={_internalId}
-            _isAuthLoading={_isAuthLoading}
-          />
-        </RouterProvider>
+        <FormErrorBoundary key={`${formId}_${remount}`}>
+          <RouterProvider confirmPopNavigation={confirmPopNavigationGuard}>
+            <Form
+              {...props}
+              formId={formId}
+              key={`${formId}_${remount}`}
+              _internalId={_internalId}
+              _isAuthLoading={_isAuthLoading}
+            />
+          </RouterProvider>
+        </FormErrorBoundary>
       </FeatheryCacheProvider>
     );
   else return null;

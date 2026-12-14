@@ -65,3 +65,17 @@ describe('fetchSession when the request fails', () => {
     await expect(newClient().fetchSession()).resolves.toEqual([]);
   });
 });
+
+describe('fetchCacheForm when the request fails', () => {
+  it('throws a network error instead of reading it as a closed form', async () => {
+    (initInfo as jest.Mock).mockReturnValue({
+      sdkKey: 'sdkKey',
+      formSchemas: {}
+    });
+    (apiFetch as jest.Mock).mockRejectedValue(new TypeError('Failed to fetch'));
+
+    await expect(newClient().fetchCacheForm()).rejects.toThrow(
+      'Failed to fetch'
+    );
+  });
+});

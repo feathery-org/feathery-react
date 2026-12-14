@@ -715,7 +715,8 @@ export default class FeatheryClient extends IntegrationClient {
       options.headers['Accept-Language'] = language;
     }
 
-    return this._fetch(url, options).then(async (response) => {
+    // Network errors propagate so the form shows a load failure, not a closed form
+    return this._fetch(url, options, true, true).then(async (response) => {
       if (!response) return {};
 
       let res = await response.json();
