@@ -1,7 +1,7 @@
 import React from 'react';
 import { replaceTextVariables } from './TextNodes';
 import { hasIconGlyph, IconGlyph } from './icons/iconGlyph';
-import { INNER_PADDING_LEFT } from '../styles';
+import { cssColor, INNER_PADDING_LEFT } from '../styles';
 import { LABEL_TEXT_ALIGN_DEFAULT } from '../utils/labelStyleResolver';
 
 // Default inline start padding of an input box (see RESET_INPUT_PADDING_X)
@@ -37,6 +37,7 @@ export function applyFieldDecorationStyles(styles: any) {
   styles.addTargets(
     'helperText',
     'optionalLabel',
+    'optionalLabelAlign',
     'optionalLabelRow',
     'inputIcon',
     'inputIconText',
@@ -48,23 +49,24 @@ export function applyFieldDecorationStyles(styles: any) {
   );
   styles.apply('helperText', 'helper_text_color', (a: any) =>
     // An explicit color replaces the default dimmed text
-    a ? { color: `#${a}`, opacity: 1 } : {}
+    a ? { color: cssColor(a), opacity: 1 } : {}
   );
   styles.apply('optionalLabel', 'optional_label_color', (a: any) =>
-    a ? { color: `#${a}`, opacity: 1 } : {}
+    a ? { color: cssColor(a), opacity: 1 } : {}
   );
   // With a centred or end-aligned label the hint follows the label text
-  // rather than being pushed to the end of the row
+  // rather than being pushed to the end of the row. The label row and the
+  // hint both read these desktop-only, as the label's own inline styles do,
+  // so a mobile label_text_align can't move one without the other.
   styles.apply('optionalLabelRow', 'label_text_align', (a: any) => ({
     justifyContent: labelJustify[a ?? LABEL_TEXT_ALIGN_DEFAULT] ?? 'flex-start'
   }));
-  styles.apply('optionalLabel', 'label_text_align', (a: any) =>
-    labelJustify[a ?? LABEL_TEXT_ALIGN_DEFAULT] === 'flex-start'
-      ? {}
-      : { marginInlineStart: 0 }
-  );
+  styles.apply('optionalLabelAlign', 'label_text_align', (a: any) => ({
+    marginInlineStart:
+      labelJustify[a ?? LABEL_TEXT_ALIGN_DEFAULT] === 'flex-start' ? 'auto' : 0
+  }));
   styles.apply('inputIcon', 'input_icon_color', (a: any) =>
-    a ? { color: `#${a}`, opacity: 1 } : {}
+    a ? { color: cssColor(a), opacity: 1 } : {}
   );
   if (hasLeadingIcon(styles.element)) {
     const textStart = (padding: unknown) =>
@@ -80,10 +82,11 @@ export function applyFieldDecorationStyles(styles: any) {
     }));
   }
   // Under helper text, a field set to fill its cell takes the height the text
-  // leaves; any other field keeps its own height
+  // leaves (as applyInputBoxLabelFlow fills with '1 1 auto'); any other field
+  // keeps its own height
   styles.apply('decoratedField', 'height_unit', (unit: any) =>
     unit === '%'
-      ? { flex: '1 1 0%', minHeight: 0 }
+      ? { flex: '1 1 auto', minHeight: 0 }
       : { flex: '0 0 auto', height: 'auto' }
   );
 }
@@ -125,24 +128,37 @@ export function InputLeadingIcon({
   );
 }
 
-/** Help text shown under a field, e.g. "Encrypted and masked once saved." */
+/**
+ * A field's helper text with {{field}} variables filled in. The builder canvas
+ * shows the template, as text elements do.
+ */
+export function resolveHelperText(element: any, editMode?: unknown): string {
+  const template = element.properties?.helper_text ?? '';
+  return editMode
+    ? template
+    : replaceTextVariables(template, element.repeat, true);
+}
+
+/**
+ * Help text shown under a field, e.g. "Encrypted and masked once saved." Kept
+ * in the DOM (hidden) while its variables resolve to nothing, so the field
+ * beside it isn't remounted as the text comes and goes.
+ */
 export function FieldHelperText({
-  element,
+  text,
+  id,
   responsiveStyles
 }: {
-  element: any;
+  text: string;
+  // Referenced by the field's aria-describedby
+  id?: string;
   responsiveStyles: any;
 }) {
-  const text = replaceTextVariables(
-    element.properties?.helper_text ?? '',
-    element.repeat,
-    true
-  );
-  if (!text) return null;
   return (
     <div
       data-feathery-helper-text=''
-      id={`${element.servar?.key ?? element.id}-helper`}
+      id={text ? id : undefined}
+      hidden={!text}
       css={{
         marginTop: '6px',
         fontSize: '0.85em',
@@ -184,8 +200,12 @@ export function OptionalLabel({
       css={{
         marginInlineStart: 'auto',
         paddingInlineStart: '8px',
+        // Stays whole beside a long, wrapping label
+        flexShrink: 0,
+        whiteSpace: 'nowrap',
         fontWeight: 'normal',
         opacity: 0.6,
+        ...responsiveStyles.getTarget('optionalLabelAlign', true),
         ...responsiveStyles.getTarget('optionalLabel')
       }}
     >

@@ -102,7 +102,7 @@ describe('field decorations', () => {
       textElement({ helper_text: 'Help' }, { height: 100, height_unit: '%' })
     );
     const fillField = fill.container.firstElementChild!.firstElementChild!;
-    expect(appliedCss(fillField)).toMatch(/flex: 1 1 0%/);
+    expect(appliedCss(fillField)).toMatch(/flex: 1 1 auto/);
     expect(appliedCss(fillField)).toMatch(/min-height: 0/);
 
     const fixed = renderField(
@@ -110,6 +110,50 @@ describe('field decorations', () => {
     );
     const fixedField = fixed.container.firstElementChild!.firstElementChild!;
     expect(appliedCss(fixedField)).toMatch(/height: auto/);
+  });
+
+  it('describes the field with its helper text, with a unique id per row', () => {
+    const element = textElement({ helper_text: 'Encrypted once saved.' });
+    const first = renderField(element);
+    const second = renderField(element);
+    const describedBy = (view: any) =>
+      view.container.querySelector('input')?.getAttribute('aria-describedby');
+    const helperId = (view: any) =>
+      view.container.querySelector('[data-feathery-helper-text]')?.id;
+    expect(helperId(first)).toBeTruthy();
+    expect(describedBy(first)).toBe(helperId(first));
+    expect(helperId(second)).not.toBe(helperId(first));
+  });
+
+  it('keeps an inline error in aria-describedby beside the helper text', () => {
+    const { container } = renderField(textElement({ helper_text: 'Help' }), {
+      errorAttributes: { 'aria-describedby': 'error-1' }
+    });
+    const helperId = container.querySelector('[data-feathery-helper-text]')!.id;
+    expect(
+      container.querySelector('input')?.getAttribute('aria-describedby')
+    ).toBe(`error-1 ${helperId}`);
+  });
+
+  it('hides helper text whose variables are empty, without describing the field', () => {
+    fieldValues.plan = '';
+    const { container } = renderField(textElement({ helper_text: '{{plan}}' }));
+    const helper = container.querySelector('[data-feathery-helper-text]')!;
+    expect(helper).toHaveAttribute('hidden');
+    expect(container.querySelector('input')).not.toHaveAttribute(
+      'aria-describedby'
+    );
+  });
+
+  it('shows the helper text template in the builder', () => {
+    fieldValues.plan = 'pro';
+    const { container } = renderField(
+      textElement({ helper_text: 'Billed on {{plan}}' }),
+      { editMode: 'editable' }
+    );
+    expect(
+      container.querySelector('[data-feathery-helper-text]')?.textContent
+    ).toBe('Billed on {{plan}}');
   });
 
   it('renders the field alone without helper text', () => {
@@ -143,7 +187,7 @@ describe('field decorations', () => {
       new ResponsiveStyles(element, [], false)
     );
     const { container } = render(
-      <FieldHelperText element={element} responsiveStyles={styles} />
+      <FieldHelperText text='Help' responsiveStyles={styles} />
     );
     expect(container.textContent).toBe('Help');
     expect(styles.getTarget('helperText')).toMatchObject({
@@ -232,6 +276,31 @@ describe('field decorations', () => {
     expect(
       container.querySelector('[data-feathery-optional-label]')
     ).toBeNull();
+  });
+
+  it('keeps the optional hint whole beside a long label', () => {
+    const { container } = renderField(
+      textElement({ show_optional_label: true })
+    );
+    const css = appliedCss(
+      container.querySelector('[data-feathery-optional-label]')!
+    );
+    expect(css).toMatch(/flex-shrink: 0/);
+    expect(css).toMatch(/white-space: nowrap/);
+  });
+
+  it('aligns the optional hint with the label, which reads desktop styles', () => {
+    const element = textElement(
+      { show_optional_label: true },
+      { label_text_align: 'left' }
+    );
+    element.mobile_styles = { label_text_align: 'center' };
+    const { container } = renderField(element, {}, true);
+    const css = appliedCss(
+      container.querySelector('[data-feathery-optional-label]')!
+    );
+    expect(css).toMatch(/margin-inline-start: auto/);
+    expect(css).not.toMatch(/max-width: \d+px\)\{.*margin-inline-start/);
   });
 
   it('keeps a centred label centred with the optional hint', () => {

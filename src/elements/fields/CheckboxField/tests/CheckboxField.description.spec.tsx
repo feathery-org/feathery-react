@@ -8,10 +8,14 @@ describe('CheckboxField description', () => {
     const element = createCheckboxElement();
     element.properties.helper_text =
       'Select if the agreement gives a beneficiary a vested interest.';
+    // The field wrapper resolves the text and its id
     const { container } = render(
       <CheckboxField
         {...createCheckboxProps(element, {
-          fieldLabel: <label>A beneficiary has a vested interest</label>
+          fieldLabel: <label>A beneficiary has a vested interest</label>,
+          helperText:
+            'Select if the agreement gives a beneficiary a vested interest.',
+          helperTextId: 'helper-1'
         })}
       />
     );
@@ -21,6 +25,7 @@ describe('CheckboxField description', () => {
     );
     // The label and description stack in one column beside the checkbox
     expect(helper?.previousElementSibling?.tagName).toBe('LABEL');
+    expect(helper?.id).toBe('helper-1');
   });
 
   it('renders the label alone without helper text', () => {
