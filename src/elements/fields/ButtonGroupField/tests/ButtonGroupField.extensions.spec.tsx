@@ -230,6 +230,52 @@ describe('ButtonGroupField option extensions', () => {
     expect(getByRole('button', { name: 'John Bond' })).toBeInTheDocument();
   });
 
+  describe('a selection the source field no longer offers', () => {
+    const sourced = () => element({}, { options_source_field_key: 'people' });
+
+    it('is dropped, keeping the options still offered', () => {
+      fieldValues.people = ['p1', 'p3'];
+      const onSourceOptionsChange = jest.fn();
+      renderField(sourced(), {
+        fieldVal: ['p1', 'p2'],
+        onSourceOptionsChange
+      });
+      expect(onSourceOptionsChange).toHaveBeenCalledWith(['p1']);
+    });
+
+    it('is cleared when the source field is emptied', () => {
+      fieldValues.people = [];
+      const onSourceOptionsChange = jest.fn();
+      renderField(sourced(), { fieldVal: ['p2'], onSourceOptionsChange });
+      expect(onSourceOptionsChange).toHaveBeenCalledWith([]);
+    });
+
+    it('is left alone while every selection is still offered', () => {
+      fieldValues.people = ['p1', 'p2'];
+      const onSourceOptionsChange = jest.fn();
+      renderField(sourced(), { fieldVal: ['p2'], onSourceOptionsChange });
+      expect(onSourceOptionsChange).not.toHaveBeenCalled();
+    });
+
+    it('is kept before the source field has a value, and in the builder', () => {
+      const onSourceOptionsChange = jest.fn();
+      renderField(sourced(), { fieldVal: ['p2'], onSourceOptionsChange });
+      fieldValues.people = [];
+      renderField(sourced(), {
+        fieldVal: ['p2'],
+        onSourceOptionsChange,
+        editMode: 'editable'
+      });
+      expect(onSourceOptionsChange).not.toHaveBeenCalled();
+    });
+
+    it('is left alone when the options are not from a field', () => {
+      const onSourceOptionsChange = jest.fn();
+      renderField(element(), { fieldVal: ['gone'], onSourceOptionsChange });
+      expect(onSourceOptionsChange).not.toHaveBeenCalled();
+    });
+  });
+
   it('shows the static options in the builder canvas', () => {
     fieldValues.people = ['p1', 'p2', 'p3'];
     const { queryAllByRole, container } = renderField(
