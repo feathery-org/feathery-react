@@ -175,10 +175,12 @@ function ButtonGroupField({
             optionDisabled && !(selected && servar.metadata?.multiple);
           const optionInactive = fieldInactive || optionLocked;
 
+          // Block in the rich layout so a short title follows text_align like
+          // the description under it does
           const labelNode = label && (
             <div
               css={{
-                display: 'flex',
+                display: rich ? 'block' : 'flex',
                 maxWidth: '100%',
                 ...responsiveStyles.getTargets('label'),
                 // Do not highlight text when clicking the button
@@ -311,6 +313,8 @@ function ButtonGroupField({
                     minWidth: 0,
                     gap: '2px',
                     textAlign: 'start',
+                    // Long unbroken words (e.g. emails) wrap inside the card
+                    overflowWrap: 'anywhere',
                     pointerEvents: 'none',
                     // Follows the option label's text alignment
                     ...responsiveStyles.getTarget('optionContent')
@@ -334,8 +338,11 @@ function ButtonGroupField({
                           data-feathery-option-tag=''
                           css={{
                             flexShrink: 0,
-                            display: 'inline-flex',
-                            alignItems: 'center',
+                            display: 'inline-block',
+                            // A long tag truncates rather than overflowing
+                            maxWidth: '50%',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
                             padding: '1px 6px',
                             borderRadius: '4px',
                             fontSize: '0.75em',

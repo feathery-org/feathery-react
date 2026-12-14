@@ -2,6 +2,7 @@ import React, { memo, useMemo } from 'react';
 import { isFit } from '../../utils/hydration';
 import { isNum } from '../../utils/primitives';
 import {
+  cssColor,
   DEFAULT_CHEVRON_GAP,
   DROPDOWN_CHEVRON_CLEARANCE,
   DROPDOWN_FIELDS,
@@ -511,18 +512,23 @@ export function applyFieldStyles(field: any, styles: any) {
       );
       styles.apply('description', 'description_font_color', (a: any) =>
         // An explicit color replaces the default dimmed description
-        a ? { color: `#${a}`, opacity: 1 } : {}
+        a ? { color: cssColor(a), opacity: 1 } : {}
       );
       styles.applyColor('tag', 'tag_font_color', 'color');
       styles.applyColor('tag', 'tag_background_color', 'backgroundColor');
       styles.applyColor('avatar', 'avatar_font_color', 'color');
       styles.applyColor('avatar', 'avatar_background_color', 'backgroundColor');
-      // The indicator's border and checked fill follow its text color
+      // The indicator's border and checked fill follow its text color. The
+      // selected color falls back to the unselected one, resolved together
+      // so a mobile override of one can't leak into the other's state.
       styles.applyColor('indicator', 'indicator_color', 'color');
-      styles.applyColor(
+      styles.apply(
         'indicatorSelected',
-        'selected_indicator_color',
-        'color'
+        ['indicator_color', 'selected_indicator_color'],
+        (unselected: any, selected: any) => {
+          const color = selected || unselected;
+          return color ? { color: cssColor(color) } : {};
+        }
       );
       break;
     case 'dropdown':
