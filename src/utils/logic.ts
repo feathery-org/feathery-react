@@ -1,6 +1,7 @@
 import { fieldValues } from './init';
 import internalState from './internalState';
 
+/** @internal */
 type OPERATOR_CODE =
   | 'equal'
   | 'not_equal'

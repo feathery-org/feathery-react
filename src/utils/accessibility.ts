@@ -6,6 +6,8 @@
  * '' rather than undefined, so an unset alt_text must still defer to a legacy
  * aria_label. Element properties come from a free-form JSON field, so neither
  * value is guaranteed to be a string.
+ *
+ * @internal
  */
 export function getImageAltText(properties: any): string {
   const altText = properties?.alt_text;

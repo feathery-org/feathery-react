@@ -48,6 +48,7 @@ function canEmbedInEditor(url: string): boolean {
   return !(hasUnresolvedVariable && isDashboardOrigin);
 }
 
+/** @internal */
 export type StyledContainerProps = PropsWithChildren & {
   key?: string;
   node: any;
@@ -76,6 +77,7 @@ type StyledContainerComponent = (
   props: Omit<StyledContainerProps, 'ref'> & React.RefAttributes<HTMLDivElement>
 ) => React.ReactElement | null;
 
+/** @internal */
 export const StyledContainer = forwardRef<HTMLDivElement, StyledContainerProps>(
   (
     {
