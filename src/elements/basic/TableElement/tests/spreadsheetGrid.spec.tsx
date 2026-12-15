@@ -7,9 +7,8 @@ import {
   waitFor,
   within
 } from '@testing-library/react';
-import FeatheryClient from '../../../../utils/featheryClient';
 import TableElement from '../index';
-import { fieldValues } from '../../../../utils/init';
+import { defaultClient, fieldValues } from '../../../../utils/init';
 import { SpreadsheetTable } from '../spreadsheet/SpreadsheetTable';
 
 const COLUMNS = [
@@ -963,8 +962,7 @@ describe('spreadsheet relationship picker', () => {
     const client = {
       _fetch: request,
       formKey: 'form + one',
-      searchHubRelationOptions:
-        FeatheryClient.prototype.searchHubRelationOptions,
+      searchHubRelationOptions: defaultClient.searchHubRelationOptions,
       getHubSchemas: async () => ({
         hubs: [
           {
