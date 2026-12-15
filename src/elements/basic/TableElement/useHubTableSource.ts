@@ -175,6 +175,7 @@ type UseHubTableSourceReturn = {
   hubFieldValues: Record<string, any[]>;
   entryIds: Array<string | null>;
   loading: boolean;
+  rowsStale: boolean;
   saving: boolean;
   errors: string[];
   // `${rowIndex}:${fieldKey}` -> message, for cells the Hub rejected.
@@ -387,6 +388,8 @@ export function useHubTableSource({
 
   const [rows, setRows] = useState<HubRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const [rowsStale, setRowsStale] = useState(false);
+  const lastLoadedHubRef = useRef('');
   const [projectedHubId, setProjectedHubId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
@@ -669,6 +672,7 @@ export function useHubTableSource({
         if (match.id !== resolvedHubIdRef.current) {
           // Stop targeting the old hub, but keep the grid mounted until the new rows arrive.
           rowsRef.current = [];
+          lastLoadedHubRef.current = '';
           resolvedHubIdRef.current = match.id;
           setResolvedHubId(match.id);
         }
@@ -718,6 +722,8 @@ export function useHubTableSource({
         setUnverifiedEnabled(hubSchema.unverified_enabled);
       }
       if ('error' in entries) throw entries.error;
+      lastLoadedHubRef.current = hubRef;
+      setRowsStale(false);
       setProjectedHubId(wantedFields ? targetHubId : null);
       const list: HubEntry[] = Array.isArray(entries.list) ? entries.list : [];
       // The fresh rows carry the Hub's own verified flags.
@@ -737,6 +743,9 @@ export function useHubTableSource({
       );
     } catch (error) {
       if (!isStale()) {
+        // A failed switch leaves the old rows visible, but they cannot be written to this hub.
+        if (hubDynamic && lastLoadedHubRef.current !== hubRef)
+          setRowsStale(true);
         setProjectedHubId(null);
         setErrors(errorMessages(error));
       }
@@ -906,12 +915,176 @@ export function useHubTableSource({
     [hubId, client, updateRow, schemaFields]
   );
 
-  /**
-   * Commit any number of cells. Writes are grouped by row so a pasted or
-   * drag-filled block costs one request per touched row instead of one per
-   * cell, and every cell in a row lands in a single atomic Hub update.
-   */
-  const handleCellsEdit = useCallback(
+  // Scalar tables settle each request against the live row before the next queued edit reads it.
+  const handleScalarCellsEdit = useCallback(
+    (writes: CellWrite[]) => {
+      if (!writes.length) return;
+
+      // Row index -> the hub-field changes destined for that row.
+      const changesByLocalId = new Map<string, Record<string, any>>();
+      const previousByLocalId = new Map<string, Record<string, any>>();
+
+      writes.forEach(({ fieldKey, rowIndex, value }) => {
+        const hubFieldKey = syntheticToHubKey[fieldKey];
+        const target = rowsRef.current[rowIndex];
+        if (!hubFieldKey || !target || relationKeys.has(hubFieldKey)) return;
+
+        const changes = changesByLocalId.get(target.localId) ?? {};
+        changes[hubFieldKey] = value;
+        changesByLocalId.set(target.localId, changes);
+
+        const previous = previousByLocalId.get(target.localId) ?? {};
+        // Only the FIRST value seen for a cell is the pre-edit one to roll
+        // back to; a later write in the same batch is itself an edit.
+        if (!(hubFieldKey in previous)) {
+          previous[hubFieldKey] = target.data[hubFieldKey];
+        }
+        previousByLocalId.set(target.localId, previous);
+      });
+
+      if (!changesByLocalId.size) return;
+
+      // One commit for the whole batch, so a large paste is a single render.
+      commitRows(
+        rowsRef.current.map((row) => {
+          const changes = changesByLocalId.get(row.localId);
+          if (!changes) return row;
+          return {
+            ...row,
+            data: { ...row.data, ...changes },
+            errors: Object.fromEntries(
+              Object.entries(row.errors ?? {}).filter(
+                ([key, error]) =>
+                  !(key in changes) &&
+                  !isChangedConstraintError(
+                    error.constraint,
+                    cellRules,
+                    (fieldKey) => syntheticToHubKey[fieldKey] in changes
+                  )
+              )
+            )
+          };
+        })
+      );
+      setErrors([]);
+
+      changesByLocalId.forEach((changes, localId) => {
+        enqueue(async () => {
+          if (!hubId || !client?.dataHubAction) return;
+          const row = rowsRef.current.find((r) => r.localId === localId);
+          if (!row) return;
+          const changedKeys = Object.keys(changes);
+          try {
+            if (row.entryId) {
+              const result = await client.dataHubAction({
+                hubId,
+                operation: 'update',
+                // Update defaults to the verified set, so correcting a staged
+                // row has to name it explicitly.
+                ...(hubVerified(row) ? {} : { verification: 'unverified' }),
+                where: [{ entryId: row.entryId }],
+                data: Object.fromEntries(
+                  changedKeys.map((key) => [key, row.data[key]])
+                )
+              });
+              // A successful request may still have matched no rows.
+              if (result?.updated === 0) throw new Error(ROW_GONE_MESSAGE);
+              // A staged update can succeed with a validation warning.
+              if (result?.error) {
+                updateRow(localId, (r) => ({
+                  ...r,
+                  errors: {
+                    ...r.errors,
+                    ...Object.fromEntries(
+                      changedKeys.map((key) => [
+                        key,
+                        {
+                          message: result.error,
+                          constraint: constraintIdentity(result.constraint)
+                        }
+                      ])
+                    )
+                  }
+                }));
+              } else if (!hubVerified(row) && autoVerify) {
+                await autoVerifyRow(localId, row.entryId);
+              }
+              return;
+            }
+            // The first edit creates the provisional row in its own verification set.
+            const created:
+              | (HubEntry & { error?: string; constraint?: unknown })
+              | null = await client.dataHubAction({
+              hubId,
+              operation: 'create',
+              ...(row.verified ? {} : { verification: 'unverified' }),
+              data: row.data
+            });
+            if (!created?.id) {
+              throw new Error('Data Hub did not return a row ID');
+            }
+            // A staged row is stored even when it breaks a field rule; the
+            // Hub reports the rule so the grid can flag it as a warning.
+            const createdError = created.error;
+            const createdErrors: HubRow['errors'] = createdError
+              ? Object.fromEntries(
+                  changedKeys.map((key) => [
+                    key,
+                    {
+                      message: createdError,
+                      constraint: constraintIdentity(created.constraint)
+                    }
+                  ])
+                )
+              : {};
+            updateRow(localId, (r) => ({
+              ...r,
+              entryId: created.id,
+              data: { ...r.data, ...created.data },
+              errors: { ...r.errors, ...createdErrors }
+            }));
+            if (!createdError && !row.verified && autoVerify) {
+              await autoVerifyRow(localId, created.id);
+            }
+          } catch (error) {
+            const messages = errorMessages(error);
+            const message = messages[0];
+            const payload = errorPayload(error);
+            const constraint = constraintIdentity(payload?.constraint);
+            const previous = previousByLocalId.get(localId) ?? {};
+            updateRow(localId, (r) => ({
+              ...r,
+              // A failed create keeps the typed values so the user can fix and
+              // retry; a failed update has stored values to fall back to.
+              data: r.entryId ? { ...r.data, ...previous } : r.data,
+              errors: {
+                ...r.errors,
+                ...Object.fromEntries(
+                  changedKeys.map((key) => [key, { message, constraint }])
+                )
+              }
+            }));
+            setErrors(messages);
+          }
+        });
+      });
+    },
+    [
+      syntheticToHubKey,
+      commitRows,
+      updateRow,
+      enqueue,
+      hubId,
+      client,
+      cellRules,
+      autoVerify,
+      autoVerifyRow,
+      hubVerified,
+      relationKeys
+    ]
+  );
+
+  const handleRelationCellsEdit = useCallback(
     (writes: CellWrite[]) => {
       if (!writes.length) return;
 
@@ -1108,23 +1281,25 @@ export function useHubTableSource({
           if (message) {
             const identity = constraintIdentity(constraint);
             const partnerId = partnerRecord(message)?.[1];
-            const keys = relationsEnabled
-              ? writeErrorFields(
-                  message,
-                  relationWrites,
-                  identity,
-                  (key) => syntheticToHubKey[syntheticKey(tableId, key)] === key
-                ) ?? changedKeys
-              : changedKeys;
+            const keys =
+              writeErrorFields(
+                message,
+                relationWrites,
+                identity,
+                (key) => syntheticToHubKey[syntheticKey(tableId, key)] === key
+              ) ?? changedKeys;
             for (const key of keys) {
               const fieldKey = syntheticKey(tableId, key);
               const rolledBack =
                 !!failure && !!row.entryId && key in relationWrites;
+              const submitted = relationWrites[key];
               const rejectedId =
-                rolledBack &&
+                failure &&
                 relationColumns[fieldKey]?.many &&
                 partnerId &&
-                touchesLink(links[key], partnerId)
+                (Array.isArray(submitted)
+                  ? submitted.includes(partnerId)
+                  : touchesLink(links[key], partnerId))
                   ? partnerId
                   : undefined;
               // A change to another link doesn't supersede a rejected move.
@@ -1184,11 +1359,14 @@ export function useHubTableSource({
       relationColumns,
       relationEditable,
       tableId,
-      relationsEnabled,
       peek,
       record
     ]
   );
+
+  const handleCellsEdit = relationsEnabled
+    ? handleRelationCellsEdit
+    : handleScalarCellsEdit;
 
   const handleCellEdit = useCallback(
     (fieldKey: string, rowIndex: number, newValue: any) => {
@@ -1260,7 +1438,7 @@ export function useHubTableSource({
       commitRows(rowsRef.current.filter((_, index) => index !== rowIndex));
       setErrors([]);
       if (!target.entryId) return;
-      deleting.current.set(target.localId, target);
+      if (relationsEnabled) deleting.current.set(target.localId, target);
 
       enqueue(async () => {
         const settled = deleting.current.get(target.localId) ?? target;
@@ -1281,12 +1459,11 @@ export function useHubTableSource({
         } catch (error) {
           // Put the row back so the table keeps matching the Hub.
           const restored = [...rowsRef.current];
-          // Classic rows restore the optimistic values held at delete time.
-          // Skipped writes must not remain queued ahead of a later edit.
+          // Only relation rows have queued changes to drop after a delete.
           const snapshot = relationsEnabled
-            ? settled
-            : { ...target, data: submittedData(target) };
-          restored.splice(rowIndex, 0, { ...snapshot, verified, inFlight: [] });
+            ? { ...settled, inFlight: [] }
+            : target;
+          restored.splice(rowIndex, 0, { ...snapshot, verified });
           commitRows(restored);
           setErrors(errorMessages(error));
         }
@@ -1366,6 +1543,7 @@ export function useHubTableSource({
     hubFieldValues,
     entryIds,
     loading,
+    rowsStale,
     saving,
     errors,
     cellErrors,

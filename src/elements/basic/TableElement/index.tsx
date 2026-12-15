@@ -288,7 +288,8 @@ function TableElement({
   const tableId = element?.id;
 
   const isSpreadsheet = wantsSpreadsheet;
-  const canEdit = enableEditing && !isTransposed && !(isHub && hub.loading);
+  const hubLocked = isHub && (hub.loading || hub.rowsStale);
+  const canEdit = enableEditing && !isTransposed && !hubLocked;
   const canAddRows = canEdit && enableAddDeleteRows;
   // The spreadsheet has its own trailing "add row" strip and a row-header
   // context menu, so the toolbar button would be a second way to do the same
@@ -303,7 +304,7 @@ function TableElement({
   // delete it waits out a load (a landing refetch would overwrite the flip)
   // and a flipped table, whose rows are fields rather than entries.
   const canUnverifyRows =
-    isHub && hub.canUnverify && !isTransposed && !hub.loading;
+    isHub && hub.canUnverify && !isTransposed && !hubLocked;
   const canUnverifyRow = useCallback(
     (rowIndex: number) =>
       canUnverifyRows &&
@@ -403,17 +404,17 @@ function TableElement({
   });
   if (seenRows.entryIds !== hub.entryIds) {
     setSeenRows({ entryIds: hub.entryIds, localIds: pendingEdits.rowIds });
-    // A failed delete can restore a row ahead of an unsaved one. The new
-    // row keeps its local ID even when a successful create assigns an entry ID.
-    const provisionalShifted =
+    // A dropped tail index can be reused by an append. Provisional rows
+    // keep their local ID across creates but can shift on a failed delete.
+    const relationRowsChanged =
       hub.relationsEnabled &&
       seenRows.entryIds.some(
         (id, index) =>
-          id === null &&
-          index < pendingEdits.rowIds.length &&
-          seenRows.localIds[index] !== pendingEdits.rowIds[index]
+          index >= hub.entryIds.length ||
+          (id === null &&
+            seenRows.localIds[index] !== pendingEdits.rowIds[index])
       );
-    if (provisionalShifted || entryIdsShifted(seenRows.entryIds, hub.entryIds))
+    if (relationRowsChanged || entryIdsShifted(seenRows.entryIds, hub.entryIds))
       bumpRowIdentity();
   }
 
@@ -505,6 +506,7 @@ function TableElement({
 
   const spreadsheetCellsEdit = useCallback(
     (writes: CellWrite[]) => {
+      if (hubLocked) return;
       // A finding described the old values, so editing any cell it covers clears it
       const edited = new Set(
         writes.map(({ rowIndex, fieldKey }) => cellErrorKey(rowIndex, fieldKey))
@@ -540,7 +542,13 @@ function TableElement({
       }
       handleCellsEdit(writes, { submitAllColumns: commitsProvisional });
     },
-    [handleCellsEdit, buffersEdits, pendingEdits, hub.relations.columns]
+    [
+      handleCellsEdit,
+      buffersEdits,
+      pendingEdits,
+      hub.relations.columns,
+      hubLocked
+    ]
   );
 
   // Rows the user removed but has not saved are simply not rendered; the

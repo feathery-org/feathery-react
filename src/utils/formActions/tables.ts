@@ -440,6 +440,13 @@ function applyTableCells(
   if (!found.ok) return found;
   const { handlers, live } = found;
   if (!live.canEditCells) return notAllowed(tableId, 'cell editing');
+  if (
+    allowRelations &&
+    (!live.hubId ||
+      !live.buffersEdits ||
+      !live.columns.some((column) => column.relation && !column.readOnly))
+  )
+    return notAllowed(tableId, 'relationship editing');
   const types = fieldTypesByKey(found.state.steps);
 
   type Verdict = AppliedCell | RejectedCell;
