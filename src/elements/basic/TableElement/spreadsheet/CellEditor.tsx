@@ -2,6 +2,7 @@ import React from 'react';
 import { TABLE_CLASS } from '../classNames';
 import { CellRule } from './validation';
 import { cellEditorStyle } from './styles';
+import { RelationPicker, RelationPickerProps } from './RelationPicker';
 import { ChoiceMenu } from './ChoiceMenu';
 import {
   acceptsNumericInput,
@@ -13,6 +14,7 @@ import {
 
 type CellEditorProps = {
   /** The column's rule, when it has one. Absent columns get a text input. */
+  relation?: Omit<RelationPickerProps, 'initialSearch' | 'label' | 'onCancel'>;
   rule?: CellRule;
   draft: string;
   /** The editor was opened by typing, so `draft` is that first character. */
@@ -56,6 +58,7 @@ const SELECTABLE_TYPES = new Set(['text', 'search', 'url', 'tel', 'password']);
  */
 export function CellEditor({
   rule,
+  relation,
   draft,
   seeded,
   stored,
@@ -116,6 +119,16 @@ export function CellEditor({
     // would have — never on an emptied cell.
     onChange(match ?? stored);
   }, [choices, draft, onChange, seeded, stored]);
+
+  if (relation)
+    return (
+      <RelationPicker
+        {...relation}
+        label={label}
+        initialSearch={seeded ? draft : ''}
+        onCancel={onCancel}
+      />
+    );
 
   if (choices) {
     return (
