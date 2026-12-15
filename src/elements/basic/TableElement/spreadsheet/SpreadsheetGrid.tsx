@@ -1552,6 +1552,8 @@ function SpreadsheetCell({
               ? {
                   meta,
                   state: relations.state(sourceRowIndex, cell.column.id),
+                  op: interactions.editing?.relationDraft,
+                  setOp: interactions.setRelationDraft,
                   commitRef: interactions.pickerCommitRef,
                   search: (term, signal) =>
                     relations.search(

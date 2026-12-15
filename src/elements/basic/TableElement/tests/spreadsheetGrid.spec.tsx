@@ -1049,6 +1049,22 @@ describe('spreadsheet relationship picker', () => {
     expect(options.signal?.aborted).toBe(true);
   });
 
+  test('Space in a multiword search leaves the implicit result alone', async () => {
+    const { target } = await setup(true);
+    fireEvent.doubleClick(target);
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'Past' } });
+    const option = await screen.findByRole('option', {
+      name: 'Past the limit'
+    });
+    expect(input).toHaveAttribute('aria-activedescendant', option.id);
+    expect(fireEvent.keyDown(input, { key: ' ' })).toBe(true);
+    expect(option).toHaveAttribute('aria-selected', 'true');
+    fireEvent.change(input, { target: { value: 'Past the' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
   test('the combobox keeps the same active record across repeated Space toggles', async () => {
     const { target } = await setup(true);
     fireEvent.doubleClick(target);

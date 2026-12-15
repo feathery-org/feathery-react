@@ -36,6 +36,7 @@ type EditingCell = {
   localId?: string;
   columnId: string;
   draft: string;
+  relationDraft?: RelationEdit;
   /** The cell's value as text when the editor opened. */
   stored: string;
   /**
@@ -294,7 +295,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
         rowId,
         localId: localRowIds?.[rowIndexById.get(rowId) ?? -1],
         columnId,
-        draft: replacement ?? stored,
+        draft: replacement ?? (relations?.columns[columnId] ? '' : stored),
         stored,
         seeded: replacement !== undefined
       });
@@ -374,8 +375,12 @@ export function useGridInteractions(options: GridInteractionOptions) {
     ]
   );
 
-  // The picker owns its draft. Programmatic focus changes commit it just
-  // like blur, before unmounting the editor.
+  // Keep uncommitted picks with the local row when the grid remounts its cell.
+  const setRelationDraft = React.useCallback(
+    (relationDraft: RelationEdit) =>
+      setEditing((current) => (current ? { ...current, relationDraft } : null)),
+    []
+  );
   const pickerCommitRef = React.useRef<() => void>(null);
   /**
    * Commit whatever the editor is holding. `draft` overrides the state copy for
@@ -895,6 +900,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
       relations,
       pickerCommitRef,
       commitRelation,
+      setRelationDraft,
       setEditingDraft,
       isColumnReadOnly,
       getActiveRange,
@@ -926,6 +932,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
       editing,
       relations,
       commitRelation,
+      setRelationDraft,
       setEditingDraft,
       isColumnReadOnly,
       getActiveRange,

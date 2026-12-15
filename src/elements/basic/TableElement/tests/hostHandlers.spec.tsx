@@ -506,6 +506,32 @@ describe('a hub spreadsheet table', () => {
     });
   });
 
+  it('requires a row search before removing an unlisted link', async () => {
+    const { request } = await renderRelations();
+    const remove = {
+      rowIndex: 0,
+      fieldKey: 'friends',
+      relation: { remove: ['h3'] }
+    };
+    expect(write([remove])).toMatchObject({
+      applied: [],
+      rejected: [
+        { reason: 'invalid_value', message: expect.stringMatching(/search/i) }
+      ]
+    });
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    await search('friends');
+    expect(write([remove])).toMatchObject({ rejected: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          relations: { friends: { add: [], remove: ['h3'] } }
+        })
+      )
+    );
+  });
+
   it('scopes membership to the exact row and column, composes a batch and invalidates on save', async () => {
     const { request, searchHubRelationOptions } = await renderRelations();
     const invalid = { applied: [], rejected: [{ reason: 'invalid_value' }] };

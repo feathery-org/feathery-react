@@ -13,7 +13,10 @@ import {
 } from './fieldEditors';
 
 type CellEditorProps = {
-  relation?: Omit<RelationPickerProps, 'initialSearch' | 'label' | 'onCancel'>;
+  relation?: Omit<
+    RelationPickerProps,
+    'term' | 'setTerm' | 'label' | 'onCancel'
+  >;
   rule?: CellRule;
   draft: string;
   /** The editor was opened by typing, so `draft` is that first character. */
@@ -125,7 +128,8 @@ export function CellEditor({
         key={relation.state.localId}
         {...relation}
         label={label}
-        initialSearch={seeded ? draft : ''}
+        term={draft}
+        setTerm={onChange}
         onCancel={onCancel}
       />
     );
