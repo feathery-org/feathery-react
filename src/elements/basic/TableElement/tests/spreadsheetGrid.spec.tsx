@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  act,
   createEvent,
   fireEvent,
   render,
@@ -9,6 +10,9 @@ import {
 } from '@testing-library/react';
 import TableElement from '../index';
 import { defaultClient, fieldValues } from '../../../../utils/init';
+import internalState, {
+  setFormInternalState
+} from '../../../../utils/internalState';
 import { SpreadsheetTable } from '../spreadsheet/SpreadsheetTable';
 
 const COLUMNS = [
@@ -945,8 +949,14 @@ describe('tab order across rows', () => {
 });
 
 describe('spreadsheet relationship picker', () => {
+  const formId = 'relationship-picker-form';
+  const field = 'house & family';
+  afterEach(() => {
+    delete internalState[formId];
+  });
+
   const setup = async (many: boolean, failure?: string) => {
-    const field = 'house & family';
+    setFormInternalState(formId, {});
     const request = jest.fn(async (_url: string, _options: RequestInit) => ({
       ok: !failure,
       json: async () =>
@@ -968,15 +978,16 @@ describe('spreadsheet relationship picker', () => {
           {
             id: 'hub1',
             fields: [
+              { id: 'name', key: 'name', type: 'text' },
               { id: 'field', key: field, type: 'relation', relation_many: many }
             ]
           }
         ]
       }),
-      dataHubAction: async () => [
+      dataHubAction: jest.fn().mockResolvedValue([
         {
           id: 'entry1',
-          data: {},
+          data: { name: 'Alice' },
           relations: {
             [field]: {
               items: [{ id: 'one', label: 'Smith' }],
@@ -984,7 +995,7 @@ describe('spreadsheet relationship picker', () => {
             }
           }
         }
-      ]
+      ])
     };
     render(
       <TableElement
@@ -993,6 +1004,7 @@ describe('spreadsheet relationship picker', () => {
           hub_id: 'hub1',
           hub_relations_editable: true
         })}
+        formId={formId}
         client={client}
         responsiveStyles={mockStyles()}
       />
@@ -1000,7 +1012,7 @@ describe('spreadsheet relationship picker', () => {
     const target = (
       await screen.findByText(many ? 'Smith, +25 more' : 'Smith')
     ).closest('[role="gridcell"]')!;
-    return { target, request };
+    return { target, request, action: client.dataHubAction };
   };
 
   test('typing searches once for the saved row, checks unlisted links and commits on Done', async () => {
@@ -1035,6 +1047,105 @@ describe('spreadsheet relationship picker', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(target).toHaveTextContent('Smith, Jones, +25 more');
     expect(options.signal?.aborted).toBe(true);
+  });
+
+  test('the combobox keeps the same active record across repeated Space toggles', async () => {
+    const { target } = await setup(true);
+    fireEvent.doubleClick(target);
+    const input = screen.getByRole('combobox');
+    expect(input).toHaveFocus();
+    expect(input).toHaveAttribute('aria-expanded', 'true');
+    expect(input).toHaveAttribute(
+      'aria-controls',
+      screen.getByRole('listbox').id
+    );
+    const jones = await screen.findByRole('option', { name: 'Jones' });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(input).toHaveAttribute('aria-activedescendant', jones.id);
+    fireEvent.keyDown(input, { key: ' ' });
+    expect(jones).toHaveAttribute('aria-selected', 'true');
+    expect(input).toHaveAttribute('aria-activedescendant', jones.id);
+    fireEvent.keyDown(input, { key: ' ' });
+    expect(jones).toHaveAttribute('aria-selected', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  test('Robin moving focus commits the open picker before changing cells', async () => {
+    const { target } = await setup(true);
+    fireEvent.doubleClick(target);
+    fireEvent.click(screen.getByRole('option', { name: 'Smith' }));
+    act(() => {
+      const table = internalState[formId].tables?.get('table1');
+      expect(table?.focusCell(0, 'name')).toEqual({ ok: true });
+    });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(target).toHaveTextContent('+25 more');
+    expect(target).not.toHaveTextContent('Smith');
+    await waitFor(() =>
+      expect(cell('Alice')).toHaveAttribute('aria-selected', 'true')
+    );
+    fireEvent.keyDown(grid(), { key: 'z', ctrlKey: true });
+    expect(target).toHaveTextContent('Smith, +25 more');
+  });
+
+  test('an open search refreshes after a saved link falls outside the listed items', async () => {
+    const { target, request, action } = await setup(true);
+    fireEvent.doubleClick(target);
+    fireEvent.click(await screen.findByRole('option', { name: 'Jones' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    let resolveSave!: (value: unknown) => void;
+    action.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSave = resolve;
+      })
+    );
+    save();
+    await waitFor(() =>
+      expect(action).toHaveBeenCalledWith(
+        expect.objectContaining({
+          relations: { [field]: { add: ['next'], remove: [] } }
+        })
+      )
+    );
+
+    fireEvent.doubleClick(target);
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'Jo' } });
+    await screen.findByRole('option', { name: 'Past the limit' });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    const jonesId = screen.getByRole('option', { name: 'Jones' }).id;
+    expect(input).toHaveAttribute('aria-activedescendant', jonesId);
+    const [url, options] = request.mock.calls[1];
+    request.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        results: [
+          { id: 'older', label: 'Past the limit', linked: true },
+          { id: 'next', label: 'Jones', linked: true }
+        ]
+      })
+    });
+    await act(async () => {
+      resolveSave({
+        updated: 1,
+        relations: {
+          [field]: { items: [{ id: 'one', label: 'Smith' }], count: 27 }
+        }
+      });
+    });
+    expect(options.signal?.aborted).toBe(true);
+    expect(input).toHaveValue('Jo');
+    const jones = await screen.findByRole('option', { name: 'Jones' });
+    expect(request.mock.calls[2][0]).toBe(url);
+    expect(jones).toHaveAttribute('aria-selected', 'true');
+    expect(input).toHaveAttribute('aria-activedescendant', jonesId);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(target).toHaveTextContent('Smith, +25 more');
+    fireEvent.keyDown(grid(), { key: 'z', ctrlKey: true });
+    expect(target).toHaveTextContent('Smith, +26 more');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 
   test('shows the API search error in the open picker', async () => {

@@ -1,186 +1,136 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { CellWrite } from '../types';
-import { isRelationEdit, relationDiff, RelationCell } from './relationEdits';
+import { isRelationEdit, relationDiff } from './relationEdits';
 import { EditValue } from './model';
-import { cellErrorKey } from './validation';
 
-type PendingState = {
-  /** `${rowIndex}:${fieldKey}` -> the value the user typed. */
-  values: Record<string, EditValue>;
-  /** Feathery row indices the user removed but has not saved yet. */
-  deletedRows: number[];
-};
+// Hub rows keep their local id through creates, inserts and rejected deletes.
+// Field-backed tables use source indices. A null row is pending deletion.
+type RowKey = string | number;
+type PendingRows = Map<RowKey, Map<string, EditValue> | null>;
 
-const EMPTY: PendingState = { values: {}, deletedRows: [] };
+/** Keep spreadsheet edits local until Save, in the source's row order. */
+export function usePendingEdits() {
+  const [pending, setPending] = useState<PendingRows>(() => new Map());
+  const [rowIds, setRowIds] = useState<string[]>([]);
+  const ids = useRef(rowIds);
+  const current = useRef(pending);
 
-type PendingEdits = {
-  /** Cell edits plus row deletions still waiting on a Save. */
-  count: number;
-  /** The buffered value for a cell, or `undefined` if it has none. */
-  peek: (rowIndex: number, fieldKey: string) => EditValue | undefined;
-  isRowDeleted: (rowIndex: number) => boolean;
-  /** Buffered edits in the shape the source's batch writer takes. */
-  writes: CellWrite[];
-  /** Deleted rows, highest index first, so applying them in order is safe. */
-  deletedRows: number[];
-  record: (writes: CellWrite[]) => void;
-  rebase: (rowIndex: number, fieldKey: string, cell: RelationCell) => void;
-  recordDelete: (rowIndex: number) => void;
-  /** Renumber buffered edits after a row is inserted into the source data. */
-  shiftForInsert: (atIndex: number) => void;
-  discard: () => void;
-  clear: () => void;
-};
-
-/**
- * Holds spreadsheet edits until the user saves them.
- *
- * Both table data sources otherwise write through on every keystroke — a Data
- * Hub request per row, or a `submitCustom` per edit — which makes a spreadsheet
- * feel like it is saving constantly and leaves no room to validate a change
- * before it lands. Buffering here rather than inside either source keeps one
- * implementation for both, and keeps the underlying write path (batched,
- * ordered, undo-replayable) exactly as it was.
- *
- * Buffered edits are keyed by SOURCE row index, which is stable while they are
- * held: nothing removes a row from the source until the save, and an insert is
- * remapped through `shiftForInsert`.
- */
-export function usePendingEdits(): PendingEdits {
-  const [pending, setPending] = useState<PendingState>(EMPTY);
-
-  const record = useCallback((writes: CellWrite[]) => {
-    if (!writes.length) return;
-    setPending((current) => {
-      const values = { ...current.values };
-      writes.forEach(({ rowIndex, fieldKey, value }) => {
-        const key = cellErrorKey(rowIndex, fieldKey);
-        if (isRelationEdit(value) && !relationDiff(value)) delete values[key];
-        else values[key] = value;
-      });
-      return { ...current, values };
-    });
+  // Robin can issue multiple writes in the same render. Each must see all
+  // previously accepted changes, even before React renders the next snapshot.
+  const commit = useCallback((next: PendingRows) => {
+    current.current = next;
+    setPending(next);
   }, []);
 
-  const rebase = useCallback(
-    (rowIndex: number, fieldKey: string, cell: RelationCell) => {
-      setPending((current) => {
-        const key = cellErrorKey(rowIndex, fieldKey);
-        const edit = current.values[key];
-        if (!isRelationEdit(edit)) return current;
-        const added = edit.added.filter(
-          (item) => !cell.items.some((i) => i.id === item.id)
-        );
-        if (added.length === edit.added.length) return current;
-        const values = { ...current.values };
-        if (!added.length && !edit.removed.length) delete values[key];
-        else values[key] = { ...edit, added };
-        return { ...current, values };
-      });
+  const syncRows = useCallback((rows: { localId: string }[]) => {
+    if (
+      rows.length === ids.current.length &&
+      rows.every((row, index) => row.localId === ids.current[index])
+    )
+      return;
+    ids.current = rows.map((row) => row.localId);
+    setRowIds(ids.current);
+  }, []);
+
+  const record = useCallback(
+    (writes: CellWrite[]) => {
+      if (!writes.length) return;
+      const next = new Map(current.current);
+      for (const { rowIndex, fieldKey, value } of writes) {
+        const key = ids.current[rowIndex] ?? rowIndex;
+        let cells = next.get(key);
+        if (cells === null) continue;
+        if (!cells || cells === current.current.get(key))
+          cells = new Map(cells);
+        if (isRelationEdit(value) && !relationDiff(value))
+          cells.delete(fieldKey);
+        else cells.set(fieldKey, value);
+        if (cells.size) next.set(key, cells);
+        else next.delete(key);
+      }
+      commit(next);
     },
-    []
+    [commit]
   );
 
-  const recordDelete = useCallback((rowIndex: number) => {
-    setPending((current) => {
-      if (current.deletedRows.includes(rowIndex)) return current;
-      // Edits to a row that is going away would be written and then deleted.
-      const values = Object.fromEntries(
-        Object.entries(current.values).filter(
-          ([key]) => rowOf(key) !== rowIndex
-        )
-      );
-      return { values, deletedRows: [...current.deletedRows, rowIndex] };
-    });
-  }, []);
+  const recordDelete = useCallback(
+    (rowIndex: number) => {
+      const key = ids.current[rowIndex] ?? rowIndex;
+      commit(new Map(current.current).set(key, null));
+    },
+    [commit]
+  );
 
-  const shiftForInsert = useCallback((atIndex: number) => {
-    setPending((current) => {
-      const shift = (index: number) => (index >= atIndex ? index + 1 : index);
-      return {
-        values: Object.fromEntries(
-          Object.entries(current.values).map(([key, value]) => [
-            cellErrorKey(shift(rowOf(key)), fieldOf(key)),
-            value
-          ])
-        ),
-        deletedRows: current.deletedRows.map(shift)
-      };
-    });
-  }, []);
+  // Only field-backed rows need renumbering. Hub edits follow their local id.
+  const shiftForInsert = useCallback(
+    (atIndex: number) => {
+      if (ids.current.length) return;
+      const next: PendingRows = new Map();
+      current.current.forEach((cells, key) => {
+        next.set(
+          typeof key === 'number' && key >= atIndex ? key + 1 : key,
+          cells
+        );
+      });
+      commit(next);
+    },
+    [commit]
+  );
 
-  const clear = useCallback(() => setPending(EMPTY), []);
+  const clear = useCallback(() => commit(new Map()), [commit]);
 
   const peek = useCallback(
     (rowIndex: number, fieldKey: string) =>
-      pending.values[cellErrorKey(rowIndex, fieldKey)],
-    [pending.values]
-  );
-
-  const deletedRowSet = useMemo(
-    () => new Set(pending.deletedRows),
-    [pending.deletedRows]
+      current.current.get(ids.current[rowIndex] ?? rowIndex)?.get(fieldKey),
+    []
   );
 
   const isRowDeleted = useCallback(
-    (rowIndex: number) => deletedRowSet.has(rowIndex),
-    [deletedRowSet]
+    (rowIndex: number) =>
+      current.current.get(ids.current[rowIndex] ?? rowIndex) === null,
+    []
   );
 
-  const writes = useMemo(
-    () =>
-      Object.entries(pending.values).map(([key, value]) => ({
-        rowIndex: rowOf(key),
-        fieldKey: fieldOf(key),
-        value
-      })),
-    [pending.values]
+  const indices = useMemo(
+    () => new Map(rowIds.map((id, index) => [id, index])),
+    [rowIds]
   );
-
-  // Deleting from the end first keeps the earlier indices valid as each one is
-  // applied to the source.
-  const deletedRows = useMemo(
-    () => [...pending.deletedRows].sort((a, b) => b - a),
-    [pending.deletedRows]
-  );
-
-  // A stable object matters here: the grid derives its rows from values this
-  // hook returns, so a fresh identity every render would rebuild the whole
-  // virtualized table on every keystroke elsewhere in the form.
-  return useMemo(
-    () => ({
+  return useMemo(() => {
+    const writes: CellWrite[] = [];
+    const deletedRows: number[] = [];
+    pending.forEach((cells, key) => {
+      const rowIndex = typeof key === 'number' ? key : indices.get(key);
+      if (rowIndex === undefined) return;
+      if (!cells) deletedRows.push(rowIndex);
+      else
+        cells.forEach((value, fieldKey) =>
+          writes.push({ rowIndex, fieldKey, value })
+        );
+    });
+    // Apply deletes from the end so earlier indices stay valid.
+    deletedRows.sort((a, b) => b - a);
+    return {
       count: writes.length + deletedRows.length,
       peek,
       isRowDeleted,
       writes,
       deletedRows,
       record,
-      rebase,
       recordDelete,
+      syncRows,
       shiftForInsert,
       discard: clear,
       clear
-    }),
-    [
-      writes,
-      deletedRows,
-      peek,
-      isRowDeleted,
-      record,
-      rebase,
-      recordDelete,
-      shiftForInsert,
-      clear
-    ]
-  );
-}
-
-// Keys are `${rowIndex}:${fieldKey}`; a field key may itself contain colons,
-// so only the first separator is significant.
-function rowOf(key: string): number {
-  return Number(key.slice(0, key.indexOf(':')));
-}
-
-function fieldOf(key: string): string {
-  return key.slice(key.indexOf(':') + 1);
+    };
+  }, [
+    pending,
+    indices,
+    peek,
+    isRowDeleted,
+    record,
+    recordDelete,
+    syncRows,
+    shiftForInsert,
+    clear
+  ]);
 }

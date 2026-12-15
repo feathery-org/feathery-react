@@ -9,12 +9,25 @@ import {
   screen
 } from '@testing-library/react';
 import { fieldValues } from '../../../../utils/init';
+import internalState, {
+  setFormInternalState
+} from '../../../../utils/internalState';
 import { useHubTableSource } from '../useHubTableSource';
 import type { HubVerification } from '../useHubTableSource';
 import { useTableMutations } from '../useTableMutations';
 import { useSpreadsheetHistory } from '../spreadsheet/useSpreadsheetHistory';
 import { usePendingEdits } from '../spreadsheet/usePendingEdits';
 import type { CellWrite } from '../types';
+
+const deferred = () => {
+  let finish!: (value: unknown) => void;
+  let fail!: (error: Error) => void;
+  const promise = new Promise((resolve, reject) => {
+    finish = resolve;
+    fail = reject;
+  });
+  return { promise, resolve: finish, reject: fail };
+};
 
 const COLUMNS = [
   { name: 'Name', field_id: 'f1', field_type: 'text', field_key: 'name_key' },
@@ -138,11 +151,19 @@ describe('Data Hub batched writes', () => {
   // `client` and `element` must keep their identity across re-renders: the
   // hook's loader is memoized on them, and a fresh object each render would
   // re-fetch forever. TableElement passes stable props for the same reason.
-  const setup = (dataHubAction: jest.Mock, getHubSchemas?: jest.Mock) => {
-    const client = { dataHubAction, getHubSchemas } as any;
+  const setup = (
+    dataHubAction: jest.Mock,
+    getHubSchemas?: jest.Mock,
+    table = element
+  ) => {
+    const client = {
+      dataHubAction,
+      getHubSchemas,
+      searchHubRelationOptions: jest.fn()
+    } as any;
     return renderHook(
       ({ element }) => useHubTableSource({ element, client, enabled: true }),
-      { initialProps: { element } }
+      { initialProps: { element: table } }
     );
   };
 
@@ -294,6 +315,45 @@ describe('Data Hub batched writes', () => {
     );
   });
 
+  test.each(['create', 'rejected update'])(
+    'an earlier %s preserves the next queued classic edit',
+    async (firstWrite) => {
+      const held = deferred();
+      const dataHubAction = jest
+        .fn()
+        .mockResolvedValueOnce(twoEntries)
+        .mockReturnValueOnce(held.promise)
+        .mockResolvedValue({ updated: 1 });
+      const { result } = setup(dataHubAction);
+      await waitFor(() => expect(result.current.entryIds).toHaveLength(2));
+      const creating = firstWrite === 'create';
+      if (creating) act(() => result.current.handleAddRow());
+      const rename = (value: string) =>
+        act(() =>
+          result.current.handleCellsEdit([
+            { fieldKey: key('name'), rowIndex: 0, value }
+          ])
+        );
+      rename('First');
+      await waitFor(() => expect(dataHubAction).toHaveBeenCalledTimes(2));
+      rename('Latest');
+      await act(async () => {
+        if (creating) held.resolve({ id: 'new', data: { name: 'First' } });
+        else held.reject(new Error('Name taken'));
+      });
+      await waitFor(() => expect(result.current.saving).toBe(false));
+      expect(dataHubAction).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          operation: 'update',
+          where: [{ entryId: creating ? 'new' : 'entry1' }],
+          data: { name: 'Latest' }
+        })
+      );
+      expect(result.current.hubFieldValues[key('name')][0]).toBe('Latest');
+      expect(result.current.cellErrors).toEqual({});
+    }
+  );
+
   test('a later successful write clears the shading it replaces', async () => {
     let failing = true;
     const dataHubAction = jest.fn(({ operation }) => {
@@ -371,7 +431,41 @@ describe('Data Hub batched writes', () => {
     expect(result.current.errors[0]).toContain('changed or removed');
   });
 
-  test('the first edit of an added row creates it once for the whole batch', async () => {
+  const spreadsheet = {
+    ...element,
+    properties: {
+      ...element.properties,
+      display_mode: 'spreadsheet',
+      enable_editing: true
+    }
+  };
+
+  test('editable relationships keep their projection when a schema refresh fails', async () => {
+    const fields = [{ id: 'hf3', key: 'house', type: 'relation' }];
+    const getHubSchemas = jest
+      .fn()
+      .mockResolvedValueOnce({ hubs: [{ id: 'hub1', fields }] })
+      .mockRejectedValue(new Error('down'));
+    const house = { items: [{ id: 'h1', label: 'Smith' }], count: 1 };
+    const dataHubAction = jest.fn(async ({ fields }) => [
+      { id: 'entry1', data: {}, relations: fields ? { house } : {} }
+    ]);
+    const table = {
+      ...spreadsheet,
+      properties: { ...spreadsheet.properties, hub_relations_editable: true }
+    };
+    const { result } = setup(dataHubAction, getHubSchemas, table);
+    await waitFor(() => expect(result.current.entryIds).toEqual(['entry1']));
+    await act(async () => result.current.refetch());
+    expect(getHubSchemas).toHaveBeenCalledTimes(2);
+    expect(dataHubAction).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fields: ['house'] })
+    );
+    expect(result.current.relations.editable(0, key('house'))).toBe(true);
+    expect(result.current.relations.state(0, key('house')).cell).toEqual(house);
+  });
+
+  test('without the builder flag, creating a row writes just its scalar fields', async () => {
     // A required relation column rides along: its links are read through
     // `fields`, shown as labels, and never written or flagged by the grid.
     // A hidden target hub sends a null label, shown as the linked entry's id.
@@ -409,7 +503,11 @@ describe('Data Hub batched writes', () => {
         ]
       })
     );
-    const { result, rerender } = setup(dataHubAction, getHubSchemas);
+    const { result, rerender } = setup(
+      dataHubAction,
+      getHubSchemas,
+      spreadsheet
+    );
     await waitFor(() =>
       expect(result.current.hubFieldValues[key('house')]).toEqual([
         'Smith, h2, +1 more',
@@ -471,6 +569,14 @@ describe('Data Hub batched writes', () => {
 });
 
 describe('Data Hub relationship writes', () => {
+  const formId = 'relationship-writes';
+  const handlers = () => {
+    const table = internalState[formId].tables?.get('links');
+    if (!table) throw new Error('Table handlers missing');
+    return table;
+  };
+  const house = () =>
+    handlers().getRows({ offset: 0, limit: 1 }).rows[0].relations?.house;
   const first = { id: 'h1', label: 'Smith' };
   const second = { id: 'h2', label: 'Brown' };
   const extra = { id: 'x', label: 'Jones' };
@@ -478,14 +584,38 @@ describe('Data Hub relationship writes', () => {
   const key = '__hub_links_house';
   const save = () => screen.getByRole('button', { name: 'Save' });
   const grid = () => screen.getByRole('grid');
-  const cell = (field = 'house', row = 0) =>
-    grid().querySelector<HTMLElement>(
+  const cell = (field = 'house', row = 0) => {
+    const element = grid().querySelector<HTMLElement>(
       `[data-column-id="__hub_links_${field}"][data-row-id="r${row}"]`
-    )!;
+    );
+    if (!element) throw new Error(`Missing ${field} cell on row ${row}`);
+    return element;
+  };
   const done = () =>
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
   const toggle = async (name: string) => {
     fireEvent.click(await screen.findByRole('option', { name }));
+  };
+  const pick = async (name: string) => {
+    fireEvent.doubleClick(cell());
+    await toggle(name);
+    if (screen.queryByRole('button', { name: 'Done' })) done();
+  };
+  const saveDiff = async (
+    write: jest.Mock,
+    add: string[],
+    remove: string[],
+    entryId = 'e'
+  ) => {
+    fireEvent.click(save());
+    await waitFor(() =>
+      expect(write).toHaveBeenLastCalledWith({
+        operation: 'update',
+        hubId: 'hub',
+        where: [{ entryId }],
+        relations: { house: { add, remove } }
+      })
+    );
   };
   const editName = (row = 0) => {
     fireEvent.doubleClick(cell('name', row));
@@ -497,6 +627,7 @@ describe('Data Hub relationship writes', () => {
     fireEvent.keyDown(grid(), { key: 'z', ctrlKey: true, shiftKey });
 
   beforeEach(() => {
+    setFormInternalState(formId, {});
     jest
       .spyOn(HTMLElement.prototype, 'offsetWidth', 'get')
       .mockReturnValue(900);
@@ -505,6 +636,7 @@ describe('Data Hub relationship writes', () => {
       .mockReturnValue(600);
   });
   afterEach(() => {
+    delete internalState[formId];
     jest.restoreAllMocks();
     sessionStorage.clear();
   });
@@ -512,7 +644,8 @@ describe('Data Hub relationship writes', () => {
   const setup = async (
     write: jest.Mock,
     many = true,
-    props: Record<string, unknown> = {}
+    props: Record<string, unknown> = {},
+    entries = [{ id: 'e', data: { name: 'Alice' } }]
   ) => {
     const fields = [
       { id: 'n', key: 'name', type: 'text' },
@@ -527,26 +660,27 @@ describe('Data Hub relationship writes', () => {
     const client = {
       dataHubAction: (options: any) =>
         options.operation === 'get'
-          ? Promise.resolve([
-              {
-                id: 'e',
-                data: { name: 'Alice' },
+          ? Promise.resolve(
+              entries.map((entry) => ({
+                ...entry,
                 relations: {
                   house: many ? listed : { items: [first], count: 1 }
                 }
-              }
-            ])
+              }))
+            )
           : write(options),
       getHubSchemas: async () => ({ hubs: [{ id: 'hub', fields }] }),
       searchHubRelationOptions: async () => ({
         results: [
           { ...first, linked: true },
+          { ...second, linked: many },
           { ...extra, linked: false }
         ]
       })
     };
     render(
       <TableElement
+        formId={formId}
         element={{
           id: 'links',
           styles: {},
@@ -590,9 +724,7 @@ describe('Data Hub relationship writes', () => {
     await toggle('Smith');
     done();
     expect(cell()).toHaveTextContent('Brown, +1 more');
-    fireEvent.doubleClick(cell());
-    await toggle('Jones');
-    done();
+    await pick('Jones');
     expect(cell()).toHaveTextContent('Brown, Jones, +1 more');
     fireEvent.click(save());
     await waitFor(() =>
@@ -608,14 +740,7 @@ describe('Data Hub relationship writes', () => {
     });
     undo();
     undo();
-    fireEvent.click(save());
-    await waitFor(() =>
-      expect(write).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          relations: { house: { add: ['h1'], remove: ['x'] } }
-        })
-      )
-    );
+    await saveDiff(write, ['h1'], ['x']);
   });
 
   test.each([false, true])(
@@ -624,12 +749,8 @@ describe('Data Hub relationship writes', () => {
       const write = jest.fn().mockResolvedValue({ updated: 1 });
       await setup(write);
       editName();
-      fireEvent.doubleClick(cell());
-      await toggle('Smith');
-      done();
-      fireEvent.doubleClick(cell());
-      await toggle('Smith');
-      done();
+      await pick('Smith');
+      await pick('Smith');
       if (replay) {
         undo();
         expect(cell()).toHaveTextContent('Brown, +1 more');
@@ -643,44 +764,148 @@ describe('Data Hub relationship writes', () => {
   );
 
   test('a second change stays over the submitted links and saves only its own diff', async () => {
-    let finish!: (value: unknown) => void;
+    const held = deferred();
     const write = jest
       .fn()
-      .mockReturnValueOnce(
-        new Promise((resolve) => {
-          finish = resolve;
-        })
-      )
+      .mockReturnValueOnce(held.promise)
       .mockResolvedValue({
         updated: 1,
         relations: { house: { items: [second, extra], count: 3 } }
       });
     await setup(write);
-    fireEvent.doubleClick(cell());
-    await toggle('Jones');
-    done();
-    fireEvent.click(save());
-    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    await pick('Jones');
+    await saveDiff(write, ['x'], []);
     expect(cell()).toHaveTextContent('Smith, Brown, Jones, +1 more');
-    fireEvent.doubleClick(cell());
-    await toggle('Smith');
-    done();
+    await pick('Smith');
     expect(cell()).toHaveTextContent('Brown, Jones, +1 more');
     await act(async () => {
-      finish({
+      held.resolve({
         updated: 1,
         relations: { house: { items: [first, second, extra], count: 4 } }
       });
     });
     expect(cell()).toHaveTextContent('Brown, Jones, +1 more');
+    await saveDiff(write, [], ['h1']);
+  });
+
+  test.each(['while saving', 'after rejection'])(
+    'a replacement made %s retries against the stored single link',
+    async (when) => {
+      const held = deferred();
+      const replacement = { items: [second], count: 1 };
+      const write = jest
+        .fn()
+        .mockReturnValueOnce(held.promise)
+        .mockResolvedValue({ updated: 1, relations: { house: replacement } });
+      await setup(write, false);
+      editName();
+      await pick('Jones');
+      fireEvent.click(save());
+      await waitFor(() =>
+        expect(write).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: { name: 'Cara' },
+            relations: { house: { add: ['x'], remove: ['h1'] } }
+          })
+        )
+      );
+      if (when === 'while saving') await pick('Brown');
+      const message =
+        'Record x already links a record through `owner`, which holds only one';
+      await act(async () => {
+        held.reject(new Error(message));
+      });
+      if (when === 'after rejection') {
+        expect(screen.getByRole('alert')).toHaveTextContent(message);
+        expect(cell()).toHaveStyle({ backgroundColor: '#fef3f2' });
+        await pick('Brown');
+      }
+      expect(cell('name')).toHaveTextContent('Alice');
+      expect(cell('name')).not.toHaveStyle({ backgroundColor: '#fef3f2' });
+      expect(house()).toEqual(replacement);
+      expect(save()).toBeEnabled();
+      await saveDiff(write, ['h2'], ['h1']);
+    }
+  );
+
+  test('restoring a failed deletion keeps a pending link on its original entry', async () => {
+    const held = deferred();
+    const write = jest
+      .fn()
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValue({
+        updated: 1,
+        relations: { house: { items: [extra], count: 1 } }
+      });
+    await setup(write, false, {}, [
+      { id: 'a', data: { name: 'Alice' } },
+      { id: 'b', data: { name: 'Bob' } }
+    ]);
+    act(() => handlers().deleteRow(0));
     fireEvent.click(save());
     await waitFor(() =>
-      expect(write).toHaveBeenLastCalledWith(
+      expect(write).toHaveBeenCalledWith(
         expect.objectContaining({
-          relations: { house: { add: [], remove: ['h1'] } }
+          operation: 'delete',
+          where: [{ entryId: 'a' }]
         })
       )
     );
+    await pick('Jones');
+    await act(async () => {
+      held.resolve({ deleted: 0 });
+    });
+    expect(cell()).toHaveTextContent('Smith');
+    expect(cell('house', 1)).toHaveTextContent('Jones');
+    await saveDiff(write, ['x'], ['h1'], 'b');
+  });
+
+  test('a pending addition already in the response counts once and can be undone', async () => {
+    const held = deferred();
+    const write = jest
+      .fn()
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValue({
+        updated: 1,
+        relations: { house: { items: [second], count: 2 } }
+      });
+    await setup(write);
+    await pick('Smith');
+    await saveDiff(write, [], ['h1']);
+    await pick('Jones');
+    const confirmed = { items: [second, extra], count: 3 };
+    await act(async () => {
+      held.resolve({ updated: 1, relations: { house: confirmed } });
+    });
+    expect(house()).toEqual(confirmed);
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    undo();
+    expect(house()).toEqual({ items: [second], count: 2 });
+    await saveDiff(write, [], ['x']);
+  });
+
+  test('undo removes a saved addition even when the response omits it from the list', async () => {
+    const held = deferred();
+    const write = jest
+      .fn()
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValue({ updated: 1, relations: { house: listed } });
+    await setup(write);
+    await pick('Jones');
+    await saveDiff(write, ['x'], []);
+    await pick('Smith');
+    await act(async () => {
+      held.resolve({
+        updated: 1,
+        relations: { house: { ...listed, count: 4 } }
+      });
+    });
+    expect(house()).toEqual({ items: [second], count: 3 });
+    undo();
+    expect(house()).toEqual({ ...listed, count: 4 });
+    undo();
+    expect(house()).toEqual(listed);
+    await saveDiff(write, [], ['x']);
   });
 
   test('only the missing relationship blocks a verified create and selecting it allows retry', async () => {
@@ -718,9 +943,7 @@ describe('Data Hub relationship writes', () => {
 
   test('a failed update restores server links', async () => {
     await setup(jest.fn().mockRejectedValue(new Error('Already linked')));
-    fireEvent.doubleClick(cell());
-    await toggle('Smith');
-    done();
+    await pick('Smith');
     fireEvent.click(save());
     await screen.findByRole('alert');
     expect(cell()).toHaveTextContent('Smith, Brown, +1 more');

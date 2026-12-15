@@ -55,6 +55,8 @@ describe('table form actions', () => {
     editCells: jest.fn((writes) =>
       writes.map((write) => ({ ok: true as const, value: write.value }))
     ),
+    setRelationCells: jest.fn(() => []),
+    searchRelationOptions: jest.fn(async () => ({ results: [] })),
     addRow: jest.fn(() => 0),
     deleteRow: jest.fn(),
     runAction: jest.fn(async () => {}),

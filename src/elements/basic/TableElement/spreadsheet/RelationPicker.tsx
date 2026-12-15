@@ -21,6 +21,7 @@ export type RelationPickerProps = {
     term: string,
     signal: AbortSignal
   ) => Promise<{ results: RelationOption[] }>;
+  commitRef: React.Ref<() => void>;
   onCommit: (op: RelationEdit) => void;
   onCancel: () => void;
 };
@@ -31,22 +32,26 @@ export function RelationPicker({
   initialSearch,
   label,
   search,
+  commitRef,
   onCommit,
   onCancel
 }: RelationPickerProps) {
   const { many, required } = meta;
   const { cell, pending, verified } = state;
+  const listboxId = React.useId();
   const [term, setTerm] = React.useState(initialSearch);
   const [results, setResults] = React.useState<RelationOption[]>([]);
   const [error, setError] = React.useState('');
   const [loading, setLoading] = React.useState(true);
-  const [highlight, setHighlight] = React.useState<number | null>(null);
+  const [highlightId, setHighlightId] = React.useState<string | null>(null);
   const [op, setOp] = React.useState(emptyEdit);
   const searchRef = React.useRef(search);
   searchRef.current = search;
   const closed = React.useRef(false);
   const { ref, above } = useMenuPlacement(results.length + cell.items.length);
-  React.useEffect(() => {
+  // A save can change unlisted links while the picker is open. Remove stale
+  // options before paint and search the new entry or saved snapshot again.
+  React.useLayoutEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     setLoading(true);
@@ -71,18 +76,19 @@ export function RelationPicker({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [term]);
+  }, [term, state.entryId, state.saved]);
 
   // Keep the menu order stable as boxes are toggled.
   const options = new Map<string, RelationOption>();
-  for (const item of [...cell.items, ...op.added, ...results]) {
+  for (const item of [...cell.items, ...results, ...op.added]) {
     if (!options.has(item.id)) options.set(item.id, item);
   }
   const rows = [...options.values()];
   if (!many && !(verified && required))
     rows.unshift({ id: '', label: '(empty)' });
-  const firstResult = rows.findIndex((row) => row.id === results[0]?.id);
-  const active = highlight ?? (term ? firstResult : 0);
+  const activeId = highlightId ?? (term ? results[0]?.id : rows[0]?.id);
+  const active = rows.findIndex((row) => row.id === activeId);
+  const optionId = (item: RelationOption) => `${listboxId}-option-${item.id}`;
   const known = new Set(
     rows
       .filter(
@@ -105,6 +111,9 @@ export function RelationPicker({
     if (edit) onCommit(edit);
     else onCancel();
   };
+  const commit = () => finish(many ? op : undefined);
+  React.useImperativeHandle(commitRef, () => commit);
+
   const pick = (item: RelationOption) => {
     const { id, label } = item;
     if (!many) {
@@ -139,7 +148,7 @@ export function RelationPicker({
       }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node))
-          finish(many ? op : undefined);
+          commit();
       }}
       onKeyDown={(event) => {
         event.stopPropagation();
@@ -154,20 +163,29 @@ export function RelationPicker({
     >
       <input
         autoFocus
+        role='combobox'
         aria-label={label}
+        aria-autocomplete='list'
+        aria-controls={listboxId}
+        aria-expanded='true'
+        aria-activedescendant={
+          rows[active] ? optionId(rows[active]) : undefined
+        }
         placeholder='Search records'
         value={term}
         onChange={(event) => {
           setTerm(event.target.value);
-          setHighlight(null);
+          setHighlightId(null);
         }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
-            const step = event.key === 'ArrowDown' ? 1 : -1;
-            if (rows.length)
-              setHighlight((active + rows.length + step) % rows.length);
+            if (!rows.length) return;
+            const down = event.key === 'ArrowDown';
+            const start = active < 0 && !down ? 0 : active;
+            const next = (start + rows.length + (down ? 1 : -1)) % rows.length;
+            setHighlightId(rows[next].id);
           } else if (
             event.key === 'Enter' ||
             (many && event.key === ' ' && !event.shiftKey)
@@ -181,12 +199,18 @@ export function RelationPicker({
       {loading && <div role='status'>Searching…</div>}
       {!loading && !error && !results.length && <div>No matching records</div>}
       {more > 0 && <div>+{more} more not shown</div>}
-      <div role='listbox' aria-label={label} aria-multiselectable={many}>
+      <div
+        id={listboxId}
+        role='listbox'
+        aria-label={label}
+        aria-multiselectable={many}
+      >
         {rows.map((item, index) => {
           const checked = selected(item.id);
           return (
             <div
               key={item.id}
+              id={optionId(item)}
               role='option'
               aria-selected={checked}
               css={relationOptionStyle(index === active, !item.id)}
@@ -225,7 +249,7 @@ export function RelationPicker({
               Clear all
             </button>
           )}
-          <button type='button' onClick={() => finish(op)}>
+          <button type='button' onClick={commit}>
             Done
           </button>
         </footer>

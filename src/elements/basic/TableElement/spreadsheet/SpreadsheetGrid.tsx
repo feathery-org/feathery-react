@@ -1552,6 +1552,7 @@ function SpreadsheetCell({
               ? {
                   meta,
                   state: relations.state(sourceRowIndex, cell.column.id),
+                  commitRef: interactions.pickerCommitRef,
                   search: (term, signal) =>
                     relations.search(
                       sourceRowIndex,
