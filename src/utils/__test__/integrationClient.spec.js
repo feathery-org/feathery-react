@@ -932,32 +932,51 @@ describe('IntegrationClient', () => {
       );
     });
 
-    it('rejects source objects on a document editor container', async () => {
-      const integrationClient = new IntegrationClient('test_form_key');
-      const result = await integrationClient.generateEnvelopes({
-        editor_mode: 'container-abc',
-        documents: ['doc1', { kind: 'file_upload', field_id: 'f1' }]
-      });
-
-      expect(result.status).toBe('error');
-      expect(global.fetch).not.toHaveBeenCalled();
-    });
-
-    it('sends template objects to a document editor container as plain ids', async () => {
+    it('generates a Download that kept a container Mode as a Download', async () => {
       const integrationClient = new IntegrationClient('test_form_key');
       global.fetch.mockResolvedValue({
         ok: true,
         json: jest.fn().mockResolvedValue({ files: [] })
       });
 
-      await integrationClient.generateEnvelopes({
+      const action = {
+        envelope_action: 'download',
         editor_mode: 'container-abc',
         run_async: false,
-        documents: ['doc1', { kind: 'template', document_id: 'doc2' }]
+        documents: ['doc1', { kind: 'file_upload', field_id: 'f1' }]
+      };
+
+      const result = await integrationClient.generateEnvelopes(action);
+
+      expect(result.status).not.toBe('error');
+      const body = JSON.parse(global.fetch.mock.calls[0][1].body);
+      expect(body.envelope_action).toBe('fill');
+      expect(body.editor_mode).toBeUndefined();
+      expect(body.documents).toEqual(action.documents);
+    });
+
+    it('sends a Sign that kept a container Mode to its configured signers', async () => {
+      const integrationClient = new IntegrationClient('test_form_key');
+      Object.assign(fieldValues, { signer_field: 'test@example.com' });
+      global.fetch.mockResolvedValue({
+        ok: true,
+        json: jest.fn().mockResolvedValue({ files: [] })
+      });
+
+      await integrationClient.generateEnvelopes({
+        envelope_action: 'sign',
+        editor_mode: 'container-abc',
+        envelope_signer_field_key: 'signer_field',
+        run_async: false,
+        documents: ['doc1', { kind: 'file_upload', field_id: 'f1' }]
       });
 
       const body = JSON.parse(global.fetch.mock.calls[0][1].body);
-      expect(body.documents).toEqual(['doc1', 'doc2']);
+      expect(body.envelope_action).toBe('sign');
+      expect(body.editor_mode).toBeUndefined();
+      expect(body.signers).toEqual([
+        { document_id: 'doc1', email: 'test@example.com', filler: true }
+      ]);
     });
 
     it('only gives template documents the shared signer field', async () => {

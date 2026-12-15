@@ -13,7 +13,8 @@ import {
   rerenderAllForms
 } from '../utils/formHelperFunctions';
 import { isValidFieldIdentifier } from '../utils/fieldHelperFunctions';
-import { setFieldValues } from '../utils/init';
+import { fieldValues, setFieldValues } from '../utils/init';
+import { markFieldsSetByLogic } from '../utils/fieldValueSources';
 import {
   ClientSideLogicRule,
   LogicRule,
@@ -523,6 +524,43 @@ export const handleRuleError = (errorMessage: string, logicRule: LogicRule) => {
   );
 };
 
+function areFieldValuesEqual(previous: unknown, next: unknown): boolean {
+  if (previous === next || Object.is(previous, next)) return true;
+  if (Array.isArray(previous) && Array.isArray(next)) {
+    return (
+      previous.length === next.length &&
+      previous.every((item, index) => areFieldValuesEqual(item, next[index]))
+    );
+  }
+  if (
+    previous !== null &&
+    next !== null &&
+    typeof previous === 'object' &&
+    typeof next === 'object' &&
+    !Array.isArray(previous) &&
+    !Array.isArray(next)
+  ) {
+    const previousProto = Object.getPrototypeOf(previous);
+    const nextProto = Object.getPrototypeOf(next);
+    if (
+      (previousProto !== Object.prototype && previousProto !== null) ||
+      (nextProto !== Object.prototype && nextProto !== null)
+    ) {
+      return false;
+    }
+    const previousRecord = previous as Record<string, unknown>;
+    const nextRecord = next as Record<string, unknown>;
+    const previousKeys = Object.keys(previousRecord);
+    if (previousKeys.length !== Object.keys(nextRecord).length) return false;
+    return previousKeys.every(
+      (key) =>
+        Object.prototype.hasOwnProperty.call(nextRecord, key) &&
+        areFieldValuesEqual(previousRecord[key], nextRecord[key])
+    );
+  }
+  return false;
+}
+
 export const runServerSideLogic = async (
   logicRule: ServerSideLogicRule,
   client: any,
@@ -534,7 +572,23 @@ export const runServerSideLogic = async (
   }
   const response = await client.runServerSideLogicRule(logicRule.id);
   if (response?.field_data) {
-    setFieldValues(response.field_data, true, true);
+    if (Array.isArray(response.changed_fields)) {
+      setFieldValues(response.field_data, false, true);
+      markFieldsSetByLogic(response.changed_fields);
+    } else {
+      // Older backends omit changed_fields and echo every submission field;
+      // diff pre/post values so untouched fields still fire field-change emails.
+      const previousValues = Object.fromEntries(
+        Object.keys(response.field_data).map((key) => [key, fieldValues[key]])
+      );
+      setFieldValues(response.field_data, false, true);
+      markFieldsSetByLogic(
+        Object.keys(response.field_data).filter(
+          (key) => !areFieldValuesEqual(previousValues[key], fieldValues[key])
+        )
+      );
+    }
+    rerenderAllForms();
   }
   if (response?.file_values) {
     processFileValues(response.file_values);

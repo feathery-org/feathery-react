@@ -10,12 +10,14 @@ import {
   filePathMap,
   fileDeduplicationCount,
   fileRetryStatus,
+  findSelectionServars,
   initInfo,
   initState,
   restoredFileKeys,
-  setFieldValues,
+  setFieldValuesByLogic,
   normalizeKnownAsciiValues
 } from './init';
+import { toSelectionFieldValue } from './fieldHelperFunctions';
 import throttle from 'lodash.throttle';
 import { ACTION_EXECUTION_ORDER, ACTION_STORE_FIELD } from './elementActions';
 import { featheryDoc, featheryWindow } from './browser';
@@ -151,6 +153,17 @@ export const lookUpTrigger = (
   return { id: elementID, type, ...payload, ...additionalPayload };
 };
 
+/**
+ * A server-side rule can have stored a bare option string, which the backend
+ * rejects when the next step save sends it back. Every value is checked, but only
+ * those a loaded form schema marks as selection fields are reshaped.
+ */
+export function shapeSelectionValues(values: Record<string, any>) {
+  findSelectionServars(Object.keys(values)).forEach((servar, key) => {
+    if (key in values) values[key] = toSelectionFieldValue(servar, values[key]);
+  });
+}
+
 /** Update the fieldValues cache with a backend session */
 export function updateSessionValues(session: any, formKey?: string) {
   processFileValues(session.file_values);
@@ -177,6 +190,8 @@ export function updateSessionValues(session: any, formKey?: string) {
   Object.keys(session.file_values ?? {}).forEach(
     (key) => delete transformedFieldValues[key]
   );
+
+  shapeSelectionValues(transformedFieldValues);
 
   Object.assign(
     fieldValues,
@@ -573,7 +588,7 @@ export function httpHelpers(client: any, connectorFields: string[] = []) {
     (fieldValues) => {
       // skip server submit when setting field values here
       // because these values were just created on the server
-      setFieldValues(fieldValues, true, true);
+      setFieldValuesByLogic(fieldValues, true, true);
     },
     client.offlineRequestHandler.runOrSaveRequest.bind(
       client.offlineRequestHandler

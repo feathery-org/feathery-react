@@ -24,6 +24,7 @@ import {
 import { featheryWindow, openTab } from '../../../utils/browser';
 import useRefreshOnFocus from '../../../utils/useRefreshOnFocus';
 import { fieldValues, initState, setFieldValues } from '../../../utils/init';
+import { markFieldsSetOutsideLogic } from '../../../utils/fieldValueSources';
 import internalState from '../../../utils/internalState';
 import { ACTION_GENERATE_ENVELOPES } from '../../../utils/elementActions';
 import {
@@ -98,6 +99,16 @@ function sentMethod(
 }
 
 const storedFile = (url?: string | null) => url?.split('?')[0] ?? null;
+
+// A field's value as a document binding reports it: bindings hold text, so a
+// number field's 100 reads back as '100' and a checkbox's true as 'true', and a
+// blank field holds '' where a blank number binding holds null
+function asBindingValue(value: unknown): unknown {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number' || typeof value === 'boolean')
+    return String(value);
+  return value;
+}
 
 /**
  * FLIP THIS TO TEST DOCUMENT BINDINGS. Ships false.
@@ -175,9 +186,14 @@ export default function DocumentEditorContainer({
     formKey,
     buttonId
   } = useMemo(() => resolveTargetAction(containerId), [containerId]);
-  // Carries the form key because the DocuSign sign path posts form_key; the
-  // other envelope calls only need initInfo().
-  const client = useMemo(() => new FeatheryClient(formKey ?? ''), [formKey]);
+  // Carries the form key and draft flag so getCurrentEnvelope,
+  // finalizeEnvelope, and finalizeEnvelopeReview scope to the workflow and
+  // resolve unpublished draft document overrides in draft preview.
+  const draft = Boolean(formId && internalState[formId]?.client?.draft);
+  const client = useMemo(
+    () => new FeatheryClient(formKey ?? '', undefined, draft),
+    [formKey, draft]
+  );
   const beforeReplaceRef = useRef<(() => Promise<unknown>) | null>(null);
   const registerBeforeReplace = useCallback(
     (save: (() => Promise<unknown>) | null) => {
@@ -308,7 +324,8 @@ export default function DocumentEditorContainer({
   // The loaded editor is authoritative. If a generate action contains several
   // documents, the envelope actually displayed here wins over the action's
   // first-document loading default.
-  const activeDocumentId = envelope?.document ?? documentId;
+  const activeDocumentId =
+    envelope?.source_document ?? envelope?.document ?? documentId;
   // Signed envelopes are always read-only. Otherwise the Generate Documents
   // action that targets this container owns editability via
   // `editor_read_only` (default: editable).
@@ -331,6 +348,15 @@ export default function DocumentEditorContainer({
     FORCE_DOCUMENT_BINDINGS || syncfusion.bindings === true;
   // The most recent committed document-field values, read at save time.
   const bindingValuesRef = useRef<Record<string, string | null>>({});
+  // The values the bindings reported when this document opened. A binding
+  // still at that value was not edited by the filler, even when its text
+  // differs from the field's value (a decimal binding reads '100.00' as '100').
+  // Kept per opened document, so reattaching the same document keeps it.
+  const documentKey = `${envelope?.id}|${sourceUrl}|${reloadKey}`;
+  const openedBindingsRef = useRef<{
+    documentKey: string;
+    values: Record<string, string | null>;
+  } | null>(null);
   const pendingWritebackRef = useRef<Record<string, any>>({});
 
   const saveEnvelope = useCallback(
@@ -358,13 +384,11 @@ export default function DocumentEditorContainer({
         );
       }
       const newValues: Record<string, any> = {};
-      if (
-        savesToField &&
-        targetAction?.save_document_field_key &&
-        savedFileUrl
-      ) {
-        newValues[targetAction.save_document_field_key] = savedFileUrl;
-      }
+      const savedFileFieldKey =
+        savesToField && savedFileUrl
+          ? targetAction?.save_document_field_key
+          : undefined;
+      if (savedFileFieldKey) newValues[savedFileFieldKey] = savedFileUrl;
       // Document-level bindings write back to form fields of the same name, and
       // ONLY to fields the form already has - a binding in a template is not
       // permission to invent a field. Pushed here with the save rather than on
@@ -373,9 +397,12 @@ export default function DocumentEditorContainer({
         if (name in fieldValues) newValues[name] = value;
       }
       for (const name of Object.keys(newValues)) {
-        // A blank field holds '' and a blank number binding null, the same value
+        // The saved file always goes to its field, even when it keeps its URL:
+        // the save is the filler's, like a deck Save
+        if (name === savedFileFieldKey) continue;
         if (
-          (fieldValues[name] ?? '') === (newValues[name] ?? '') &&
+          asBindingValue(fieldValues[name]) ===
+            asBindingValue(newValues[name]) &&
           !(name in pendingWritebackRef.current)
         )
           delete newValues[name];
@@ -383,6 +410,18 @@ export default function DocumentEditorContainer({
       if (Object.keys(newValues).length) {
         Object.assign(pendingWritebackRef.current, newValues);
         setFieldValues(newValues, true, true);
+        // The filler's own edits, so a field logic set first keeps its
+        // field-change email
+        const openedBindings = openedBindingsRef.current?.values;
+        markFieldsSetOutsideLogic(
+          Object.keys(newValues).filter(
+            (name) =>
+              name === savedFileFieldKey ||
+              !openedBindings ||
+              !(name in openedBindings) ||
+              openedBindings[name] !== savedBindings[name]
+          )
+        );
         await client.submitCustom(newValues);
         for (const [name, value] of Object.entries(newValues)) {
           if (pendingWritebackRef.current[name] === value)
@@ -961,6 +1000,8 @@ export default function DocumentEditorContainer({
           enabled: bindingsEnabled,
           onFieldValues: (values) => {
             bindingValuesRef.current = values;
+            if (openedBindingsRef.current?.documentKey !== documentKey)
+              openedBindingsRef.current = { documentKey, values };
           }
         }}
         onSave={saveEnvelope}
