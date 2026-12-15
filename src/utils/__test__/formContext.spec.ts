@@ -873,6 +873,71 @@ describe('feathery.generateDocuments logic-rule method routing', () => {
       })
     ).rejects.toThrow('cannot be merged');
   });
+
+  it('folds per-copy template values, snapshots nested arrays, and enforces reference rules', async () => {
+    const tags = ['primary'];
+    const wireTags = ['wire'];
+    client.flushCustomFields.mockImplementation(async () => {
+      tags.push('mutated');
+      wireTags.push('mutated');
+    });
+    await getFormContext(uuid).generateDocuments({
+      documentIds: [
+        {
+          documentId: 'tpl-1',
+          values: { owner_name: 'Alice', tags },
+          reference: 'copy-a'
+        },
+        {
+          documentId: 'TPL-1',
+          values: { owner_name: 'Bob', optional: '' },
+          reference: 'copy-b'
+        },
+        {
+          kind: 'template',
+          document_id: 'tpl-2',
+          values: [{ tags: wireTags }],
+          references: ['copy-c']
+        }
+      ],
+      signMethod: 'docusign'
+    });
+    expect(flow.mock.calls[0][0].documents).toEqual([
+      {
+        kind: 'template',
+        document_id: 'tpl-1',
+        values: [
+          { owner_name: 'Alice', tags: ['primary'] },
+          { owner_name: 'Bob', optional: '' }
+        ],
+        references: ['copy-a', 'copy-b']
+      },
+      {
+        kind: 'template',
+        document_id: 'tpl-2',
+        values: [{ tags: ['wire'] }],
+        references: ['copy-c']
+      }
+    ]);
+
+    // Partial reference rejects asynchronously rather than throwing sync
+    await expect(
+      getFormContext(uuid).generateDocuments({
+        documentIds: [
+          { documentId: 'tpl-1', values: {}, reference: 'only-one' },
+          { documentId: 'tpl-1', values: {} }
+        ],
+        signMethod: 'docusign'
+      })
+    ).rejects.toThrow('reference');
+
+    // Per-copy reference inherits DocuSign-only and no-merge constraints
+    await expect(
+      getFormContext(uuid).generateDocuments({
+        documentIds: [{ documentId: 'tpl-1', values: {}, reference: 'copy-a' }]
+      })
+    ).rejects.toThrow("signMethod 'docusign'");
+  });
 });
 
 describe('feathery.runComputerAgent return shape', () => {
