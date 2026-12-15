@@ -13,7 +13,6 @@ import {
 } from './fieldEditors';
 
 type CellEditorProps = {
-  /** The column's rule, when it has one. Absent columns get a text input. */
   relation?: Omit<RelationPickerProps, 'initialSearch' | 'label' | 'onCancel'>;
   rule?: CellRule;
   draft: string;

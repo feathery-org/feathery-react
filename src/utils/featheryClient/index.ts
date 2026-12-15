@@ -1812,10 +1812,18 @@ export default class FeatheryClient extends IntegrationClient {
     const res = await this._fetch(
       `${API_URL}hub/${hubId}/relation_options/?${params.toString()}`,
       { method: 'GET', signal },
-      false
+      false,
+      true
     );
     if (!res) throw Error('Could not load relationship options');
-    if (!res.ok) throw Error(parseAPIError(await res.json()));
+    if (!res.ok) {
+      const error = await res.json();
+      const detail =
+        Array.isArray(error) && typeof error[0] === 'string'
+          ? error[0]
+          : error.detail ?? error;
+      throw Error(parseAPIError(detail));
+    }
     return res.json();
   }
 

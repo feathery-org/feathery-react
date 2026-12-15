@@ -152,11 +152,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
     [parseValue]
   );
 
-  /** Drop the patches aimed at a column that cannot be written at all. */
-  // Every bulk write (paste, fill, clear) goes through this and nothing else:
-  // a value that breaks the column's rule still lands and is flagged, exactly
-  // as a typed one is — an address missing its domain is on its way to being
-  // valid, not something to throw away. Only a read-only column takes nothing.
+  // Bulk gestures can only edit scalar values.
   const writable = React.useCallback(
     (patches: CellPatch[]): CellPatch[] =>
       patches.filter(
@@ -169,8 +165,17 @@ export function useGridInteractions(options: GridInteractionOptions) {
   // A read-only table keeps selection and copy, so an editor left open when
   // editing is revoked has to close.
   React.useEffect(() => {
-    if (!canEdit) setEditing(null);
-  }, [canEdit]);
+    if (
+      !canEdit ||
+      (editing &&
+        relations?.columns[editing.columnId] &&
+        !relations.editable(
+          rowIndexById.get(editing.rowId) ?? -1,
+          editing.columnId
+        ))
+    )
+      setEditing(null);
+  }, [canEdit, editing, relations, rowIndexById]);
 
   const valueByIds = React.useCallback(
     (rowId: string, columnId: string): CellValue => {

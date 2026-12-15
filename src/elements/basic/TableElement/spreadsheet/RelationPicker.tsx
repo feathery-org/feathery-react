@@ -40,7 +40,7 @@ export function RelationPicker({
   const [results, setResults] = React.useState<RelationOption[]>([]);
   const [error, setError] = React.useState('');
   const [loading, setLoading] = React.useState(true);
-  const [highlight, setHighlight] = React.useState(0);
+  const [highlight, setHighlight] = React.useState<number | null>(null);
   const [op, setOp] = React.useState(emptyEdit);
   const searchRef = React.useRef(search);
   searchRef.current = search;
@@ -81,6 +81,8 @@ export function RelationPicker({
   const rows = [...options.values()];
   if (!many && !(verified && required))
     rows.unshift({ id: '', label: '(empty)' });
+  const firstResult = rows.findIndex((row) => row.id === results[0]?.id);
+  const active = highlight ?? (term ? firstResult : 0);
   const known = new Set(
     rows
       .filter(
@@ -123,8 +125,8 @@ export function RelationPicker({
   React.useEffect(() => {
     ref.current
       ?.querySelectorAll<HTMLElement>('[role=option]')
-      [highlight]?.scrollIntoView?.({ block: 'nearest' });
-  }, [highlight, ref]);
+      [active]?.scrollIntoView?.({ block: 'nearest' });
+  }, [active, ref]);
 
   return (
     <div
@@ -157,7 +159,7 @@ export function RelationPicker({
         value={term}
         onChange={(event) => {
           setTerm(event.target.value);
-          setHighlight(0);
+          setHighlight(null);
         }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
@@ -165,13 +167,13 @@ export function RelationPicker({
             event.preventDefault();
             const step = event.key === 'ArrowDown' ? 1 : -1;
             if (rows.length)
-              setHighlight((highlight + rows.length + step) % rows.length);
+              setHighlight((active + rows.length + step) % rows.length);
           } else if (
             event.key === 'Enter' ||
             (many && event.key === ' ' && !event.shiftKey)
           ) {
             event.preventDefault();
-            if (rows[highlight]) pick(rows[highlight]);
+            if (rows[active]) pick(rows[active]);
           }
         }}
       />
@@ -187,7 +189,7 @@ export function RelationPicker({
               key={item.id}
               role='option'
               aria-selected={checked}
-              css={relationOptionStyle(index === highlight, !item.id)}
+              css={relationOptionStyle(index === active, !item.id)}
               onClick={() => pick(item)}
             >
               {many ? (
