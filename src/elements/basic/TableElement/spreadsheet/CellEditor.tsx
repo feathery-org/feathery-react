@@ -122,6 +122,7 @@ export function CellEditor({
   if (relation)
     return (
       <RelationPicker
+        key={relation.state.localId}
         {...relation}
         label={label}
         initialSearch={seeded ? draft : ''}

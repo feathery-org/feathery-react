@@ -358,6 +358,9 @@ export function useGridInteractions(options: GridInteractionOptions) {
     ]
   );
 
+  // The picker owns its draft. Programmatic focus changes commit it just
+  // like blur, before unmounting the editor.
+  const pickerCommitRef = React.useRef<() => void>(null);
   /**
    * Commit whatever the editor is holding. `draft` overrides the state copy for
    * an editor that decides its own value in one gesture — picking from a
@@ -366,6 +369,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
   const commitEditing = React.useCallback(
     (move?: CommitMove, draft?: string) => {
       if (!editing) return;
+      if (pickerCommitRef.current) return pickerCommitRef.current();
       commitCellValue(
         editing.rowId,
         editing.columnId,
@@ -873,6 +877,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
     () => ({
       editing,
       relations,
+      pickerCommitRef,
       commitRelation,
       setEditingDraft,
       isColumnReadOnly,

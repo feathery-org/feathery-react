@@ -127,10 +127,11 @@ afterEach(() => {
   delete (internalState as any)[FORM];
   delete (fieldValues as any).name_key;
   delete (fieldValues as any).age_key;
+  delete (fieldValues as any).constructor;
   sessionStorage.clear();
 });
 
-describe('a field-backed classic table', () => {
+describe('a field-backed table', () => {
   const renderTable = (propsOverride: Record<string, any> = {}) => {
     Object.assign(fieldValues, {
       name_key: ['Alice', 'Bob'],
@@ -232,6 +233,30 @@ describe('a field-backed classic table', () => {
       age_key: [35, 40],
       name_key: ['Alice', null]
     });
+  });
+
+  it('keeps a scalar named constructor editable in a field-backed spreadsheet', () => {
+    Object.assign(fieldValues, { constructor: ['Alice'] });
+    const { updateFieldValues } = renderTable({
+      display_mode: 'spreadsheet',
+      columns: [{ ...FIELD_COLUMNS[0], field_key: 'constructor' }]
+    });
+
+    expect(handlers().getLiveState().columns).toEqual([
+      { name: 'Name', fieldKey: 'constructor' }
+    ]);
+    act(() => {
+      expect(
+        handlers().editCells([
+          { rowIndex: 0, fieldKey: 'constructor', value: 'Al' }
+        ])
+      ).toEqual([{ ok: true, value: 'Al' }]);
+    });
+    expect(handlers().getRows({ offset: 0, limit: 1 }).rows).toEqual([
+      { rowIndex: 0, values: { constructor: 'Al' }, pending: true }
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(updateFieldValues).toHaveBeenCalledWith({ constructor: ['Al'] });
   });
 
   it('adds a row at the top, where the classic add-row button puts one', () => {
@@ -516,6 +541,55 @@ describe('a hub spreadsheet table', () => {
     expect(write([link('friends')])).toMatchObject(invalid);
     await search('friends');
     expect(write([link('friends')])).toMatchObject({ rejected: [] });
+  });
+
+  it('composes separate host calls made before the spreadsheet rerenders', async () => {
+    const { request } = await renderRelations();
+    await search('friends');
+    act(() => {
+      setTableRelationCells(FORM, TABLE, [link('friends')]);
+      setTableRelationCells(FORM, TABLE, [
+        { rowIndex: 0, fieldKey: 'friends', relation: { remove: ['h1'] } }
+      ]);
+    });
+    expect(getTableRows(FORM, TABLE)).toMatchObject({
+      rows: [
+        {
+          pending: true,
+          values: { friends: 'Brown, +2 more' },
+          relations: {
+            friends: { items: [{ id: 'h2', label: 'Brown' }], count: 3 }
+          }
+        }
+      ]
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: 'update',
+          relations: { friends: { add: ['h2'], remove: ['h1'] } }
+        })
+      )
+    );
+  });
+
+  it('keeps relationships read-only in classic mode even when editing is enabled', async () => {
+    const { request, searchHubRelationOptions } = await renderRelations({
+      display_mode: undefined
+    });
+    expect(handlers().getLiveState().columns[1]).toMatchObject({
+      fieldKey: 'home',
+      readOnly: true
+    });
+    await expect(search('home')).resolves.toMatchObject({
+      reason: 'not_allowed'
+    });
+    expect(write([link('home')])).toMatchObject({
+      rejected: [{ reason: 'read_only' }]
+    });
+    expect(searchHubRelationOptions).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
   });
 
   it('gates relationship search and writing on cell editing', async () => {

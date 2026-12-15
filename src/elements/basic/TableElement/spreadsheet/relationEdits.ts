@@ -16,6 +16,9 @@ export type RelationColumnMeta = {
 };
 
 export type RelationState = {
+  localId: string;
+  entryId: string | null;
+  saved: RelationCell;
   base: RelationCell;
   pending: RelationEdit;
   cell: RelationCell;
@@ -188,4 +191,30 @@ export function changeRelation(
     many,
     linkedIds(membership)
   );
+}
+
+/** Reapply a newer change when the submitted change settles. A single
+ * selection replaces whichever link the server actually has. On a many
+ * column, only the touched ids change, including links beyond the read cap. */
+export function rebaseRelation(
+  base: RelationCell,
+  edit: RelationEdit,
+  many: boolean,
+  rejected?: RelationEdit
+): RelationEdit {
+  if (!many) {
+    const item = edit.added[0];
+    return item
+      ? linkRecord(emptyEdit, item, base, false, new Set())
+      : { ...emptyEdit, removed: base.items.map((link) => link.id) };
+  }
+  const known = new Set(rejected?.removed);
+  if (base.count > base.items.length) {
+    // A removal can target an unlisted link, but undoing an addition that
+    // was never saved must not subtract it from the count.
+    for (const id of edit.removed) {
+      if (!rejected?.added.some((item) => item.id === id)) known.add(id);
+    }
+  }
+  return composeEdit(base, emptyEdit, edit, true, known);
 }

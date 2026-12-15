@@ -22,6 +22,7 @@ import {
   emptyEdit,
   isRelationEdit,
   relationDiff,
+  rebaseRelation,
   RelationCell,
   RelationEdit,
   TableRelations
@@ -44,12 +45,17 @@ type HubEntry = {
   relations?: Record<string, RelationCell>;
   verified?: boolean;
 };
+type Changes = {
+  data: Record<string, any>;
+  links: Record<string, RelationEdit>;
+};
 type HubRow = {
   localId: string;
   entryId: string | null;
   data: Record<string, any>;
   relations?: Record<string, RelationCell>;
-  relationInFlight?: Record<string, RelationEdit[]>;
+  // Each submission overlays the last confirmed row until its own response.
+  inFlight?: Changes[];
   // Only meaningful when a verification filter was sent: the Hub labels each
   // entry then. Writes to an unverified row must say so, since update and
   // delete default to the verified set server-side.
@@ -143,7 +149,10 @@ type UseHubTableSourceProps = {
     | null
     | undefined;
   enabled: boolean;
-  pendingEdits?: Pick<ReturnType<typeof usePendingEdits>, 'peek' | 'rebase'>;
+  pendingEdits?: Pick<
+    ReturnType<typeof usePendingEdits>,
+    'peek' | 'record' | 'syncRows'
+  >;
   /**
    * Holds off background resyncs. A refetch replaces every row, so it would
    * silently rewrite the rows that unsaved edits are keyed to.
@@ -343,7 +352,7 @@ export function useHubTableSource({
   }, [resolvedColumns, tableId, statusKey]);
 
   const relationColumns = useMemo<TableRelations['columns']>(() => {
-    const columns: TableRelations['columns'] = {};
+    const columns: TableRelations['columns'] = Object.create(null);
     schemaFields?.forEach((field) => {
       if (field.type !== HUB_RELATION_TYPE) return;
       columns[syntheticKey(tableId, field.key)] = {
@@ -365,11 +374,19 @@ export function useHubTableSource({
 
   const [rows, setRows] = useState<HubRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const [projectedHubId, setProjectedHubId] = useState<string | null>(null);
   const [pending, setPending] = useState(0);
   const [errors, setErrors] = useState<string[]>([]);
 
   const rowsRef = useRef(rows);
-  rowsRef.current = rows;
+  // Earlier requests can still settle while a queued delete hides their row.
+  const deleting = useRef(new Map<string, HubRow>());
+  const findRow = useCallback(
+    (localId: string) =>
+      deleting.current.get(localId) ??
+      rowsRef.current.find((row) => row.localId === localId),
+    []
+  );
   const pendingRef = useRef(0);
   const nextLocalId = useRef(0);
   // Which set (verified or staged) the Hub holds each row in as of the writes
@@ -384,13 +401,16 @@ export function useHubTableSource({
     []
   );
 
-  const allowRelations =
+  const configuredForRelations =
     enabled &&
-    !loading &&
     element.properties.display_mode === 'spreadsheet' &&
     !!element.properties.enable_editing &&
     !!element.properties.hub_relations_editable &&
     !!client?.searchHubRelationOptions;
+  // A schema can arrive even if reading its fields failed. Keep those
+  // columns locked until this hub has returned the corresponding rows.
+  const allowRelations =
+    configuredForRelations && !loading && projectedHubId === hubId;
   const locked = useMemo(
     () =>
       new Set(
@@ -460,10 +480,11 @@ export function useHubTableSource({
   );
 
   const peek = pendingEdits?.peek;
-  const rebase = pendingEdits?.rebase;
+  const record = pendingEdits?.record;
+  const syncRows = pendingEdits?.syncRows;
   const relationState = useCallback<TableRelations['state']>(
     (index, key) => {
-      const row = rows[index];
+      const row = rowsRef.current[index];
       const field = relationColumns[key].hubFieldKey;
       const base = submittedCell(row, field);
       const value = peek?.(index, key);
@@ -471,11 +492,16 @@ export function useHubTableSource({
       const membership = new Map(
         memberships.current.get(membershipKey(row?.entryId, field))
       );
-      row?.relationInFlight?.[field]?.forEach((edit) => {
+      row?.inFlight?.forEach(({ links }) => {
+        const edit = links[field];
+        if (!edit) return;
         edit.added.forEach((item) => membership.set(item.id, true));
         edit.removed.forEach((id) => membership.set(id, false));
       });
       return {
+        localId: row?.localId ?? '',
+        entryId: row?.entryId ?? null,
+        saved: row?.relations?.[field] ?? emptyCell,
         base,
         pending,
         cell: editedCell(base, pending),
@@ -497,13 +523,22 @@ export function useHubTableSource({
     [relationColumns, relationEditable, relationState, searchRelations]
   );
 
-  const commitRows = useCallback((nextRows: HubRow[]) => {
-    rowsRef.current = nextRows;
-    setRows(nextRows);
-  }, []);
+  const commitRows = useCallback(
+    (nextRows: HubRow[]) => {
+      rowsRef.current = nextRows;
+      syncRows?.(nextRows);
+      setRows(nextRows);
+    },
+    [syncRows]
+  );
 
   const updateRow = useCallback(
     (localId: string, change: (row: HubRow) => HubRow) => {
+      const hidden = deleting.current.get(localId);
+      if (hidden) {
+        deleting.current.set(localId, change(hidden));
+        return;
+      }
       commitRows(
         rowsRef.current.map((row) =>
           row.localId === localId ? change(row) : row
@@ -606,7 +641,7 @@ export function useHubTableSource({
         targetHubId = match.id;
         if (match.id !== resolvedHubIdRef.current) {
           // Switching hubs: the old rows belong to a different schema.
-          rowsRef.current = [];
+          commitRows([]);
           resolvedHubIdRef.current = match.id;
           setResolvedHubId(match.id);
         }
@@ -631,9 +666,13 @@ export function useHubTableSource({
       }
       if (isStale()) return;
       const hubSchema = schemas?.hubs?.find((h) => h.id === targetHubId);
-      // Read again when the fields named before the schema arrived were wrong,
-      // or unconfirmed because it failed: stale names would filter out data.
-      const wantedFields = fieldsToRead(hubSchema?.fields);
+      // An unprojected read omits all links. If we keep the last editable
+      // schema on a failed refresh, keep its projection too. Legacy tables
+      // still fall back to an unfiltered scalar read.
+      const wantedFields =
+        !hubSchema?.fields && configuredForRelations
+          ? sentFields
+          : fieldsToRead(hubSchema?.fields);
       if (
         !('error' in entries) &&
         JSON.stringify(wantedFields) !== JSON.stringify(sentFields)
@@ -652,6 +691,7 @@ export function useHubTableSource({
         setUnverifiedEnabled(hubSchema.unverified_enabled);
       }
       if ('error' in entries) throw entries.error;
+      setProjectedHubId(wantedFields ? targetHubId : null);
       const list: HubEntry[] = Array.isArray(entries.list) ? entries.list : [];
       // The fresh rows carry the Hub's own verified flags.
       settledVerified.current.clear();
@@ -662,14 +702,17 @@ export function useHubTableSource({
           localId: `entry:${entry.id}`,
           entryId: entry.id,
           data: { ...entry.data },
-          relations: entry.relations,
+          relations: Object.assign(Object.create(null), entry.relations),
           // The Hub only labels entries when a verification filter was sent;
           // with the default filter every row it returns is verified.
           verified: entry.verified ?? true
         }))
       );
     } catch (error) {
-      if (!isStale()) setErrors(errorMessages(error));
+      if (!isStale()) {
+        setProjectedHubId(null);
+        setErrors(errorMessages(error));
+      }
     } finally {
       // The newer load owns the spinner.
       if (!isStale()) setLoading(false);
@@ -677,6 +720,7 @@ export function useHubTableSource({
   }, [
     enabled,
     staticHubId,
+    configuredForRelations,
     hubDynamic,
     hubRef,
     client,
@@ -718,10 +762,11 @@ export function useHubTableSource({
   const hubFieldValues = useMemo(() => {
     const values: Record<string, any[]> = {};
     // Hidden columns can still be dependencies of a visible cell's rules.
-    const cellValue = (row: HubRow, hubFieldKey: string) =>
-      (relationKeys.has(hubFieldKey)
-        ? cellDisplay(submittedCell(row, hubFieldKey))
-        : row.data[hubFieldKey]) ?? '';
+    const cellValue = (row: HubRow, hubFieldKey: string) => {
+      if (relationKeys.has(hubFieldKey))
+        return cellDisplay(submittedCell(row, hubFieldKey));
+      return submittedValue(row, hubFieldKey) ?? '';
+    };
     schemaFields?.forEach((field) => {
       values[syntheticKey(tableId, field.key)] = rows.map((row) =>
         cellValue(row, field.key)
@@ -762,7 +807,7 @@ export function useHubTableSource({
   // Re-key row-local errors onto the (rowIndex, synthetic field key) pairs the
   // grid renders, so shading survives rows being added or removed above them.
   const { cellErrors, cellErrorConstraints } = useMemo(() => {
-    const hubKeyToSynthetic: Record<string, string> = {};
+    const hubKeyToSynthetic: Record<string, string> = Object.create(null);
     Object.entries(syntheticToHubKey).forEach(([synthetic, hubFieldKey]) => {
       hubKeyToSynthetic[hubFieldKey] = synthetic;
     });
@@ -837,20 +882,14 @@ export function useHubTableSource({
     (writes: CellWrite[]) => {
       if (!writes.length) return;
 
-      type Changes = {
-        data: Record<string, any>;
-        previous: Record<string, any>;
-        links: Record<string, RelationEdit>;
-      };
       const batches = new Map<string, Changes>();
       writes.forEach(({ fieldKey, rowIndex, value }) => {
         const field = syntheticToHubKey[fieldKey];
         const row = rowsRef.current[rowIndex];
         if (!field || !row) return;
         const batch: Changes = batches.get(row.localId) ?? {
-          data: {},
-          previous: {},
-          links: {}
+          data: Object.create(null),
+          links: Object.create(null)
         };
         if (relationColumns[fieldKey]) {
           if (
@@ -862,7 +901,6 @@ export function useHubTableSource({
           batch.links[field] = value;
         } else {
           if (isRelationEdit(value)) return;
-          batch.previous[field] = row.data[field];
           batch.data[field] = value;
         }
         batches.set(row.localId, batch);
@@ -873,16 +911,11 @@ export function useHubTableSource({
         rowsRef.current.map((row) => {
           const batch = batches.get(row.localId);
           if (!batch) return row;
-          const relationInFlight = { ...row.relationInFlight };
-          for (const [key, edit] of Object.entries(batch.links)) {
-            relationInFlight[key] = [...(relationInFlight[key] ?? []), edit];
-          }
           const changed = (key: string) =>
             key in batch.data || key in batch.links;
           return {
             ...row,
-            data: { ...row.data, ...batch.data },
-            relationInFlight,
+            inFlight: [...(row.inFlight ?? []), batch],
             errors: Object.fromEntries(
               Object.entries(row.errors ?? {}).filter(
                 ([key, error]) =>
@@ -899,13 +932,23 @@ export function useHubTableSource({
       );
       setErrors([]);
 
-      batches.forEach(({ data, previous, links }, localId) => {
+      batches.forEach((_, localId) => {
         enqueue(async () => {
           if (!hubId || !client?.dataHubAction) return;
-          const row = rowsRef.current.find((r) => r.localId === localId);
-          if (!row) return;
-          const relationInDraft = { ...row.relations };
-          const relationWrites: HubRelationWrites = {};
+          const row = findRow(localId);
+          if (!row?.inFlight?.length) return;
+          const { data: changes, links } = row.inFlight[0];
+          // As in classic tables, read the latest values when this task
+          // starts. Subsequent edits stay in the queue until they settle.
+          const scalarKeys = Object.keys(changes);
+          const data = Object.fromEntries(
+            scalarKeys.map((key) => [key, submittedValue(row, key)])
+          );
+          const relationInDraft = Object.assign(
+            Object.create(null),
+            row.relations
+          ) as Record<string, RelationCell>;
+          const relationWrites: HubRelationWrites = Object.create(null);
           for (const [key, edit] of Object.entries(links)) {
             if (row.entryId) {
               const diff = relationDiff(edit);
@@ -925,100 +968,136 @@ export function useHubTableSource({
             }
           }
           const fields = Object.keys(relationWrites);
-          const changedKeys = [...Object.keys(data), ...Object.keys(links)];
-          const finish = (
-            current: HubRow,
-            confirmed?: HubEntry['relations']
-          ) => {
-            const relationInFlight = { ...current.relationInFlight };
-            for (const key of Object.keys(links)) {
-              relationInFlight[key] = relationInFlight[key].slice(1);
-              if (!relationInFlight[key].length) delete relationInFlight[key];
+          const changedKeys = [...scalarKeys, ...Object.keys(links)];
+          const draft = row.entryId
+            ? row.data
+            : Object.assign(
+                {},
+                row.data,
+                ...row.inFlight.map((batch) => batch.data)
+              );
+          let result;
+          let failure: string[] | undefined;
+          let constraint: unknown;
+          try {
+            if (!row.entryId || fields.length || scalarKeys.length) {
+              result = await client.dataHubAction({
+                hubId,
+                ...(hubVerified(row) ? {} : { verification: 'unverified' }),
+                ...(row.entryId
+                  ? {
+                      operation: 'update',
+                      where: [{ entryId: row.entryId }],
+                      ...(scalarKeys.length ? { data } : {})
+                    }
+                  : { operation: 'create', data: draft }),
+                ...(fields.length ? { relations: relationWrites } : {})
+              });
+              if (row.entryId && result?.updated === 0)
+                throw new Error(ROW_GONE_MESSAGE);
+              if (!row.entryId && !result?.id)
+                throw new Error('Data Hub did not return a row ID');
+              constraint = result?.constraint;
             }
-            return {
-              relationInFlight,
-              relations: {
-                ...(row.entryId ? current.relations : relationInDraft),
-                ...confirmed
-              }
-            };
-          };
-          const errorsFor = (message: string, constraint: unknown) => {
+          } catch (error) {
+            failure = errorMessages(error);
+            constraint = errorPayload(error)?.constraint;
+          }
+
+          const entryId = failure ? row.entryId : row.entryId ?? result.id;
+          const message: string | undefined = failure?.[0] ?? result?.error;
+          const current = findRow(localId);
+          if (!current?.inFlight) return;
+          const inFlight = current.inFlight.slice(1);
+          const relations: Record<string, RelationCell> = Object.assign(
+            Object.create(null),
+            relationInDraft,
+            failure ? undefined : result?.relations
+          );
+          // Later writes were composed on top of this submission. Replay
+          // them in order against the actual response or the restored row.
+          const rebased: CellWrite[] = [];
+          const rowIndex = fields.length
+            ? rowsRef.current.indexOf(current)
+            : -1;
+          for (const field of fields) {
+            if (!failure)
+              memberships.current.delete(membershipKey(entryId, field));
+            const fieldKey = syntheticKey(tableId, field);
+            const many = relationColumns[fieldKey].many;
+            const rejected = failure && row.entryId ? links[field] : undefined;
+            let base = relations[field] ?? emptyCell;
+            inFlight.forEach((batch, index) => {
+              if (!batch.links[field]) return;
+              const edit = rebaseRelation(
+                base,
+                batch.links[field],
+                many,
+                rejected
+              );
+              const links = Object.assign(Object.create(null), batch.links);
+              if (relationDiff(edit)) links[field] = edit;
+              else delete links[field];
+              inFlight[index] = { ...batch, links };
+              base = editedCell(base, edit);
+            });
+            const pending =
+              rowIndex >= 0 ? peek?.(rowIndex, fieldKey) : undefined;
+            if (isRelationEdit(pending)) {
+              rebased.push({
+                rowIndex,
+                fieldKey,
+                value: rebaseRelation(base, pending, many, rejected)
+              });
+            }
+          }
+          if (rebased.length) record?.(rebased);
+
+          const errors = { ...current.errors };
+          if (message) {
             const missing = message
               .match(/Missing required fields: (.+)/)?.[1]
               .split(',')
-              .map((key) => key.trim());
-            const visible = missing?.filter(
-              (key) => syntheticToHubKey[syntheticKey(tableId, key)] === key
-            );
-            const keys = visible?.length ? visible : changedKeys;
-            return Object.fromEntries(
-              keys.map((key) => [
-                key,
-                { message, constraint: constraintIdentity(constraint) }
-              ])
-            );
-          };
-          try {
-            const result = await client.dataHubAction({
-              hubId,
-              ...(hubVerified(row) ? {} : { verification: 'unverified' }),
-              ...(row.entryId
-                ? {
-                    operation: 'update',
-                    where: [{ entryId: row.entryId }],
-                    ...(Object.keys(data).length ? { data } : {})
-                  }
-                : { operation: 'create', data: row.data }),
-              ...(fields.length ? { relations: relationWrites } : {})
-            });
-            if (row.entryId && result?.updated === 0)
-              throw new Error(ROW_GONE_MESSAGE);
-            if (!row.entryId && !result?.id)
-              throw new Error('Data Hub did not return a row ID');
-            const entryId = row.entryId ?? result.id;
-            const confirmed: HubEntry['relations'] = result?.relations;
-            for (const key of fields) {
-              memberships.current.delete(membershipKey(entryId, key));
-              const index = rowsRef.current.findIndex(
-                (r) => r.localId === localId
+              .map((key) => key.trim())
+              .filter(
+                (key) => syntheticToHubKey[syntheticKey(tableId, key)] === key
               );
-              if (index >= 0 && confirmed?.[key])
-                rebase?.(index, syntheticKey(tableId, key), confirmed[key]);
+            const keys = missing?.length
+              ? missing
+              : relationErrorFields(message, relationWrites) ?? changedKeys;
+            for (const key of keys) {
+              // An error on an earlier revision cannot describe a later edit.
+              if (
+                !inFlight.some(
+                  (batch) => key in batch.data || key in batch.links
+                ) &&
+                !rebased.some(
+                  (write) => syntheticToHubKey[write.fieldKey] === key
+                )
+              )
+                errors[key] = {
+                  message,
+                  constraint: constraintIdentity(constraint)
+                };
             }
-            updateRow(localId, (current) => ({
-              ...current,
-              ...finish(current, confirmed),
-              entryId,
-              data: row.entryId
-                ? current.data
-                : { ...current.data, ...result.data },
-              // Staged writes can succeed with a validation warning.
-              errors: result?.error
-                ? {
-                    ...current.errors,
-                    ...errorsFor(result.error, result.constraint)
-                  }
-                : current.errors
-            }));
-            if (!result?.error && !hubVerified(row) && autoVerify)
-              await autoVerifyRow(localId, entryId);
-          } catch (error) {
-            const messages = errorMessages(error);
-            const failed = errorsFor(
-              messages[0],
-              errorPayload(error)?.constraint
-            );
-            updateRow(localId, (current) => ({
-              ...current,
-              ...finish(current),
-              data: row.entryId
-                ? { ...current.data, ...previous }
-                : current.data,
-              errors: { ...current.errors, ...failed }
-            }));
-            setErrors(messages);
           }
+          updateRow(localId, (r) => ({
+            ...r,
+            entryId,
+            inFlight,
+            relations,
+            // A failed create keeps its draft. Updates settle only their own
+            // revision, with any newer revisions still layered on top.
+            data: failure
+              ? draft
+              : row.entryId
+              ? { ...r.data, ...data }
+              : { ...draft, ...result.data },
+            errors
+          }));
+          if (failure) setErrors(failure);
+          else if (!message && !hubVerified(row) && autoVerify)
+            await autoVerifyRow(localId, entryId);
         });
       });
     },
@@ -1036,7 +1115,9 @@ export function useHubTableSource({
       relationColumns,
       relationEditable,
       tableId,
-      rebase
+      findRow,
+      peek,
+      record
     ]
   );
 
@@ -1110,10 +1191,13 @@ export function useHubTableSource({
       commitRows(rowsRef.current.filter((_, index) => index !== rowIndex));
       setErrors([]);
       if (!target.entryId) return;
+      deleting.current.set(target.localId, target);
 
       enqueue(async () => {
+        const settled = deleting.current.get(target.localId) ?? target;
+        deleting.current.delete(target.localId);
         if (!hubId || !client?.dataHubAction) return;
-        const verified = hubVerified(target);
+        const verified = hubVerified(settled);
         try {
           const result = await client.dataHubAction({
             hubId,
@@ -1128,7 +1212,7 @@ export function useHubTableSource({
         } catch (error) {
           // Put the row back so the table keeps matching the Hub.
           const restored = [...rowsRef.current];
-          restored.splice(rowIndex, 0, { ...target, verified });
+          restored.splice(rowIndex, 0, { ...settled, verified });
           commitRows(restored);
           setErrors(errorMessages(error));
         }
@@ -1260,12 +1344,52 @@ function fieldsToRead(
   return fields.map((field) => field.key);
 }
 
+// Partner errors name the far record and its field. Match that id against
+// the submitted links rather than shading every scalar in the same update.
+function relationErrorFields(message: string, writes: HubRelationWrites) {
+  const fields = Object.keys(writes);
+  if (!fields.length) return;
+  const partner = message.match(
+    /Record (\S+) (already links|would be left without)/i
+  );
+  if (partner) {
+    const [, id, reason] = partner;
+    const keys = fields.filter((key) => {
+      const write = writes[key];
+      if (Array.isArray(write)) return write.includes(id);
+      const ids = reason.startsWith('already') ? write?.add : write?.remove;
+      return ids?.includes(id);
+    });
+    if (keys.length) return keys;
+  }
+  const named = fields.filter((key) => message.includes(`\`${key}\``));
+  if (named.length) return named;
+  if (
+    partner ||
+    /links at most one|changed while saving|already linked/i.test(message)
+  )
+    return fields;
+}
+
 const membershipKey = (entryId: string | null | undefined, field: string) =>
   `${entryId}|${field}`;
 
+function submittedValue(row: HubRow, field: string) {
+  let value = row.data[field];
+  row.inFlight?.forEach(({ data }) => {
+    if (field in data) value = data[field];
+  });
+  return value;
+}
+
 function submittedCell(row: HubRow | undefined, field: string) {
   const base = row?.relations?.[field] ?? emptyCell;
-  return row?.relationInFlight?.[field]?.reduce(editedCell, base) ?? base;
+  return (
+    row?.inFlight?.reduce(
+      (cell, { links }) => editedCell(cell, links[field]),
+      base
+    ) ?? base
+  );
 }
 
 /**

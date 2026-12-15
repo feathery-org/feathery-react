@@ -606,6 +606,7 @@ function TableElement({
           validated,
           cellRules,
           (rowIndex, fieldKey) =>
+            pendingEdits.isRowDeleted(rowIndex) ||
             pendingEdits.peek(rowIndex, fieldKey) !== undefined,
           hub.cellErrorConstraints
         )
@@ -617,7 +618,7 @@ function TableElement({
     hub.cellErrorConstraints,
     hub.rowVerified,
     hub.entryIds,
-    pendingEdits.peek,
+    pendingEdits,
     pendingAddRows,
     spreadsheetRowIndices,
     spreadsheetFieldValues,
