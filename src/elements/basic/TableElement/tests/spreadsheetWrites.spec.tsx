@@ -462,11 +462,7 @@ describe('Data Hub batched writes', () => {
     const dataHubAction = jest.fn(async ({ fields }) => [
       { id: 'entry1', data: {}, relations: fields ? { house } : {} }
     ]);
-    const table = {
-      ...spreadsheet,
-      properties: { ...spreadsheet.properties, hub_relations_editable: true }
-    };
-    const { result } = setup(dataHubAction, getHubSchemas, table);
+    const { result } = setup(dataHubAction, getHubSchemas, spreadsheet);
     await waitFor(() => expect(result.current.entryIds).toEqual(['entry1']));
     await act(async () => result.current.refetch());
     expect(getHubSchemas).toHaveBeenCalledTimes(2);
@@ -477,9 +473,8 @@ describe('Data Hub batched writes', () => {
     expect(result.current.relations.state(0, key('house')).cell).toEqual(house);
   });
 
-  test('without the builder flag, creating a row writes just its scalar fields', async () => {
-    // A required relation column rides along: its links are read through
-    // `fields`, shown as labels, and never written or flagged by the grid.
+  test('creating a classic table row writes just its scalar fields', async () => {
+    // Required relations are displayed as labels and excluded from writes.
     // A hidden target hub sends a null label, shown as the linked entry's id.
     const relations = {
       house: {
@@ -515,11 +510,7 @@ describe('Data Hub batched writes', () => {
         ]
       })
     );
-    const { result, rerender } = setup(
-      dataHubAction,
-      getHubSchemas,
-      spreadsheet
-    );
+    const { result, rerender } = setup(dataHubAction, getHubSchemas);
     await waitFor(() =>
       expect(result.current.hubFieldValues[key('house')]).toEqual([
         'Smith, h2, +1 more',
@@ -671,7 +662,7 @@ describe('Data Hub relationship writes', () => {
         required: !many
       }
     ];
-    // A scalar-only schema can still have the builder flag turned on.
+    // Use null for a scalar-only schema.
     if (many === null) fields.pop();
     const client = {
       dataHubAction: (options: any) =>
@@ -713,7 +704,6 @@ describe('Data Hub relationship writes', () => {
             display_mode: 'spreadsheet',
             enable_editing: true,
             add_delete_rows: true,
-            hub_relations_editable: true,
             ...props
           }
         }}
@@ -1373,7 +1363,6 @@ describe('Data Hub relationship writes', () => {
         columns: [],
         display_mode: 'spreadsheet',
         enable_editing: true,
-        hub_relations_editable: true,
         hub_allow_unverify: true,
         hub_verification: 'all' as const
       }
@@ -1454,7 +1443,6 @@ describe('Data Hub relationship writes', () => {
         columns: [],
         display_mode: 'spreadsheet',
         enable_editing: true,
-        hub_relations_editable: true,
         hidden_hub_fields: ['n'],
         hub_verification: 'unverified' as const
       }

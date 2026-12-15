@@ -428,14 +428,11 @@ describe('a hub spreadsheet table', () => {
         }
       };
     });
-    await renderHubTable(
-      { hub_relations_editable: true, ...props },
-      {
-        getHubSchemas: async () => ({ hubs: [{ id: 'hub1', fields }] }),
-        dataHubAction: request,
-        searchHubRelationOptions
-      }
-    );
+    await renderHubTable(props, {
+      getHubSchemas: async () => ({ hubs: [{ id: 'hub1', fields }] }),
+      dataHubAction: request,
+      searchHubRelationOptions
+    });
     // Alice is also visible with the fallback columns, before the host
     // handlers have registered the live Hub schema.
     await waitFor(() =>
@@ -622,13 +619,13 @@ describe('a hub spreadsheet table', () => {
     );
   });
 
-  it.each(['classic', 'legacy spreadsheet'])(
-    'keeps %s links as read-only labels',
+  it.each(['classic', 'spreadsheet'])(
+    'shows only labels when every relation is read-only in %s mode',
     async (mode) => {
       const props =
         mode === 'classic'
           ? { display_mode: undefined }
-          : { hub_relations_editable: undefined };
+          : { readonly_hub_fields: ['home', 'friends', 'neighbors'] };
       const { request, searchHubRelationOptions } = await renderRelations(
         props
       );
@@ -690,7 +687,7 @@ describe('a hub spreadsheet table', () => {
     expect(searchHubRelationOptions).not.toHaveBeenCalled();
   });
 
-  it('respects builder locks and searches only relation columns', async () => {
+  it('limits relation edits and searches to unlocked columns', async () => {
     const { searchHubRelationOptions } = await renderRelations({
       readonly_hub_fields: ['home']
     });
@@ -698,6 +695,10 @@ describe('a hub spreadsheet table', () => {
       fieldKey: 'home',
       relation: { many: false },
       readOnly: true
+    });
+    expect(handlers().getLiveState().columns[2]).toMatchObject({
+      fieldKey: 'friends',
+      readOnly: false
     });
     expect(
       setTableCells(FORM, TABLE, [
