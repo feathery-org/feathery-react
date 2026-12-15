@@ -955,7 +955,11 @@ describe('spreadsheet relationship picker', () => {
     delete internalState[formId];
   });
 
-  const setup = async (many: boolean, failure?: string) => {
+  const setup = async (
+    many: boolean,
+    failure?: string,
+    precedingRows: { id: string; data: { name: string } }[] = []
+  ) => {
     setFormInternalState(formId, {});
     const request = jest.fn(async (_url: string, _options: RequestInit) => ({
       ok: !failure,
@@ -985,6 +989,7 @@ describe('spreadsheet relationship picker', () => {
         ]
       }),
       dataHubAction: jest.fn().mockResolvedValue([
+        ...precedingRows,
         {
           id: 'entry1',
           data: { name: 'Alice' },
@@ -1002,7 +1007,8 @@ describe('spreadsheet relationship picker', () => {
         element={makeElement({
           data_source: 'hub',
           hub_id: 'hub1',
-          hub_relations_editable: true
+          hub_relations_editable: true,
+          add_delete_rows: true
         })}
         formId={formId}
         client={client}
@@ -1161,6 +1167,36 @@ describe('spreadsheet relationship picker', () => {
     expect(target).toHaveTextContent('Smith, +25 more');
     fireEvent.keyDown(grid(), { key: 'z', ctrlKey: true });
     expect(target).toHaveTextContent('Smith, +26 more');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  test('undo cannot restore a removed last row’s link onto a newly appended row', async () => {
+    const kept = { id: 'entry0', data: { name: 'Bob' } };
+    const { target, action } = await setup(false, undefined, [kept]);
+    fireEvent.doubleClick(target);
+    fireEvent.click(await screen.findByRole('option', { name: 'Jones' }));
+    action.mockResolvedValueOnce({
+      updated: 1,
+      relations: {
+        [field]: { items: [{ id: 'next', label: 'Jones saved' }], count: 1 }
+      }
+    });
+    save();
+    await screen.findByText('Jones saved');
+    expect(action).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        operation: 'update',
+        where: [{ entryId: 'entry1' }]
+      })
+    );
+
+    action.mockResolvedValue([kept]);
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByText('Alice')).toBeNull());
+    expect(screen.getByText('Bob')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '+ Add row' }));
+    fireEvent.keyDown(grid(), { key: 'z', ctrlKey: true });
+    expect(screen.queryByText('Smith')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 

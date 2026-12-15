@@ -319,7 +319,7 @@ describe('Data Hub batched writes', () => {
   });
 
   test.each(['create', 'rejected update'])(
-    'an earlier %s preserves the next queued classic edit',
+    'a queued classic edit reads the settled row after a %s',
     async (firstWrite) => {
       const held = deferred();
       const dataHubAction = jest
@@ -339,21 +339,30 @@ describe('Data Hub batched writes', () => {
         );
       rename('First');
       await waitFor(() => expect(dataHubAction).toHaveBeenCalledTimes(2));
+      expect(dataHubAction).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ name: 'First' })
+        })
+      );
       rename('Latest');
+      expect(result.current.hubFieldValues[key('name')][0]).toBe('Latest');
       await act(async () => {
         if (creating) held.resolve({ id: 'new', data: { name: 'First' } });
         else held.reject(new Error('Name taken'));
       });
       await waitFor(() => expect(result.current.saving).toBe(false));
-      expect(dataHubAction).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          operation: 'update',
-          where: [{ entryId: creating ? 'new' : 'entry1' }],
-          data: { name: 'Latest' }
-        })
+      const settled = creating ? 'First' : 'Alice';
+      expect(dataHubAction).toHaveBeenCalledTimes(3);
+      expect(dataHubAction).toHaveBeenLastCalledWith({
+        hubId: 'hub1',
+        operation: 'update',
+        where: [{ entryId: creating ? 'new' : 'entry1' }],
+        data: { name: settled }
+      });
+      expect(result.current.hubFieldValues[key('name')][0]).toBe(settled);
+      expect(result.current.cellErrors).toEqual(
+        creating ? {} : { [`0:${key('name')}`]: 'Name taken' }
       );
-      expect(result.current.hubFieldValues[key('name')][0]).toBe('Latest');
-      expect(result.current.cellErrors).toEqual({});
     }
   );
 
@@ -1132,6 +1141,61 @@ describe('Data Hub relationship writes', () => {
     await screen.findByRole('alert');
     expect(cell()).toHaveTextContent('Smith, Brown, +1 more');
     expect(cell()).toHaveStyle({ backgroundColor: '#fef3f2' });
+  });
+
+  test('a failed create blocks an unrelated pending link until the rejected partner is removed', async () => {
+    const message =
+      'Record x already links a record through `owner`, which holds only one';
+    const held = deferred();
+    const write = jest
+      .fn()
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValue({
+        id: 'new',
+        data: { name: 'Cara' },
+        relations: { house: { items: [first], count: 1 } }
+      });
+    await setup(write);
+    fireEvent.click(screen.getByRole('button', { name: '+ Add row' }));
+    editName(1);
+    fireEvent.doubleClick(cell('house', 1));
+    await toggle('Jones');
+    done();
+    fireEvent.click(save());
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: 'create',
+          relations: { house: ['x'] }
+        })
+      )
+    );
+    act(() => {
+      handlers().setRelationCells([
+        { rowIndex: 1, fieldKey: 'house', relation: { add: ['h1'] } }
+      ]);
+    });
+    await act(async () => {
+      held.reject(new Error(message));
+    });
+    expect(cell('house', 1)).toHaveTextContent('Jones, Smith');
+    expect(handlers().getIssues(1)).toMatchObject([
+      { fieldKey: 'house', message }
+    ]);
+    expect(save()).toBeDisabled();
+    fireEvent.doubleClick(cell('house', 1));
+    await toggle('Jones');
+    done();
+    expect(save()).toBeEnabled();
+    fireEvent.click(save());
+    await waitFor(() =>
+      expect(write).toHaveBeenLastCalledWith({
+        operation: 'create',
+        hubId: 'hub',
+        data: { name: 'Cara' },
+        relations: { house: ['h1'] }
+      })
+    );
   });
 
   test('a refused move stays on the cell through an unrelated many-link change', async () => {

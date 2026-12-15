@@ -235,6 +235,23 @@ describe('a field-backed table', () => {
     });
   });
 
+  it.each(['classic', 'spreadsheet'])(
+    'rejects scalar writes through the relation action on a field-backed %s table',
+    (display_mode) => {
+      (internalState as any)[FORM].currentStep = {
+        tables: [{ id: TABLE, position: [0] }]
+      };
+      const { updateFieldValues } = renderTable({ display_mode });
+      expect(
+        setTableRelationCells(FORM, TABLE, [
+          { rowIndex: 0, fieldKey: 'name_key', value: 'Changed' }
+        ])
+      ).toMatchObject({ ok: false, reason: 'not_allowed' });
+      expect(updateFieldValues).not.toHaveBeenCalled();
+      expect(handlers().getRow(0)?.name_key).toBe('Alice');
+    }
+  );
+
   it('keeps a scalar named constructor editable in a field-backed spreadsheet', () => {
     Object.assign(fieldValues, { constructor: ['Alice'] });
     const { updateFieldValues } = renderTable({
@@ -645,9 +662,14 @@ describe('a hub spreadsheet table', () => {
           { rowIndex: 0, fieldKey: 'home', value: 'Brown' }
         ])
       ).toMatchObject({ rejected: [{ reason: 'read_only' }] });
-      expect(write([link('home')])).toMatchObject({
-        rejected: [{ reason: 'read_only' }]
-      });
+      const scalar = { rowIndex: 0, fieldKey: 'name', value: 'Changed' };
+      for (const batch of [[scalar], [scalar, link('home')], [link('home')]]) {
+        expect(write(batch)).toMatchObject({
+          ok: false,
+          reason: 'not_allowed'
+        });
+      }
+      expect(handlers().getRow(0)?.name).toBe('Alice');
       expect(searchHubRelationOptions).not.toHaveBeenCalled();
       expect(request).not.toHaveBeenCalled();
     }

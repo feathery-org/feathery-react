@@ -411,6 +411,33 @@ describe('TableElement - Data Hub chosen by hidden field', () => {
     );
   });
 
+  it('locks classic edits after a failed switch and reopens them on a successful load', async () => {
+    (fieldValues as any).which_hub = 'orgs';
+    const client = { dataHubAction, getHubSchemas };
+    const table = () => (
+      <TableElement
+        element={dynamicElement()}
+        responsiveStyles={mockStyles()}
+        client={client}
+      />
+    );
+    const { rerender } = render(table());
+    await screen.findByText('Acme');
+    getHubSchemas.mockResolvedValueOnce({
+      hubs: [{ ...HUBS[0], fields: HUBS[1].fields }]
+    });
+    dataHubAction.mockRejectedValueOnce(new Error('Read failed'));
+    (fieldValues as any).which_hub = 'people';
+    rerender(table());
+    await screen.findByText('Read failed');
+    fireEvent.click(screen.getByText('Acme'));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: '+ Add Row' })).toBeNull();
+    fireEvent.focus(window);
+    fireEvent.click(await screen.findByText('Alice'));
+    expect(screen.getByRole('textbox')).toHaveValue('Alice');
+  });
+
   it('accepts a hub id in the hidden field too', async () => {
     (fieldValues as any).which_hub = 'hub-people';
     render(
