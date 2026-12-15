@@ -10,7 +10,14 @@ import {
 import TableElement from '../index';
 import internalState from '../../../../utils/internalState';
 import { fieldValues } from '../../../../utils/init';
-import type { TableHandlers } from '../../../../utils/formActions/tables';
+import {
+  TableHandlers,
+  getTableRows,
+  searchTableRelationOptions,
+  setTableRelationCells,
+  setTableCells,
+  SetTableRelationCellsInput
+} from '../../../../utils/formActions/tables';
 import {
   SpreadsheetTable,
   SpreadsheetTableHandle
@@ -323,6 +330,223 @@ describe('a hub spreadsheet table', () => {
 
   afterEach(() => {
     restoreLayout?.();
+  });
+
+  const renderRelations = async (props: Record<string, unknown> = {}) => {
+    (internalState as any)[FORM].currentStep = {
+      tables: [{ id: TABLE, position: [0] }]
+    };
+    const fields = [
+      { id: 'n', key: 'name', type: 'text' },
+      ...['home', 'friends', 'neighbors'].map((key) => ({
+        id: key,
+        key,
+        type: 'relation',
+        relation_many: key !== 'home',
+        relation_target_hub: 'house'
+      }))
+    ];
+    const first = { id: 'h1', label: 'Smith' };
+    const next = { id: 'h2', label: 'Brown' };
+    const other = { id: 'h3', label: 'Lee' };
+    const friends = { items: [first], count: 3 };
+    const searchHubRelationOptions = jest.fn(async () => ({
+      results: [
+        { ...next, linked: false },
+        { ...other, linked: true }
+      ]
+    }));
+    const request = jest.fn(async ({ operation }: any) => {
+      if (operation === 'get')
+        return [
+          {
+            id: 'entry1',
+            data: { name: 'Alice' },
+            relations: {
+              home: { items: [first], count: 1 },
+              friends,
+              neighbors: friends
+            }
+          }
+        ];
+      if (operation === 'create')
+        return {
+          id: 'entry2',
+          data: { name: 'Bob' },
+          relations: { home: { items: [next], count: 1 } }
+        };
+      return {
+        updated: 1,
+        relations: {
+          home: { items: [next], count: 1 },
+          friends: { items: [first], count: 4 }
+        }
+      };
+    });
+    await renderHubTable(
+      { hub_relations_editable: true, ...props },
+      {
+        getHubSchemas: async () => ({ hubs: [{ id: 'hub1', fields }] }),
+        dataHubAction: request,
+        searchHubRelationOptions
+      }
+    );
+    request.mockClear();
+    return { request, searchHubRelationOptions };
+  };
+  const search = (fieldKey: string) =>
+    searchTableRelationOptions(FORM, TABLE, {
+      fieldKey,
+      rowIndex: 0,
+      search: 'Br'
+    });
+  const write = (cells: SetTableRelationCellsInput[]) => {
+    let result;
+    act(() => {
+      result = setTableRelationCells(FORM, TABLE, cells);
+    });
+    return result;
+  };
+  const link = (fieldKey: string) => ({
+    rowIndex: 0,
+    fieldKey,
+    relation: { add: ['h2'] }
+  });
+
+  it('replaces a single link and exposes its pending ids and scalar display', async () => {
+    const { request } = await renderRelations();
+    expect(handlers().getLiveState().columns[1]).toMatchObject({
+      relation: { many: false },
+      readOnly: false
+    });
+    await search('home');
+    expect(write([link('home')])).toMatchObject({ ok: true, rejected: [] });
+    expect(getTableRows(FORM, TABLE)).toMatchObject({
+      rows: [
+        {
+          values: { home: 'Brown' },
+          pending: true,
+          relations: {
+            home: { items: [{ id: 'h2', label: 'Brown' }], count: 1 }
+          }
+        }
+      ]
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: 'update',
+          relations: { home: { add: ['h2'], remove: ['h1'] } }
+        })
+      )
+    );
+  });
+
+  it('accepts mixed writes in one create and refuses mismatched values', async () => {
+    const { request } = await renderRelations();
+    expect(
+      write([{ rowIndex: 0, fieldKey: 'home', value: 'Smith' }, link('name')])
+    ).toMatchObject({
+      applied: [],
+      rejected: [{ reason: 'invalid_value' }, { reason: 'invalid_value' }]
+    });
+    expect(
+      setTableCells(FORM, TABLE, [
+        { rowIndex: 0, fieldKey: 'home', value: 'Smith' }
+      ])
+    ).toMatchObject({ rejected: [{ reason: 'invalid_value' }] });
+    act(() => {
+      handlers().addRow();
+    });
+    write([
+      { rowIndex: 1, fieldKey: 'name', value: 'Bob' },
+      { ...link('home'), rowIndex: 1 }
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    expect(request).toHaveBeenCalledWith({
+      operation: 'create',
+      hubId: 'hub1',
+      data: { name: 'Bob' },
+      relations: { home: ['h2'] }
+    });
+  });
+
+  it('scopes membership to the exact row and column, composes a batch and invalidates on save', async () => {
+    const { request, searchHubRelationOptions } = await renderRelations();
+    const invalid = { applied: [], rejected: [{ reason: 'invalid_value' }] };
+    expect(
+      write([{ rowIndex: 0, fieldKey: 'friends', relation: { clear: true } }])
+    ).toMatchObject(invalid);
+    expect(write([link('friends')])).toMatchObject(invalid);
+    await search('neighbors');
+    expect(write([link('friends')])).toMatchObject(invalid);
+    await searchTableRelationOptions(FORM, TABLE, { fieldKey: 'friends' });
+    expect(write([link('friends')])).toMatchObject(invalid);
+    await expect(search('friends')).resolves.toMatchObject({ ok: true });
+    expect(searchHubRelationOptions).toHaveBeenCalledWith(
+      'hub1',
+      'friends',
+      expect.objectContaining({ entryId: 'entry1', search: 'Br' })
+    );
+    expect(
+      write([
+        link('friends'),
+        {
+          entryId: 'entry1',
+          fieldKey: 'friends',
+          relation: { add: ['h3'], remove: ['h1'] }
+        }
+      ])
+    ).toMatchObject({ rejected: [] });
+    expect(handlers().getRow(0)?.friends).toEqual('Brown, +2 more');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(handlers().getRow(0)?.friends).toBe('Smith, +3 more')
+    );
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        relations: { friends: { add: ['h2'], remove: ['h1'] } }
+      })
+    );
+    expect(write([link('friends')])).toMatchObject(invalid);
+    await search('friends');
+    expect(write([link('friends')])).toMatchObject({ rejected: [] });
+  });
+
+  it('gates relationship search and writing on cell editing', async () => {
+    const { searchHubRelationOptions } = await renderRelations({
+      enable_editing: false
+    });
+    await expect(search('home')).resolves.toMatchObject({
+      ok: false,
+      reason: 'not_allowed'
+    });
+    expect(write([link('home')])).toMatchObject({
+      ok: false,
+      reason: 'not_allowed'
+    });
+    expect(searchHubRelationOptions).not.toHaveBeenCalled();
+  });
+
+  it('respects builder locks and searches only relation columns', async () => {
+    const { searchHubRelationOptions } = await renderRelations({
+      readonly_hub_fields: ['home']
+    });
+    await expect(search('home')).resolves.toMatchObject({
+      reason: 'not_allowed'
+    });
+    await expect(search('name')).resolves.toMatchObject({
+      reason: 'not_allowed'
+    });
+    await expect(search('missing')).resolves.toMatchObject({
+      reason: 'unknown_column'
+    });
+    expect(write([link('home')])).toMatchObject({
+      rejected: [{ reason: 'read_only' }]
+    });
+    expect(searchHubRelationOptions).not.toHaveBeenCalled();
   });
 
   it('names rows by entry id and columns by hub field key, with the hub in the live state', async () => {
