@@ -304,12 +304,14 @@ describe('DateSelectorField', () => {
       const input = await getDatePickerInput();
       expect(input).toBeInTheDocument();
 
-      // Find a valid future weekday
       const futureWeekday = new Date();
-      futureWeekday.setDate(futureWeekday.getDate() + 10); // Go to future
-      // Make sure it's a weekday (Monday-Friday)
-      if (futureWeekday.getDay() === 0 || futureWeekday.getDay() === 6) {
-        futureWeekday.setDate(futureWeekday.getDate() + 2);
+      futureWeekday.setDate(futureWeekday.getDate() + 10);
+      while (
+        futureWeekday.getDay() === 0 ||
+        futureWeekday.getDay() === 6 ||
+        (futureWeekday.getMonth() === 11 && futureWeekday.getDate() === 25)
+      ) {
+        futureWeekday.setDate(futureWeekday.getDate() + 1);
       }
 
       const validDate = `${(futureWeekday.getMonth() + 1)
