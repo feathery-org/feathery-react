@@ -10,6 +10,7 @@ import {
 import TableElement from '../index';
 import internalState from '../../../../utils/internalState';
 import { fieldValues } from '../../../../utils/init';
+import * as formActionUtils from '../../../../utils/formActions/utils';
 import {
   TableHandlers,
   getTableRows,
@@ -330,9 +331,11 @@ describe('a hub spreadsheet table', () => {
 
   afterEach(() => {
     restoreLayout?.();
+    jest.restoreAllMocks();
   });
 
   const renderRelations = async (props: Record<string, unknown> = {}) => {
+    jest.spyOn(formActionUtils, 'markInteraction').mockImplementation(() => {});
     (internalState as any)[FORM].currentStep = {
       tables: [{ id: TABLE, position: [0] }]
     };
