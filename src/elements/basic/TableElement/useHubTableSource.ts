@@ -1309,11 +1309,11 @@ export function useHubTableSource({
               const submitted = relationWrites[key];
               const rejectedId =
                 failure &&
-                relationColumns[fieldKey]?.many &&
                 partnerId &&
                 (Array.isArray(submitted)
                   ? submitted.includes(partnerId)
-                  : touchesLink(links[key], partnerId))
+                  : relationColumns[fieldKey]?.many &&
+                    touchesLink(links[key], partnerId))
                   ? partnerId
                   : undefined;
               // Failed creates keep the rejected link. A pending removal only

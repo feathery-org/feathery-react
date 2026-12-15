@@ -1234,6 +1234,41 @@ describe('Data Hub relationship writes', () => {
     );
   });
 
+  test('undoing a single-link replacement made during create restores the rejected partner and blocks save', async () => {
+    const message =
+      'Record x already links a record through `owner`, which holds only one';
+    const held = deferred();
+    const write = jest.fn().mockReturnValue(held.promise);
+    await setup(write, false);
+    fireEvent.click(screen.getByRole('button', { name: '+ Add row' }));
+    editName(1);
+    fireEvent.doubleClick(cell('house', 1));
+    await toggle('Jones');
+    fireEvent.click(save());
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: 'create',
+          relations: { house: ['x'] }
+        })
+      )
+    );
+    fireEvent.doubleClick(cell('house', 1));
+    await toggle('Brown');
+    await act(async () => {
+      held.reject(new Error(message));
+    });
+    expect(cell('house', 1)).toHaveTextContent('Brown');
+    expect(handlers().getIssues(1)).toEqual([]);
+    expect(save()).toBeEnabled();
+    undo();
+    expect(cell('house', 1)).toHaveTextContent('Jones');
+    expect(handlers().getIssues(1)).toMatchObject([
+      { fieldKey: 'house', message }
+    ]);
+    expect(save()).toBeDisabled();
+  });
+
   test('a refused move stays on the cell through an unrelated many-link change', async () => {
     const message =
       'Record x already links a record through `owner`, which holds only one';
