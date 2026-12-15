@@ -108,20 +108,35 @@ describe('recipient visibility', () => {
     expect(screen.queryByText(/Visible|Hidden/)).toBeNull();
   });
 
-  it('numbers same-named signers', () => {
-    render(
+  it('tells same-named signers apart by email, else by number', () => {
+    const { unmount } = render(
       <Panel
         documents={documents}
-        signers={[{ name: 'Sam' }, { name: 'Witness' }, { name: 'Sam' }]}
+        signers={[
+          { name: 'Sam', email: 'sam@a.com' },
+          { name: 'Witness' },
+          { name: 'Sam', email: 'sam@b.com' }
+        ]}
         visibilitySigners={[0, 2]}
       />
     );
     expect(
-      screen.getByText('Visible to Sam (Signer 1), Sam (Signer 3)')
+      screen.getByText('Visible to Sam (sam@a.com), Sam (sam@b.com)')
+    ).toBeInTheDocument();
+    unmount();
+    render(
+      <Panel
+        documents={documents}
+        signers={[{ name: 'Sam' }, { name: 'Witness' }, { name: 'sam' }]}
+        visibilitySigners={[0, 2]}
+      />
+    );
+    expect(
+      screen.getByText('Visible to Sam (Signer 1), sam (Signer 3)')
     ).toBeInTheDocument();
     expect(
       within(screen.getByLabelText('View access as')).getByText(
-        'Sam (Signer 3)'
+        'sam (Signer 3)'
       )
     ).toBeInTheDocument();
   });
@@ -135,7 +150,9 @@ describe('recipient visibility', () => {
         visibilityStale
       />
     );
-    expect(screen.getByText(/Your edits may change/)).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /Your edits may change/
+    );
     expect(screen.queryByLabelText('View access as')).toBeNull();
     expect(screen.queryByText(/Visible|Hidden/)).toBeNull();
   });

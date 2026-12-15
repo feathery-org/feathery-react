@@ -97,7 +97,7 @@ export default function DocumentsPanel({
   );
 }
 
-// Signers whose labels still match get their number too, so access can't be confused
+// Add the signer number when two labels still match
 function distinctSignerName(signers: SigningRecipient[], signer: number) {
   const label = signerIdentity(signers, signer).label;
   const key = label.toLowerCase();
