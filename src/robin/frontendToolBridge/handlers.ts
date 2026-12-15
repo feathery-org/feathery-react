@@ -3,6 +3,8 @@ import type { FillFieldInput } from '../../utils/formActions/fillFields';
 import type { RunLogicRuleParams } from '../../utils/formActions/runLogicRule';
 import type {
   SetTableCellsInput,
+  SetTableRelationCellsInput,
+  RelationQuery,
   SetTableFindingsInput,
   TableRowTarget
 } from '../../utils/formActions/tables';
@@ -153,6 +155,23 @@ function createFormToolHandlers({
           payload.cells as SetTableCellsInput[]
         )
       ),
+    set_table_relation_cells: ({ tableId, cells }: Record<string, unknown>) =>
+      withForm((context) =>
+        context.setTableRelationCells(
+          tableId as string,
+          cells as SetTableRelationCellsInput[]
+        )
+      ),
+    search_table_relation_options: ({
+      tableId,
+      ...query
+    }: Record<string, unknown>) =>
+      withForm((context) =>
+        context.searchTableRelationOptions(
+          tableId as string,
+          query as RelationQuery
+        )
+      ),
     add_table_row: (payload: Record<string, unknown>) =>
       withForm((context) => context.addTableRow(payload.tableId as string)),
     delete_table_row: ({ tableId, ...target }: Record<string, unknown>) =>
@@ -209,6 +228,7 @@ const RENDER_ACTIONS: ReadonlySet<string> = new Set<FormToolActionName>([
   'click_element',
   'run_logic_rule',
   'set_table_cells',
+  'set_table_relation_cells',
   'add_table_row',
   'delete_table_row',
   'trigger_table_action',

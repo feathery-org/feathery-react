@@ -12,6 +12,7 @@ import type {
   TableCellIssue,
   TableCellOutcome,
   TableCellWrite,
+  TableRelationWrite,
   TableFinding,
   TableFindingOutcome,
   TableFocusOutcome,
@@ -35,7 +36,12 @@ import {
   SpreadsheetTableHandle
 } from './spreadsheet/SpreadsheetTable';
 import { cellDisplay } from './spreadsheet/model';
-import { isRelationEdit } from './spreadsheet/relationEdits';
+import {
+  isRelationEdit,
+  changeRelation,
+  editedCell,
+  RelationEdit
+} from './spreadsheet/relationEdits';
 import { usePendingEdits } from './spreadsheet/usePendingEdits';
 import { editorKindFor, parseCellInput } from './spreadsheet/fieldEditors';
 import {
@@ -829,6 +835,9 @@ function TableElement({
     }) => {
       const needle = search?.toLowerCase();
       const shown: TableRowRead[] = [];
+      const links = baseColumns.filter(
+        (column) => hub.relations.columns[column.field_key]
+      );
       const shownOrder = isTransposed ? sortedBaseRowIndices : sortedRowIndices;
       for (const rowIndex of shownOrder) {
         const values = getRow(rowIndex);
@@ -847,6 +856,16 @@ function TableElement({
           rowIndex,
           ...(isHub ? { entryId: hub.entryIds[rowIndex] ?? null } : {}),
           values,
+          ...(links.length
+            ? {
+                relations: Object.fromEntries(
+                  links.map((column) => [
+                    publishedFieldKey(column),
+                    hub.relations.state(rowIndex, column.field_key).cell
+                  ])
+                )
+              }
+            : {}),
           ...(hasPendingEdit ? { pending: true } : {})
         });
       }
@@ -860,6 +879,9 @@ function TableElement({
       sortedBaseRowIndices,
       sortedRowIndices,
       getRow,
+      baseColumns,
+      publishedFieldKey,
+      hub.relations,
       isHub,
       hub.entryIds,
       buffersEdits,
@@ -885,7 +907,14 @@ function TableElement({
       columns: baseColumns.map((column) => ({
         name: column.name,
         fieldKey: publishedFieldKey(column),
-        ...(isColumnReadOnly(column.field_key) ? { readOnly: true } : {})
+        ...(hub.relations.columns[column.field_key]
+          ? {
+              relation: { many: hub.relations.columns[column.field_key].many },
+              readOnly: !hub.relations.editable(null, column.field_key)
+            }
+          : isColumnReadOnly(column.field_key)
+          ? { readOnly: true }
+          : {})
       })),
       rowCount: baseNumRows,
       canEditCells: canEdit,
@@ -927,6 +956,7 @@ function TableElement({
   }, [
     isHub,
     hub.hubId,
+    hub.relations,
     hub.entryIds,
     baseColumns,
     publishedFieldKey,
@@ -949,47 +979,85 @@ function TableElement({
   ]);
 
   // A host write takes the same column, read-only and typing rules as the person's own
-  const editCells = useCallback(
-    (writes: TableCellWrite[]): TableCellOutcome[] => {
+  const setRelationCells = useCallback(
+    (writes: TableRelationWrite[]): TableCellOutcome[] => {
+      const links = new Map<
+        string,
+        { rowIndex: number; fieldKey: string; value: RelationEdit }
+      >();
       const accepted: CellWrite[] = [];
-      const outcomes = writes.map(
-        ({ rowIndex, fieldKey, value }): TableCellOutcome => {
-          if (isRowDeleted(rowIndex)) {
-            return {
-              ok: false,
-              reason: 'row_deleted',
-              message: `Row ${rowIndex} was removed and is waiting on the table's save.`
-            };
-          }
-          const storageKey = storageKeyFor(fieldKey);
-          if (!storageKey) {
-            return {
-              ok: false,
-              reason: 'unknown_column',
-              message: `This table has no column with fieldKey '${fieldKey}'.`
-            };
-          }
-          if (isColumnReadOnly(storageKey)) {
-            return {
-              ok: false,
-              reason: 'read_only',
-              message: `Column '${fieldKey}' cannot be edited.`
-            };
-          }
-          const parsed = parseCellInput(
-            value == null ? '' : String(value),
-            cellRules[storageKey],
-            cellValue(rowIndex, storageKey)
-          );
-          accepted.push({ fieldKey: storageKey, rowIndex, value: parsed });
-          return { ok: true, value: parsed };
+      const outcomes = writes.map((write): TableCellOutcome => {
+        const { rowIndex, fieldKey } = write;
+        if (isRowDeleted(rowIndex)) {
+          return {
+            ok: false,
+            reason: 'row_deleted',
+            message: `Row ${rowIndex} was removed and is waiting on the table's save.`
+          };
         }
-      );
+        const storageKey = storageKeyFor(fieldKey);
+        if (!storageKey) {
+          return {
+            ok: false,
+            reason: 'unknown_column',
+            message: `This table has no column with fieldKey '${fieldKey}'.`
+          };
+        }
+        const meta = hub.relations.columns[storageKey];
+        if (
+          Boolean(meta) !==
+            Object.prototype.hasOwnProperty.call(write, 'relation') ||
+          ('value' in write &&
+            write.value !== null &&
+            !['string', 'number', 'boolean'].includes(typeof write.value))
+        ) {
+          return {
+            ok: false,
+            reason: 'invalid_value',
+            message: meta
+              ? 'Provide a relationship change.'
+              : 'Provide a scalar cell value.'
+          };
+        }
+        if (
+          isColumnReadOnly(storageKey) ||
+          (meta && !hub.relations.editable(rowIndex, storageKey))
+        ) {
+          return {
+            ok: false,
+            reason: 'read_only',
+            message: `Column '${fieldKey}' cannot be edited.`
+          };
+        }
+        if ('relation' in write) {
+          const key = cellErrorKey(rowIndex, storageKey);
+          const state = hub.relations.state(rowIndex, storageKey);
+          const pending = links.get(key)?.value ?? state.pending;
+          const value = changeRelation(meta, state, pending, write.relation);
+          if (typeof value === 'string')
+            return { ok: false, reason: 'invalid_value', message: value };
+          links.set(key, { rowIndex, fieldKey: storageKey, value });
+          return {
+            ok: true,
+            value: cellDisplay(editedCell(state.base, value))
+          };
+        }
+        const { value } = write;
+        const parsed = parseCellInput(
+          value == null ? '' : String(value),
+          cellRules[storageKey],
+          cellValue(rowIndex, storageKey)
+        );
+        accepted.push({ fieldKey: storageKey, rowIndex, value: parsed });
+        return { ok: true, value: parsed };
+      });
+      accepted.push(...links.values());
       if (accepted.length) spreadsheetCellsEdit(accepted);
       return outcomes;
     },
     [
       isRowDeleted,
+      hub.relations,
       storageKeyFor,
       isColumnReadOnly,
       cellRules,
@@ -997,6 +1065,26 @@ function TableElement({
       spreadsheetCellsEdit
     ]
   );
+  const editCells = useCallback(
+    (writes: TableCellWrite[]) => setRelationCells(writes),
+    [setRelationCells]
+  );
+  const searchRelationOptions = useCallback<
+    TableHandlers['searchRelationOptions']
+  >(
+    (index, fieldKey, search) => {
+      const key = storageKeyFor(fieldKey);
+      if (
+        !key ||
+        (index !== null && isRowDeleted(index)) ||
+        !hub.relations.editable(index, key)
+      )
+        return null;
+      return hub.relations.search(index, key, search);
+    },
+    [hub.relations, storageKeyFor, isRowDeleted]
+  );
+
   // The row lands where the person's own add-row control puts one
   const addRow = useCallback(() => {
     if (isSpreadsheet) {
@@ -1155,6 +1243,8 @@ function TableElement({
       getRow,
       getRows,
       editCells,
+      setRelationCells,
+      searchRelationOptions,
       addRow,
       deleteRow: spreadsheetDeleteRow,
       runAction,
@@ -1174,6 +1264,8 @@ function TableElement({
     getRow,
     getRows,
     editCells,
+    setRelationCells,
+    searchRelationOptions,
     addRow,
     spreadsheetDeleteRow,
     runAction,

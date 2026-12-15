@@ -136,3 +136,56 @@ export function relationDiff(edit: RelationEdit) {
   if (!edit.added.length && !edit.removed.length) return undefined;
   return { add: edit.added.map((item) => item.id), remove: edit.removed };
 }
+
+export type RelationChange = {
+  add?: string[];
+  remove?: string[];
+  clear?: true;
+};
+
+export function changeRelation(
+  { hubFieldKey, many }: RelationColumnMeta,
+  { base, membership, label }: RelationState,
+  pending: RelationEdit,
+  change: RelationChange
+): RelationEdit | string {
+  const { add = [], remove = [], clear } = change ?? {};
+  if (
+    !change ||
+    ![add, remove].every(
+      (ids) =>
+        Array.isArray(ids) && ids.every((id) => typeof id === 'string' && id)
+    ) ||
+    (clear !== undefined && clear !== true) ||
+    (!clear && !add.length && !remove.length)
+  )
+    return 'Provide record ids or clear this relationship.';
+  if (!many && add.length > 1)
+    return `Column '${hubFieldKey}' links at most one record.`;
+  const cell = editedCell(base, pending);
+  if (cell.count > cell.items.length) {
+    if (clear)
+      return `Column '${hubFieldKey}' has links that aren't listed; remove them by id.`;
+    if (
+      add.some(
+        (id) =>
+          !cell.items.some((item) => item.id === id) &&
+          !pending.removed.includes(id) &&
+          !membership.has(id)
+      )
+    ) {
+      return "Search this row's options before linking";
+    }
+  }
+  return composeEdit(
+    base,
+    pending,
+    {
+      kind: 'relation',
+      added: add.map((id) => ({ id, label: label(id) })),
+      removed: clear ? cell.items.map((item) => item.id) : remove
+    },
+    many,
+    linkedIds(membership)
+  );
+}
