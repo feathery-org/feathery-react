@@ -7,6 +7,7 @@ import {
   waitFor,
   within
 } from '@testing-library/react';
+import FeatheryClient from '../../../../utils/featheryClient';
 import TableElement from '../index';
 import { fieldValues } from '../../../../utils/init';
 import { SpreadsheetTable } from '../spreadsheet/SpreadsheetTable';
@@ -941,5 +942,137 @@ describe('tab order across rows', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(cell('Boulder')).toBeInTheDocument();
     selected('Bob');
+  });
+});
+
+describe('spreadsheet relationship picker', () => {
+  const setup = async (many: boolean, failure?: string) => {
+    const field = 'house & family';
+    const request = jest.fn(async (_url: string, _options: RequestInit) => ({
+      ok: !failure,
+      json: async () =>
+        failure
+          ? [failure]
+          : {
+              results: [
+                { id: 'older', label: 'Past the limit', linked: many },
+                { id: 'next', label: 'Jones', linked: false }
+              ]
+            }
+    }));
+    const client = {
+      _fetch: request,
+      formKey: 'form + one',
+      searchHubRelationOptions:
+        FeatheryClient.prototype.searchHubRelationOptions,
+      getHubSchemas: async () => ({
+        hubs: [
+          {
+            id: 'hub1',
+            fields: [
+              { id: 'field', key: field, type: 'relation', relation_many: many }
+            ]
+          }
+        ]
+      }),
+      dataHubAction: async () => [
+        {
+          id: 'entry1',
+          data: {},
+          relations: {
+            [field]: {
+              items: [{ id: 'one', label: 'Smith' }],
+              count: many ? 26 : 1
+            }
+          }
+        }
+      ]
+    };
+    render(
+      <TableElement
+        element={makeElement({
+          data_source: 'hub',
+          hub_id: 'hub1',
+          hub_relations_editable: true
+        })}
+        client={client}
+        responsiveStyles={mockStyles()}
+      />
+    );
+    const target = (
+      await screen.findByText(many ? 'Smith, +25 more' : 'Smith')
+    ).closest('[role="gridcell"]')!;
+    return { target, request };
+  };
+
+  test('typing searches once for the saved row, checks unlisted links and commits on Done', async () => {
+    const { target, request } = await setup(true);
+    fireEvent.mouseDown(target);
+    fireEvent.keyDown(grid(), { key: 'p' });
+    const input = await screen.findByPlaceholderText('Search records');
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('p');
+    fireEvent.change(input, { target: { value: 'pa' } });
+    fireEvent.change(input, { target: { value: 'past & next' } });
+    expect(
+      await screen.findByRole('option', { name: 'Past the limit' })
+    ).toHaveAttribute('aria-selected', 'true');
+    expect(request).toHaveBeenCalledTimes(1);
+    const [url, options] = request.mock.calls[0];
+    expect(url).toContain('hub/hub1/relation_options/?');
+    expect(Object.fromEntries(new URLSearchParams(url.split('?')[1]))).toEqual({
+      field: 'house & family',
+      search: 'past & next',
+      entry_id: 'entry1',
+      form_key: 'form + one'
+    });
+    expect(options.method).toBe('GET');
+    expect(screen.queryByText('Clear all')).toBeNull();
+    fireEvent.click(screen.getByRole('option', { name: 'Jones' }));
+    expect(screen.getByRole('option', { name: 'Jones' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(target).toHaveTextContent('Smith, Jones, +25 more');
+    expect(options.signal?.aborted).toBe(true);
+  });
+
+  test('shows the API search error in the open picker', async () => {
+    const message = 'That search took too long; type more of the name';
+    const { target } = await setup(false, message);
+    fireEvent.doubleClick(target);
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByPlaceholderText('Search records')).toHaveFocus();
+  });
+
+  test('paste cannot seed a link, single selection commits and Delete clears', async () => {
+    const { target } = await setup(false);
+    fireEvent.mouseDown(target);
+    fireEvent.paste(grid(), { clipboardData: { getData: () => 'not a link' } });
+    expect(target).toHaveTextContent('Smith');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    fireEvent.doubleClick(target);
+    fireEvent.click(await screen.findByRole('option', { name: 'Jones' }));
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(target).toHaveTextContent('Jones');
+    fireEvent.keyDown(grid(), { key: 'Delete' });
+    expect(target).not.toHaveTextContent('Jones');
+  });
+
+  test('many Delete opens the picker, Escape cancels and blur commits', async () => {
+    const { target } = await setup(true);
+    fireEvent.mouseDown(target);
+    fireEvent.keyDown(grid(), { key: 'Delete' });
+    const input = await screen.findByPlaceholderText('Search records');
+    fireEvent.keyDown(input, { key: ' ' });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(target).toHaveTextContent('Smith, +25 more');
+    fireEvent.doubleClick(target);
+    fireEvent.click(screen.getByRole('option', { name: 'Smith' }));
+    fireEvent.blur(screen.getByPlaceholderText('Search records'));
+    expect(target).toHaveTextContent('+25 more');
+    expect(target).not.toHaveTextContent('Smith');
   });
 });

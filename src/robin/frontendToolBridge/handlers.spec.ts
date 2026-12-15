@@ -61,6 +61,7 @@ describe('the action map', () => {
       'click_element',
       'run_logic_rule',
       'set_table_cells',
+      'set_table_relation_cells',
       'add_table_row',
       'delete_table_row',
       'trigger_table_action',
@@ -75,6 +76,34 @@ describe('the action map', () => {
 });
 
 describe('form actions', () => {
+  test('relationship searches are reads and mixed writes go through one action', async () => {
+    const results = [{ id: 'house', label: 'Smith', linked: false }];
+    const searchTableRelationOptions = jest.fn(async () => ({
+      ok: true,
+      results
+    }));
+    const setTableRelationCells = jest.fn(() => ({
+      ok: true,
+      applied: [],
+      rejected: []
+    }));
+    const actions = actionsFor(
+      formContext({ searchTableRelationOptions, setTableRelationCells })
+    );
+    const query = { fieldKey: 'house', rowIndex: 0, search: 'Sm' };
+    expect(actions.search_table_relation_options.render).toBe(false);
+    await expect(
+      actions.search_table_relation_options.run({ tableId: 't', ...query })
+    ).resolves.toEqual({ ok: true, results });
+    expect(searchTableRelationOptions).toHaveBeenCalledWith('t', query);
+    const cells = [
+      { rowIndex: 0, fieldKey: 'name', value: 'Alice' },
+      { rowIndex: 0, fieldKey: 'house', relation: { add: ['house'] } }
+    ];
+    await actions.set_table_relation_cells.run({ tableId: 't', cells });
+    expect(setTableRelationCells).toHaveBeenCalledWith('t', cells);
+  });
+
   test('answers that the form has not loaded before it has', async () => {
     const actions = actionsFor(null);
     await expect(actions.get_form_state.run({})).resolves.toEqual({
