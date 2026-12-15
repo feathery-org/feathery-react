@@ -110,6 +110,7 @@ export function usePendingEdits() {
     // Apply deletes from the end so earlier indices stay valid.
     deletedRows.sort((a, b) => b - a);
     return {
+      rowIds,
       count: writes.length + deletedRows.length,
       peek,
       isRowDeleted,
@@ -124,6 +125,7 @@ export function usePendingEdits() {
     };
   }, [
     pending,
+    rowIds,
     indices,
     peek,
     isRowDeleted,

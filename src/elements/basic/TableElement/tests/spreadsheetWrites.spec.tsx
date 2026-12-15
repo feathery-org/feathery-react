@@ -617,10 +617,10 @@ describe('Data Hub relationship writes', () => {
       })
     );
   };
-  const editName = (row = 0) => {
+  const editName = (row = 0, value = 'Cara') => {
     fireEvent.doubleClick(cell('name', row));
     const input = screen.getByRole('textbox');
-    fireEvent.change(input, { target: { value: 'Cara' } });
+    fireEvent.change(input, { target: { value } });
     fireEvent.blur(input);
   };
   const undo = (shiftKey = false) =>
@@ -643,7 +643,7 @@ describe('Data Hub relationship writes', () => {
 
   const setup = async (
     write: jest.Mock,
-    many = true,
+    many: boolean | null = true,
     props: Record<string, unknown> = {},
     entries = [{ id: 'e', data: { name: 'Alice' } }]
   ) => {
@@ -657,15 +657,20 @@ describe('Data Hub relationship writes', () => {
         required: !many
       }
     ];
+    // A scalar-only schema can still have the builder flag turned on.
+    if (many === null) fields.pop();
     const client = {
       dataHubAction: (options: any) =>
         options.operation === 'get'
           ? Promise.resolve(
               entries.map((entry) => ({
                 ...entry,
-                relations: {
-                  house: many ? listed : { items: [first], count: 1 }
-                }
+                relations:
+                  many === null
+                    ? undefined
+                    : {
+                        house: many ? listed : { items: [first], count: 1 }
+                      }
               }))
             )
           : write(options),
@@ -860,6 +865,47 @@ describe('Data Hub relationship writes', () => {
     await saveDiff(write, ['x'], ['h1'], 'b');
   });
 
+  test.each(['undo', 'redo', 'blur'])(
+    '%s cannot replay an appended row edit on a restored entry',
+    async (action) => {
+      const held = deferred();
+      const write = jest.fn().mockReturnValueOnce(held.promise);
+      await setup(write);
+      act(() => handlers().deleteRow(0));
+      fireEvent.click(save());
+      await waitFor(() =>
+        expect(write).toHaveBeenCalledWith(
+          expect.objectContaining({ operation: 'delete' })
+        )
+      );
+      fireEvent.click(screen.getByRole('button', { name: '+ Add row' }));
+      editName();
+      await pick('Jones');
+      expect(cell()).toHaveTextContent('Jones');
+      // Leave the name edit on the undo stack and the link on the redo stack.
+      undo();
+      expect(cell('name')).toHaveTextContent('Cara');
+      expect(cell()).not.toHaveTextContent('Jones');
+      if (action === 'blur') {
+        fireEvent.doubleClick(cell('name'));
+        fireEvent.change(screen.getByRole('textbox'), {
+          target: { value: 'Dana' }
+        });
+      }
+      await act(async () => {
+        held.resolve({ deleted: 0 });
+      });
+      if (action === 'blur') fireEvent.blur(screen.getByRole('textbox'));
+      else undo(action === 'redo');
+      expect(cell('name')).toHaveTextContent('Alice');
+      expect(house()).toEqual(listed);
+      expect(cell('name', 1)).toHaveTextContent(
+        action === 'blur' ? 'Dana' : 'Cara'
+      );
+      expect(cell('house', 1)).not.toHaveTextContent('Jones');
+    }
+  );
+
   test('a pending addition already in the response counts once and can be undone', async () => {
     const held = deferred();
     const write = jest
@@ -941,6 +987,53 @@ describe('Data Hub relationship writes', () => {
     );
   });
 
+  test('a scalar uniqueness error on create keeps the link and allows a scalar-only correction', async () => {
+    const message = 'Field `name` must be unique; value `house` already exists';
+    const write = jest
+      .fn()
+      .mockRejectedValueOnce(new Error(message))
+      .mockResolvedValue({
+        id: 'new',
+        data: { name: 'Cara' },
+        relations: { house: { items: [extra], count: 1 } }
+      });
+    await setup(write, false);
+    fireEvent.click(screen.getByRole('button', { name: '+ Add row' }));
+    editName(1, 'house');
+    fireEvent.doubleClick(cell('house', 1));
+    await toggle('Jones');
+    fireEvent.click(save());
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(cell('name', 1)).toHaveStyle({ backgroundColor: '#fef3f2' });
+    expect(cell('house', 1)).not.toHaveStyle({ backgroundColor: '#fef3f2' });
+    expect(cell('house', 1)).toHaveTextContent('Jones');
+    expect(save()).toBeDisabled();
+    editName(1);
+    expect(save()).toBeEnabled();
+    fireEvent.click(save());
+    await waitFor(() =>
+      expect(write).toHaveBeenLastCalledWith({
+        operation: 'create',
+        hubId: 'hub',
+        data: { name: 'Cara' },
+        relations: { house: ['x'] }
+      })
+    );
+  });
+
+  test('a scalar-only spreadsheet keeps an unclassified server error during a pending edit', async () => {
+    const write = jest.fn().mockRejectedValue(new Error('Name taken'));
+    await setup(write, null);
+    editName();
+    fireEvent.click(save());
+    await screen.findByRole('alert');
+    editName(0, 'Dora');
+    expect(cell('name')).toHaveTextContent('Dora');
+    expect(cell('name')).toHaveStyle({ backgroundColor: '#fef3f2' });
+    expect(save()).toBeDisabled();
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
   test('a failed update restores server links', async () => {
     await setup(jest.fn().mockRejectedValue(new Error('Already linked')));
     await pick('Smith');
@@ -948,6 +1041,36 @@ describe('Data Hub relationship writes', () => {
     await screen.findByRole('alert');
     expect(cell()).toHaveTextContent('Smith, Brown, +1 more');
     expect(cell()).toHaveStyle({ backgroundColor: '#fef3f2' });
+  });
+
+  test('a refused many-side move restores server links and leaves unrelated saves available', async () => {
+    const message =
+      'Record x already links a record through `owner`, which holds only one';
+    const write = jest
+      .fn()
+      .mockRejectedValueOnce(new Error(message))
+      .mockResolvedValue({ updated: 1 });
+    await setup(write);
+    await pick('Jones');
+    await saveDiff(write, ['x'], []);
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(cell()).toHaveTextContent('Smith, Brown, +1 more');
+    expect(cell()).toHaveStyle({ backgroundColor: '#fef3f2' });
+    editName();
+    expect(cell()).toHaveAttribute('title', message);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '1 rejected relationship change'
+    );
+    expect(save()).toBeEnabled();
+    fireEvent.click(save());
+    await waitFor(() =>
+      expect(write).toHaveBeenLastCalledWith({
+        operation: 'update',
+        hubId: 'hub',
+        where: [{ entryId: 'e' }],
+        data: { name: 'Cara' }
+      })
+    );
   });
 
   test('staged and unverifying rows lock inverse edits, and a pending inverse edit blocks unverify', async () => {

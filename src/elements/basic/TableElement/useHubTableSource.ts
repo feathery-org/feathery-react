@@ -62,7 +62,10 @@ type HubRow = {
   verified: boolean;
   // Hub field key -> message, for cells whose last write the Hub rejected.
   // Drives the validation shading in spreadsheet mode.
-  errors?: Record<string, { message: string; constraint?: ConstraintIdentity }>;
+  errors?: Record<
+    string,
+    { message: string; constraint?: ConstraintIdentity; rolledBack?: boolean }
+  >;
 };
 
 export type HubFilterOperator =
@@ -170,6 +173,7 @@ type UseHubTableSourceReturn = {
   errors: string[];
   // `${rowIndex}:${fieldKey}` -> message, for cells the Hub rejected.
   cellErrors: Record<string, string>;
+  rolledBackCells: Set<string>;
   cellErrorConstraints: CellErrorConstraints;
   // The hub's own field rules, so the grid can flag a bad value before a save
   // rather than only after one is rejected.
@@ -193,6 +197,7 @@ type UseHubTableSourceReturn = {
   // Storage keys of columns the form user cannot write: the status column and
   // any hub field the builder marked read-only.
   readOnlyKeys: Set<string>;
+  relationsEnabled: boolean;
   relations: TableRelations;
 };
 
@@ -381,12 +386,6 @@ export function useHubTableSource({
   const rowsRef = useRef(rows);
   // Earlier requests can still settle while a queued delete hides their row.
   const deleting = useRef(new Map<string, HubRow>());
-  const findRow = useCallback(
-    (localId: string) =>
-      deleting.current.get(localId) ??
-      rowsRef.current.find((row) => row.localId === localId),
-    []
-  );
   const pendingRef = useRef(0);
   const nextLocalId = useRef(0);
   // Which set (verified or staged) the Hub holds each row in as of the writes
@@ -444,6 +443,9 @@ export function useHubTableSource({
     });
     return keys;
   }, [locked, relationColumns, relationEditable]);
+  const relationsEnabled = hubColumns.some((column) =>
+    relationEditable(null, column.field_key)
+  );
 
   const searchRelations = useCallback<TableRelations['search']>(
     async (index, key, search, signal) => {
@@ -806,7 +808,7 @@ export function useHubTableSource({
 
   // Re-key row-local errors onto the (rowIndex, synthetic field key) pairs the
   // grid renders, so shading survives rows being added or removed above them.
-  const { cellErrors, cellErrorConstraints } = useMemo(() => {
+  const { cellErrors, cellErrorConstraints, rolledBackCells } = useMemo(() => {
     const hubKeyToSynthetic: Record<string, string> = Object.create(null);
     Object.entries(syntheticToHubKey).forEach(([synthetic, hubFieldKey]) => {
       hubKeyToSynthetic[hubFieldKey] = synthetic;
@@ -814,6 +816,7 @@ export function useHubTableSource({
 
     const result: Record<string, string> = {};
     const identities: CellErrorConstraints = {};
+    const rolledBackCells = new Set<string>();
     rows.forEach((row, rowIndex) => {
       if (!row.errors) return;
       Object.entries(row.errors).forEach(([hubFieldKey, error]) => {
@@ -821,10 +824,15 @@ export function useHubTableSource({
         if (!fieldKey) return;
         const key = `${rowIndex}:${fieldKey}`;
         result[key] = error.message;
+        if (error.rolledBack) rolledBackCells.add(key);
         if (error.constraint) identities[key] = error.constraint;
       });
     });
-    return { cellErrors: result, cellErrorConstraints: identities };
+    return {
+      cellErrors: result,
+      cellErrorConstraints: identities,
+      rolledBackCells
+    };
   }, [rows, syntheticToHubKey]);
 
   /**
@@ -935,7 +943,9 @@ export function useHubTableSource({
       batches.forEach((_, localId) => {
         enqueue(async () => {
           if (!hubId || !client?.dataHubAction) return;
-          const row = findRow(localId);
+          // A delete cancels queued edits. Only requests already sent can
+          // settle against a hidden row.
+          const row = rowsRef.current.find((r) => r.localId === localId);
           if (!row?.inFlight?.length) return;
           const { data: changes, links } = row.inFlight[0];
           // As in classic tables, read the latest values when this task
@@ -969,13 +979,7 @@ export function useHubTableSource({
           }
           const fields = Object.keys(relationWrites);
           const changedKeys = [...scalarKeys, ...Object.keys(links)];
-          const draft = row.entryId
-            ? row.data
-            : Object.assign(
-                {},
-                row.data,
-                ...row.inFlight.map((batch) => batch.data)
-              );
+          const draft = row.entryId ? row.data : submittedData(row);
           let result;
           let failure: string[] | undefined;
           let constraint: unknown;
@@ -1006,7 +1010,9 @@ export function useHubTableSource({
 
           const entryId = failure ? row.entryId : row.entryId ?? result.id;
           const message: string | undefined = failure?.[0] ?? result?.error;
-          const current = findRow(localId);
+          const current =
+            deleting.current.get(localId) ??
+            rowsRef.current.find((r) => r.localId === localId);
           if (!current?.inFlight) return;
           const inFlight = current.inFlight.slice(1);
           const relations: Record<string, RelationCell> = Object.assign(
@@ -1055,16 +1061,15 @@ export function useHubTableSource({
 
           const errors = { ...current.errors };
           if (message) {
-            const missing = message
-              .match(/Missing required fields: (.+)/)?.[1]
-              .split(',')
-              .map((key) => key.trim())
-              .filter(
-                (key) => syntheticToHubKey[syntheticKey(tableId, key)] === key
-              );
-            const keys = missing?.length
-              ? missing
-              : relationErrorFields(message, relationWrites) ?? changedKeys;
+            const identity = constraintIdentity(constraint);
+            const keys = relationsEnabled
+              ? writeErrorFields(
+                  message,
+                  relationWrites,
+                  identity,
+                  (key) => syntheticToHubKey[syntheticKey(tableId, key)] === key
+                ) ?? changedKeys
+              : changedKeys;
             for (const key of keys) {
               // An error on an earlier revision cannot describe a later edit.
               if (
@@ -1077,7 +1082,9 @@ export function useHubTableSource({
               )
                 errors[key] = {
                   message,
-                  constraint: constraintIdentity(constraint)
+                  constraint: identity,
+                  rolledBack:
+                    !!failure && !!row.entryId && key in relationWrites
                 };
             }
           }
@@ -1115,7 +1122,7 @@ export function useHubTableSource({
       relationColumns,
       relationEditable,
       tableId,
-      findRow,
+      relationsEnabled,
       peek,
       record
     ]
@@ -1212,13 +1219,18 @@ export function useHubTableSource({
         } catch (error) {
           // Put the row back so the table keeps matching the Hub.
           const restored = [...rowsRef.current];
-          restored.splice(rowIndex, 0, { ...settled, verified });
+          // Classic rows restore the optimistic values held at delete time.
+          // Skipped writes must not remain queued ahead of a later edit.
+          const snapshot = relationsEnabled
+            ? settled
+            : { ...target, data: submittedData(target) };
+          restored.splice(rowIndex, 0, { ...snapshot, verified, inFlight: [] });
           commitRows(restored);
           setErrors(errorMessages(error));
         }
       });
     },
-    [commitRows, enqueue, hubId, client, hubVerified]
+    [commitRows, enqueue, hubId, client, hubVerified, relationsEnabled]
   );
 
   /**
@@ -1295,6 +1307,7 @@ export function useHubTableSource({
     saving: pending > 0,
     errors,
     cellErrors,
+    rolledBackCells,
     cellErrorConstraints,
     cellRules,
     rowVerified,
@@ -1308,6 +1321,7 @@ export function useHubTableSource({
     canUnverify,
     handleUnverifyRows,
     readOnlyKeys,
+    relationsEnabled,
     relations
   };
 }
@@ -1344,9 +1358,26 @@ function fieldsToRead(
   return fields.map((field) => field.key);
 }
 
-// Partner errors name the far record and its field. Match that id against
-// the submitted links rather than shading every scalar in the same update.
-function relationErrorFields(message: string, writes: HubRelationWrites) {
+function writeErrorFields(
+  message: string,
+  writes: HubRelationWrites,
+  constraint: ConstraintIdentity | undefined,
+  visible: (key: string) => boolean
+) {
+  const missing = message
+    .match(/Missing required fields: (.+)/)?.[1]
+    .split(',')
+    .map((key) => key.trim())
+    .filter(visible);
+  if (missing?.length) return missing;
+  // A uniqueness error also quotes the rejected value, which may itself
+  // be the name of a relationship column.
+  const field =
+    constraint?.field_key ?? message.match(/\bfield `([^`]+)`/i)?.[1];
+  if (field && visible(field)) return [field];
+
+  // Partner errors name the far record and its field. Match that id against
+  // the submitted links rather than shading every scalar in the same update.
   const fields = Object.keys(writes);
   if (!fields.length) return;
   const partner = message.match(
@@ -1380,6 +1411,14 @@ function submittedValue(row: HubRow, field: string) {
     if (field in data) value = data[field];
   });
   return value;
+}
+
+function submittedData(row: HubRow) {
+  return Object.assign(
+    {},
+    row.data,
+    ...(row.inFlight ?? []).map((batch) => batch.data)
+  );
 }
 
 function submittedCell(row: HubRow | undefined, field: string) {

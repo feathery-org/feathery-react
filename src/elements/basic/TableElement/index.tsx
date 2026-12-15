@@ -398,10 +398,24 @@ function TableElement({
   // user's new rows) land at the top, and one deleted elsewhere closes its gap.
   // Bumped in the same render the rows move in, not in an effect after it, so
   // nothing keyed to the old indices shows against the new rows for a frame.
-  const [seenEntryIds, setSeenEntryIds] = useState(hub.entryIds);
-  if (seenEntryIds !== hub.entryIds) {
-    setSeenEntryIds(hub.entryIds);
-    if (entryIdsShifted(seenEntryIds, hub.entryIds)) bumpRowIdentity();
+  const [seenRows, setSeenRows] = useState({
+    entryIds: hub.entryIds,
+    localIds: pendingEdits.rowIds
+  });
+  if (seenRows.entryIds !== hub.entryIds) {
+    setSeenRows({ entryIds: hub.entryIds, localIds: pendingEdits.rowIds });
+    // A failed delete can restore a row ahead of an unsaved one. The new
+    // row keeps its local ID even when a successful create assigns an entry ID.
+    const provisionalShifted =
+      hub.relationsEnabled &&
+      seenRows.entryIds.some(
+        (id, index) =>
+          id === null &&
+          index < pendingEdits.rowIds.length &&
+          seenRows.localIds[index] !== pendingEdits.rowIds[index]
+      );
+    if (provisionalShifted || entryIdsShifted(seenRows.entryIds, hub.entryIds))
+      bumpRowIdentity();
   }
 
   const wrappedHandleAddRow = useCallback(() => {
@@ -606,9 +620,10 @@ function TableElement({
           validated,
           cellRules,
           (rowIndex, fieldKey) =>
-            pendingEdits.isRowDeleted(rowIndex) ||
+            (hub.relationsEnabled && pendingEdits.isRowDeleted(rowIndex)) ||
             pendingEdits.peek(rowIndex, fieldKey) !== undefined,
-          hub.cellErrorConstraints
+          hub.cellErrorConstraints,
+          hub.relationsEnabled
         )
       : validated;
   }, [
@@ -616,6 +631,7 @@ function TableElement({
     isHub,
     hub.cellErrors,
     hub.cellErrorConstraints,
+    hub.relationsEnabled,
     hub.rowVerified,
     hub.entryIds,
     pendingEdits,
@@ -696,11 +712,12 @@ function TableElement({
     () =>
       buildCellIssues({
         ruleErrors: cellErrors,
+        rolledBackCells: hub.rolledBackCells,
         assistantMessages,
         isRowVerified: (rowIndex) =>
           !isHub || hub.rowVerified[rowIndex] !== false
       }),
-    [cellErrors, assistantMessages, isHub, hub.rowVerified]
+    [cellErrors, hub.rolledBackCells, assistantMessages, isHub, hub.rowVerified]
   );
 
   /**
@@ -836,9 +853,9 @@ function TableElement({
     }) => {
       const needle = search?.toLowerCase();
       const shown: TableRowRead[] = [];
-      const links = baseColumns.filter(
-        (column) => hub.relations.columns[column.field_key]
-      );
+      const links = hub.relationsEnabled
+        ? baseColumns.filter((col) => hub.relations.columns[col.field_key])
+        : [];
       const shownOrder = isTransposed ? sortedBaseRowIndices : sortedRowIndices;
       for (const rowIndex of shownOrder) {
         const values = getRow(rowIndex);
@@ -884,6 +901,7 @@ function TableElement({
       getRow,
       baseColumns,
       publishedFieldKey,
+      hub.relationsEnabled,
       hub.relations,
       isHub,
       hub.entryIds,
@@ -910,7 +928,7 @@ function TableElement({
       columns: baseColumns.map((column) => ({
         name: column.name,
         fieldKey: publishedFieldKey(column),
-        ...(hub.relations.columns[column.field_key]
+        ...(hub.relationsEnabled && hub.relations.columns[column.field_key]
           ? {
               relation: { many: hub.relations.columns[column.field_key].many },
               readOnly: !hub.relations.editable(null, column.field_key)
@@ -959,6 +977,7 @@ function TableElement({
   }, [
     isHub,
     hub.hubId,
+    hub.relationsEnabled,
     hub.relations,
     hub.entryIds,
     baseColumns,
@@ -1007,6 +1026,16 @@ function TableElement({
           };
         }
         const meta = hub.relations.columns[storageKey];
+        if (
+          isColumnReadOnly(storageKey) ||
+          (meta && !hub.relations.editable(rowIndex, storageKey))
+        ) {
+          return {
+            ok: false,
+            reason: 'read_only',
+            message: `Column '${fieldKey}' cannot be edited.`
+          };
+        }
         const isLink = 'relation' in write;
         if (
           Boolean(meta) !== isLink ||
@@ -1020,16 +1049,6 @@ function TableElement({
             message: meta
               ? 'Provide a relationship change.'
               : 'Provide a scalar cell value.'
-          };
-        }
-        if (
-          isColumnReadOnly(storageKey) ||
-          (meta && !hub.relations.editable(rowIndex, storageKey))
-        ) {
-          return {
-            ok: false,
-            reason: 'read_only',
-            message: `Column '${fieldKey}' cannot be edited.`
           };
         }
         if ('relation' in write) {
@@ -1384,6 +1403,7 @@ function TableElement({
           getCellShading={getCellShading}
           cellRules={cellRules}
           rowIdentityVersion={rowIdentityVersion}
+          localRowIds={hub.relationsEnabled ? pendingEdits.rowIds : undefined}
           pending={
             buffersEdits
               ? {

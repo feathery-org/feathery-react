@@ -86,6 +86,7 @@ type SpreadsheetTableProps = {
    * invalidates the index-keyed undo history.
    */
   rowIdentityVersion?: number;
+  localRowIds?: readonly string[];
   /**
    * Unsaved-work state for the bar above the grid. Omitted when the table
    * writes through on every edit, which leaves nothing to save or discard.
@@ -148,6 +149,7 @@ export const SpreadsheetTable = forwardRef<
     getCellShading,
     cellRules,
     rowIdentityVersion = 0,
+    localRowIds,
     pending,
     cellIssues,
     readOnlyFieldKeys,
@@ -382,6 +384,7 @@ export const SpreadsheetTable = forwardRef<
   const interactions = useGridInteractions({
     table,
     rowIndexById,
+    localRowIds,
     getValue,
     relations,
     execute: history.execute,
@@ -512,7 +515,8 @@ export const SpreadsheetTable = forwardRef<
   );
 
   const counts = useMemo(() => countIssues(cellIssues ?? {}), [cellIssues]);
-  const issueCount = counts.blocking + counts.errors + counts.warnings;
+  const issueCount =
+    counts.blocking + counts.errors + counts.rollbacks + counts.warnings;
   // The bar also stays up while a save is in flight, so the write has somewhere
   // to report from after the buffer it came from is already empty.
   const showBar = Boolean(
@@ -578,6 +582,7 @@ export const SpreadsheetTable = forwardRef<
             pendingCount={pending.count}
             blockingCount={counts.blocking}
             errorCount={counts.errors}
+            rollbackCount={counts.rollbacks}
             warningCount={counts.warnings}
             saving={pending.saving}
             onSave={pending.onSave}
