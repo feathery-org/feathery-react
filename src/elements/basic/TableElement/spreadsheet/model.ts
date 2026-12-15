@@ -4,13 +4,24 @@
 // Nothing here touches React or TanStack Table, so every rule below is unit
 // testable on its own.
 
+import { RelationCell, RelationEdit } from './relationEdits';
+
 export type CellValue = string | number | boolean | null;
+
+export type EditValue = CellValue | RelationEdit;
+
+export function cellDisplay({ items, count }: RelationCell): string {
+  const labels = items.map((item) => item.label ?? item.id);
+  const more = count - items.length;
+  if (more > 0) labels.push(`+${more} more`);
+  return labels.join(', ');
+}
 
 export type CellPatch = {
   rowIndex: number;
   fieldKey: string;
-  before: CellValue;
-  after: CellValue;
+  before: EditValue;
+  after: EditValue;
 };
 
 export type GridCoordinate = {

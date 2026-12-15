@@ -92,7 +92,8 @@ export function mergeCellErrors(
   constraintErrors: CellErrorConstraints = {}
 ): CellErrors {
   const remaining = Object.entries(serverErrors).filter(([key]) => {
-    const rowIndex = Number(key.slice(0, key.indexOf(':')));
+    const { rowIndex, fieldKey } = parseCellErrorKey(key);
+    if (isCellChanged(rowIndex, fieldKey)) return false;
     // Hub writes can attach a constraint message to an edited dependency.
     // Once that rule's inputs change, the live result replaces that message.
     return !isChangedConstraintError(constraintErrors[key], rules, (fieldKey) =>

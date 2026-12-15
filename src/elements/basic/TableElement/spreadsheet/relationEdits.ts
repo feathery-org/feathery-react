@@ -1,0 +1,138 @@
+export type RelationItem = { id: string; label: string | null };
+export type RelationCell = { items: RelationItem[]; count: number };
+export type RelationOption = RelationItem & { linked?: boolean };
+export type RelationEdit = {
+  kind: 'relation';
+  added: RelationItem[];
+  removed: string[];
+};
+
+export type RelationColumnMeta = {
+  hubFieldKey: string;
+  many: boolean;
+  inverse: boolean;
+  required: boolean;
+  targetHubId?: string | null;
+};
+
+export type RelationState = {
+  base: RelationCell;
+  pending: RelationEdit;
+  cell: RelationCell;
+  membership: Map<string, boolean>;
+  label: (id: string) => string | null;
+  verified: boolean;
+};
+
+export type TableRelations = {
+  columns: Record<string, RelationColumnMeta>;
+  editable: (rowIndex: number | null, key: string) => boolean;
+  state: (rowIndex: number, key: string) => RelationState;
+  search: (
+    rowIndex: number | null,
+    key: string,
+    search: string,
+    signal?: AbortSignal
+  ) => Promise<{ results: RelationOption[] }>;
+};
+
+export const emptyCell: RelationCell = { items: [], count: 0 };
+export const emptyEdit: RelationEdit = {
+  kind: 'relation',
+  added: [],
+  removed: []
+};
+
+export const isRelationEdit = (value: unknown): value is RelationEdit =>
+  !!value &&
+  typeof value === 'object' &&
+  'kind' in value &&
+  value.kind === 'relation';
+
+export function editedCell(base: RelationCell, edit = emptyEdit): RelationCell {
+  if (!edit.added.length && !edit.removed.length) return base;
+  const removed = new Set(edit.removed);
+  return {
+    items: [
+      ...base.items.filter((item) => !removed.has(item.id)),
+      ...edit.added
+    ],
+    count: base.count + edit.added.length - edit.removed.length
+  };
+}
+
+export function unlinkRecord(
+  edit: RelationEdit,
+  id: string,
+  base: RelationCell,
+  knownLinked: Set<string>
+) {
+  if (edit.added.some((item) => item.id === id)) {
+    return { ...edit, added: edit.added.filter((item) => item.id !== id) };
+  }
+  if (
+    edit.removed.includes(id) ||
+    (!knownLinked.has(id) && !base.items.some((item) => item.id === id))
+  )
+    return edit;
+  return { ...edit, removed: [...edit.removed, id] };
+}
+
+export function linkRecord(
+  edit: RelationEdit,
+  item: RelationItem,
+  base: RelationCell,
+  many: boolean,
+  knownLinked: Set<string>
+) {
+  if (edit.removed.includes(item.id)) {
+    return {
+      ...edit,
+      added: many ? edit.added : [],
+      removed: edit.removed.filter((id) => id !== item.id)
+    };
+  }
+  if (
+    knownLinked.has(item.id) ||
+    [...base.items, ...edit.added].some((i) => i.id === item.id)
+  )
+    return edit;
+  return many
+    ? { ...edit, added: [...edit.added, item] }
+    : { ...edit, added: [item], removed: base.items.map((i) => i.id) };
+}
+
+export const linkedIds = (membership: Map<string, boolean>) =>
+  new Set([...membership].filter(([, linked]) => linked).map(([id]) => id));
+
+export function composeEdit(
+  base: RelationCell,
+  edit: RelationEdit,
+  op: RelationEdit,
+  many: boolean,
+  knownLinked: Set<string>
+) {
+  for (const id of op.removed) edit = unlinkRecord(edit, id, base, knownLinked);
+  for (const item of op.added)
+    edit = linkRecord(edit, item, base, many, knownLinked);
+  return edit;
+}
+
+export function invertEdit(
+  op: RelationEdit,
+  { cell, label }: RelationState
+): RelationEdit {
+  return {
+    kind: 'relation',
+    added: op.removed.map(
+      (id) =>
+        cell.items.find((item) => item.id === id) ?? { id, label: label(id) }
+    ),
+    removed: op.added.map((item) => item.id)
+  };
+}
+
+export function relationDiff(edit: RelationEdit) {
+  if (!edit.added.length && !edit.removed.length) return undefined;
+  return { add: edit.added.map((item) => item.id), remove: edit.removed };
+}

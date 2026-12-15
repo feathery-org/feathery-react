@@ -34,6 +34,8 @@ import {
   SpreadsheetTable,
   SpreadsheetTableHandle
 } from './spreadsheet/SpreadsheetTable';
+import { cellDisplay } from './spreadsheet/model';
+import { isRelationEdit } from './spreadsheet/relationEdits';
 import { usePendingEdits } from './spreadsheet/usePendingEdits';
 import { editorKindFor, parseCellInput } from './spreadsheet/fieldEditors';
 import {
@@ -162,6 +164,7 @@ function TableElement({
     element,
     client,
     enabled: isHub,
+    pendingEdits,
     blockRefetch: hasPendingEdits
   });
 
@@ -547,10 +550,12 @@ function TableElement({
         values[fieldKey] = Array.isArray(current) ? [...current] : [];
         copied.add(fieldKey);
       }
-      values[fieldKey][rowIndex] = value;
+      values[fieldKey][rowIndex] = isRelationEdit(value)
+        ? cellDisplay(hub.relations.state(rowIndex, fieldKey).cell)
+        : value;
     });
     return values;
-  }, [activeFieldValues, buffersEdits, pendingEdits.writes]);
+  }, [activeFieldValues, buffersEdits, pendingEdits.writes, hub.relations]);
 
   /**
    * The column rules the spreadsheet validates against. A Hub owns its own
@@ -724,7 +729,6 @@ function TableElement({
   const handleSaveEdits = useCallback(() => {
     const { writes, deletedRows } = pendingEdits;
     if (!writes.length && !deletedRows.length) return;
-    pendingEdits.clear();
     // With rows added since the last save, the edits go up with every column
     // in full so those rows' default and blank cells are saved too. A row
     // deletion already submits every column.
@@ -732,6 +736,7 @@ function TableElement({
       handleCellsEdit(writes, {
         submitAllColumns: pendingAddRowsRef.current.size > 0
       });
+    pendingEdits.clear();
     if (deletedRows.length) {
       bumpRowIdentity();
       deletedRows.forEach((rowIndex) => handleDeleteRow(rowIndex));

@@ -17,6 +17,9 @@ export interface HubFieldSchema {
   description?: string;
   required: boolean;
   unique: boolean;
+  relation_target_hub?: string | null;
+  relation_inverse?: string | null;
+  relation_many?: boolean;
   metadata?: Record<string, any>;
   constraint_rules?: any[];
   order?: number;

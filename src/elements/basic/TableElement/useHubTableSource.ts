@@ -13,6 +13,20 @@ import {
   ConstraintIdentity,
   constraintIdentity
 } from './spreadsheet/constraints';
+import type { HubRelationWrites } from '@feathery/client-utils';
+import type FeatheryClient from '../../../utils/featheryClient';
+import { cellDisplay } from './spreadsheet/model';
+import {
+  editedCell,
+  emptyCell,
+  emptyEdit,
+  isRelationEdit,
+  relationDiff,
+  RelationCell,
+  RelationEdit,
+  TableRelations
+} from './spreadsheet/relationEdits';
+import type { usePendingEdits } from './spreadsheet/usePendingEdits';
 import { CellWrite, Column, TableRowDefault } from './types';
 import { hubRowDefaults } from './rowDefaults';
 import {
@@ -27,18 +41,15 @@ export type HubVerification = 'verified' | 'unverified' | 'all';
 type HubEntry = {
   id: string;
   data: Record<string, any>;
-  relations?: Record<
-    string,
-    { items: Array<{ id: string; label: string | null }>; count: number }
-  >;
+  relations?: Record<string, RelationCell>;
   verified?: boolean;
 };
 type HubRow = {
   localId: string;
   entryId: string | null;
   data: Record<string, any>;
-  // Relation field key -> its linked entries' labels, for display only.
-  relationLabels?: Record<string, string>;
+  relations?: Record<string, RelationCell>;
+  relationInFlight?: Record<string, RelationEdit[]>;
   // Only meaningful when a verification filter was sent: the Hub labels each
   // entry then. Writes to an unverified row must say so, since update and
   // delete default to the verified set server-side.
@@ -89,6 +100,7 @@ type DataHubAction = (options: {
   operation: 'get' | 'create' | 'update' | 'delete' | 'verify' | 'unverify';
   entryId?: string;
   data?: Record<string, any>;
+  relations?: HubRelationWrites;
   fields?: string[];
   where?: HubWhereCondition[];
   verification?: HubVerification;
@@ -106,6 +118,9 @@ type UseHubTableSourceProps = {
       hub_id_field_key?: string;
       hidden_hub_fields?: string[];
       readonly_hub_fields?: string[];
+      display_mode?: string;
+      enable_editing?: boolean;
+      hub_relations_editable?: boolean;
       hub_verification?: HubVerification;
       hub_filters?: HubFilter[];
       // Lets the form user send a verified row back to the staged set.
@@ -119,6 +134,7 @@ type UseHubTableSourceProps = {
   client:
     | {
         dataHubAction?: DataHubAction;
+        searchHubRelationOptions?: FeatheryClient['searchHubRelationOptions'];
         getHubSchemas?: (
           hubIds: string[],
           hubKeys?: string[]
@@ -127,6 +143,7 @@ type UseHubTableSourceProps = {
     | null
     | undefined;
   enabled: boolean;
+  pendingEdits?: Pick<ReturnType<typeof usePendingEdits>, 'peek' | 'rebase'>;
   /**
    * Holds off background resyncs. A refetch replaces every row, so it would
    * silently rewrite the rows that unsaved edits are keyed to.
@@ -167,6 +184,7 @@ type UseHubTableSourceReturn = {
   // Storage keys of columns the form user cannot write: the status column and
   // any hub field the builder marked read-only.
   readOnlyKeys: Set<string>;
+  relations: TableRelations;
 };
 
 const syntheticKey = (tableId: string, hubFieldKey: string) =>
@@ -201,6 +219,7 @@ export function useHubTableSource({
   element,
   client,
   enabled,
+  pendingEdits,
   blockRefetch = false
 }: UseHubTableSourceProps): UseHubTableSourceReturn {
   const tableId = element.id;
@@ -323,32 +342,26 @@ export function useHubTableSource({
     return { hubColumns: cols, syntheticToHubKey: map };
   }, [resolvedColumns, tableId, statusKey]);
 
-  // Relation links are written apart from `data`, which the grid can't do.
+  const relationColumns = useMemo<TableRelations['columns']>(() => {
+    const columns: TableRelations['columns'] = {};
+    schemaFields?.forEach((field) => {
+      if (field.type !== HUB_RELATION_TYPE) return;
+      columns[syntheticKey(tableId, field.key)] = {
+        hubFieldKey: field.key,
+        many: !!field.relation_many,
+        inverse: !!field.relation_inverse,
+        required: field.required,
+        targetHubId: field.relation_target_hub
+      };
+    });
+    return columns;
+  }, [schemaFields, tableId]);
   const relationKeys = useMemo(
-    () =>
-      new Set(
-        (schemaFields ?? [])
-          .filter((field) => field.type === HUB_RELATION_TYPE)
-          .map((field) => field.key)
-      ),
-    [schemaFields]
+    () => new Set(Object.values(relationColumns).map((col) => col.hubFieldKey)),
+    [relationColumns]
   );
-
-  // Read-only columns are a builder setting (the Hub has no such flag), plus
-  // the status column, which reports a state rather than storing a value.
-  const readOnlyKeys = useMemo(() => {
-    const readonly = new Set(readonlyHubFields ?? []);
-    return new Set(
-      hubColumns
-        .filter(
-          (col) =>
-            col.hub_field_id === STATUS_HUB_FIELD_ID ||
-            relationKeys.has(col.hub_field_key ?? '') ||
-            (col.hub_field_id ? readonly.has(col.hub_field_id) : false)
-        )
-        .map((col) => col.field_key)
-    );
-  }, [hubColumns, readonlyHubFields, relationKeys]);
+  const labels = useRef(new Map<string, string | null>());
+  const memberships = useRef(new Map<string, Map<string, boolean>>());
 
   const [rows, setRows] = useState<HubRow[]>([]);
   const [loading, setLoading] = useState(false);
@@ -369,6 +382,119 @@ export function useHubTableSource({
   const hubVerified = useCallback(
     (row: HubRow) => settledVerified.current.get(row.localId) ?? row.verified,
     []
+  );
+
+  const allowRelations =
+    enabled &&
+    !loading &&
+    element.properties.display_mode === 'spreadsheet' &&
+    !!element.properties.enable_editing &&
+    !!element.properties.hub_relations_editable &&
+    !!client?.searchHubRelationOptions;
+  const locked = useMemo(
+    () =>
+      new Set(
+        hubColumns
+          .filter(
+            (col) =>
+              col.hub_field_id === STATUS_HUB_FIELD_ID ||
+              (col.hub_field_id &&
+                readonlyHubFields?.includes(col.hub_field_id))
+          )
+          .map((col) => col.field_key)
+      ),
+    [hubColumns, readonlyHubFields]
+  );
+
+  const relationEditable = useCallback<TableRelations['editable']>(
+    (rowIndex, key) => {
+      const meta = relationColumns[key];
+      if (!allowRelations || !meta || locked.has(key)) return false;
+      if (rowIndex === null) return true;
+      const row = rowsRef.current[rowIndex];
+      return !!row && (!meta.inverse || (row.verified && hubVerified(row)));
+    },
+    [relationColumns, allowRelations, locked, hubVerified]
+  );
+
+  const readOnlyKeys = useMemo(() => {
+    const keys = new Set(locked);
+    Object.keys(relationColumns).forEach((key) => {
+      if (!relationEditable(null, key)) keys.add(key);
+    });
+    return keys;
+  }, [locked, relationColumns, relationEditable]);
+
+  const searchRelations = useCallback<TableRelations['search']>(
+    async (index, key, search, signal) => {
+      if (
+        !hubId ||
+        !client?.searchHubRelationOptions ||
+        !relationEditable(index, key)
+      ) {
+        throw Error('This relationship cannot be edited.');
+      }
+      const field = relationColumns[key].hubFieldKey;
+      const entryId =
+        index === null
+          ? undefined
+          : rowsRef.current[index].entryId ?? undefined;
+      const cacheKey = membershipKey(entryId, field);
+      const cache =
+        memberships.current.get(cacheKey) ?? new Map<string, boolean>();
+      memberships.current.set(cacheKey, cache);
+      const response = await client.searchHubRelationOptions(hubId, field, {
+        search,
+        entryId,
+        signal
+      });
+      if (signal?.aborted || memberships.current.get(cacheKey) !== cache)
+        return { results: [] };
+      response.results.forEach(({ id, label, linked }) => {
+        labels.current.set(id, label);
+        if (entryId && linked !== undefined) cache.set(id, linked);
+      });
+      return response;
+    },
+    [hubId, client, relationEditable, relationColumns]
+  );
+
+  const peek = pendingEdits?.peek;
+  const rebase = pendingEdits?.rebase;
+  const relationState = useCallback<TableRelations['state']>(
+    (index, key) => {
+      const row = rows[index];
+      const field = relationColumns[key].hubFieldKey;
+      const base = submittedCell(row, field);
+      const value = peek?.(index, key);
+      const pending = isRelationEdit(value) ? value : emptyEdit;
+      const membership = new Map(
+        memberships.current.get(membershipKey(row?.entryId, field))
+      );
+      row?.relationInFlight?.[field]?.forEach((edit) => {
+        edit.added.forEach((item) => membership.set(item.id, true));
+        edit.removed.forEach((id) => membership.set(id, false));
+      });
+      return {
+        base,
+        pending,
+        cell: editedCell(base, pending),
+        membership,
+        verified: !!row?.verified,
+        label: (id) => labels.current.get(id) ?? null
+      };
+    },
+    [rows, relationColumns, peek]
+  );
+
+  const relations = useMemo(
+    () => ({
+      columns: relationColumns,
+      editable: relationEditable,
+      state: relationState,
+      search: searchRelations
+    }),
+    [relationColumns, relationEditable, relationState, searchRelations]
   );
 
   const commitRows = useCallback((nextRows: HubRow[]) => {
@@ -529,12 +655,14 @@ export function useHubTableSource({
       const list: HubEntry[] = Array.isArray(entries.list) ? entries.list : [];
       // The fresh rows carry the Hub's own verified flags.
       settledVerified.current.clear();
+      memberships.current.clear();
+      labels.current.clear();
       commitRows(
         orderLikeGrid(list, rowsRef.current).map((entry) => ({
           localId: `entry:${entry.id}`,
           entryId: entry.id,
           data: { ...entry.data },
-          relationLabels: relationLabels(entry.relations),
+          relations: entry.relations,
           // The Hub only labels entries when a verification filter was sent;
           // with the default filter every row it returns is verified.
           verified: entry.verified ?? true
@@ -592,7 +720,7 @@ export function useHubTableSource({
     // Hidden columns can still be dependencies of a visible cell's rules.
     const cellValue = (row: HubRow, hubFieldKey: string) =>
       (relationKeys.has(hubFieldKey)
-        ? row.relationLabels?.[hubFieldKey]
+        ? cellDisplay(submittedCell(row, hubFieldKey))
         : row.data[hubFieldKey]) ?? '';
     schemaFields?.forEach((field) => {
       values[syntheticKey(tableId, field.key)] = rows.map((row) =>
@@ -709,46 +837,60 @@ export function useHubTableSource({
     (writes: CellWrite[]) => {
       if (!writes.length) return;
 
-      // Row index -> the hub-field changes destined for that row.
-      const changesByLocalId = new Map<string, Record<string, any>>();
-      const previousByLocalId = new Map<string, Record<string, any>>();
-
+      type Changes = {
+        data: Record<string, any>;
+        previous: Record<string, any>;
+        links: Record<string, RelationEdit>;
+      };
+      const batches = new Map<string, Changes>();
       writes.forEach(({ fieldKey, rowIndex, value }) => {
-        const hubFieldKey = syntheticToHubKey[fieldKey];
-        const target = rowsRef.current[rowIndex];
-        if (!hubFieldKey || !target || relationKeys.has(hubFieldKey)) return;
-
-        const changes = changesByLocalId.get(target.localId) ?? {};
-        changes[hubFieldKey] = value;
-        changesByLocalId.set(target.localId, changes);
-
-        const previous = previousByLocalId.get(target.localId) ?? {};
-        // Only the FIRST value seen for a cell is the pre-edit one to roll
-        // back to; a later write in the same batch is itself an edit.
-        if (!(hubFieldKey in previous)) {
-          previous[hubFieldKey] = target.data[hubFieldKey];
+        const field = syntheticToHubKey[fieldKey];
+        const row = rowsRef.current[rowIndex];
+        if (!field || !row) return;
+        const batch: Changes = batches.get(row.localId) ?? {
+          data: {},
+          previous: {},
+          links: {}
+        };
+        if (relationColumns[fieldKey]) {
+          if (
+            !relationEditable(rowIndex, fieldKey) ||
+            !isRelationEdit(value) ||
+            !relationDiff(value)
+          )
+            return;
+          batch.links[field] = value;
+        } else {
+          if (isRelationEdit(value)) return;
+          batch.previous[field] = row.data[field];
+          batch.data[field] = value;
         }
-        previousByLocalId.set(target.localId, previous);
+        batches.set(row.localId, batch);
       });
+      if (!batches.size) return;
 
-      if (!changesByLocalId.size) return;
-
-      // One commit for the whole batch, so a large paste is a single render.
       commitRows(
         rowsRef.current.map((row) => {
-          const changes = changesByLocalId.get(row.localId);
-          if (!changes) return row;
+          const batch = batches.get(row.localId);
+          if (!batch) return row;
+          const relationInFlight = { ...row.relationInFlight };
+          for (const [key, edit] of Object.entries(batch.links)) {
+            relationInFlight[key] = [...(relationInFlight[key] ?? []), edit];
+          }
+          const changed = (key: string) =>
+            key in batch.data || key in batch.links;
           return {
             ...row,
-            data: { ...row.data, ...changes },
+            data: { ...row.data, ...batch.data },
+            relationInFlight,
             errors: Object.fromEntries(
               Object.entries(row.errors ?? {}).filter(
                 ([key, error]) =>
-                  !(key in changes) &&
+                  !changed(key) &&
                   !isChangedConstraintError(
                     error.constraint,
                     cellRules,
-                    (fieldKey) => syntheticToHubKey[fieldKey] in changes
+                    (fieldKey) => changed(syntheticToHubKey[fieldKey])
                   )
               )
             )
@@ -757,110 +899,123 @@ export function useHubTableSource({
       );
       setErrors([]);
 
-      changesByLocalId.forEach((changes, localId) => {
+      batches.forEach(({ data, previous, links }, localId) => {
         enqueue(async () => {
           if (!hubId || !client?.dataHubAction) return;
           const row = rowsRef.current.find((r) => r.localId === localId);
           if (!row) return;
-          const changedKeys = Object.keys(changes);
-          try {
+          const relationInDraft = { ...row.relations };
+          const relationWrites: HubRelationWrites = {};
+          for (const [key, edit] of Object.entries(links)) {
             if (row.entryId) {
-              const result = await client.dataHubAction({
-                hubId,
-                operation: 'update',
-                // Update defaults to the verified set, so correcting a staged
-                // row has to name it explicitly.
-                ...(hubVerified(row) ? {} : { verification: 'unverified' }),
-                where: [{ entryId: row.entryId }],
-                data: Object.fromEntries(
-                  changedKeys.map((key) => [key, row.data[key]])
-                )
-              });
-              // The Hub answers 200 with a count, so a row that matched
-              // nothing — deleted or verified elsewhere since it was loaded —
-              // is a failure the caller has to notice for itself.
-              if (result?.updated === 0) throw new Error(ROW_GONE_MESSAGE);
-              // A staged row is stored even when it breaks a field rule, and
-              // the Hub reports the rule it broke alongside the success. Keep
-              // it on the cells so the grid can flag them; the row is
-              // unverified, so the table treats it as a warning.
-              if (result?.error) {
-                updateRow(localId, (r) => ({
-                  ...r,
-                  errors: {
-                    ...r.errors,
-                    ...Object.fromEntries(
-                      changedKeys.map((key) => [
-                        key,
-                        {
-                          message: result.error,
-                          constraint: constraintIdentity(result.constraint)
-                        }
-                      ])
-                    )
-                  }
-                }));
-              } else if (!hubVerified(row) && autoVerify) {
-                await autoVerifyRow(localId, row.entryId);
+              const diff = relationDiff(edit);
+              if (diff) relationWrites[key] = diff;
+            } else {
+              relationInDraft[key] = editedCell(
+                relationInDraft[key] ?? emptyCell,
+                edit
+              );
+            }
+          }
+          if (!row.entryId) {
+            // Retry the whole draft, including links from a rejected create.
+            for (const [key, cell] of Object.entries(relationInDraft)) {
+              if (cell.items.length)
+                relationWrites[key] = cell.items.map((item) => item.id);
+            }
+          }
+          const fields = Object.keys(relationWrites);
+          const changedKeys = [...Object.keys(data), ...Object.keys(links)];
+          const finish = (
+            current: HubRow,
+            confirmed?: HubEntry['relations']
+          ) => {
+            const relationInFlight = { ...current.relationInFlight };
+            for (const key of Object.keys(links)) {
+              relationInFlight[key] = relationInFlight[key].slice(1);
+              if (!relationInFlight[key].length) delete relationInFlight[key];
+            }
+            return {
+              relationInFlight,
+              relations: {
+                ...(row.entryId ? current.relations : relationInDraft),
+                ...confirmed
               }
-              return;
-            }
-            // Rows stay provisional until their first edit, so the first edit
-            // is what creates them (an empty row would just fail required
-            // fields).
-            // A single row with `verification: unverified` is appended to
-            // the staged set (the list form would replace it).
-            const created:
-              | (HubEntry & { error?: string; constraint?: unknown })
-              | null = await client.dataHubAction({
+            };
+          };
+          const errorsFor = (message: string, constraint: unknown) => {
+            const missing = message
+              .match(/Missing required fields: (.+)/)?.[1]
+              .split(',')
+              .map((key) => key.trim());
+            const visible = missing?.filter(
+              (key) => syntheticToHubKey[syntheticKey(tableId, key)] === key
+            );
+            const keys = visible?.length ? visible : changedKeys;
+            return Object.fromEntries(
+              keys.map((key) => [
+                key,
+                { message, constraint: constraintIdentity(constraint) }
+              ])
+            );
+          };
+          try {
+            const result = await client.dataHubAction({
               hubId,
-              operation: 'create',
-              ...(row.verified ? {} : { verification: 'unverified' }),
-              data: row.data
+              ...(hubVerified(row) ? {} : { verification: 'unverified' }),
+              ...(row.entryId
+                ? {
+                    operation: 'update',
+                    where: [{ entryId: row.entryId }],
+                    ...(Object.keys(data).length ? { data } : {})
+                  }
+                : { operation: 'create', data: row.data }),
+              ...(fields.length ? { relations: relationWrites } : {})
             });
-            if (!created?.id) {
+            if (row.entryId && result?.updated === 0)
+              throw new Error(ROW_GONE_MESSAGE);
+            if (!row.entryId && !result?.id)
               throw new Error('Data Hub did not return a row ID');
+            const entryId = row.entryId ?? result.id;
+            const confirmed: HubEntry['relations'] = result?.relations;
+            for (const key of fields) {
+              memberships.current.delete(membershipKey(entryId, key));
+              const index = rowsRef.current.findIndex(
+                (r) => r.localId === localId
+              );
+              if (index >= 0 && confirmed?.[key])
+                rebase?.(index, syntheticKey(tableId, key), confirmed[key]);
             }
-            // A staged row is stored even when it breaks a field rule; the
-            // Hub reports the rule so the grid can flag it as a warning.
-            const createdError = created.error;
-            const createdErrors: HubRow['errors'] = createdError
-              ? Object.fromEntries(
-                  changedKeys.map((key) => [
-                    key,
-                    {
-                      message: createdError,
-                      constraint: constraintIdentity(created.constraint)
-                    }
-                  ])
-                )
-              : {};
-            updateRow(localId, (r) => ({
-              ...r,
-              entryId: created.id,
-              data: { ...r.data, ...created.data },
-              errors: { ...r.errors, ...createdErrors }
+            updateRow(localId, (current) => ({
+              ...current,
+              ...finish(current, confirmed),
+              entryId,
+              data: row.entryId
+                ? current.data
+                : { ...current.data, ...result.data },
+              // Staged writes can succeed with a validation warning.
+              errors: result?.error
+                ? {
+                    ...current.errors,
+                    ...errorsFor(result.error, result.constraint)
+                  }
+                : current.errors
             }));
-            if (!createdError && !row.verified && autoVerify) {
-              await autoVerifyRow(localId, created.id);
-            }
+            if (!result?.error && !hubVerified(row) && autoVerify)
+              await autoVerifyRow(localId, entryId);
           } catch (error) {
             const messages = errorMessages(error);
-            const message = messages[0];
-            const payload = errorPayload(error);
-            const constraint = constraintIdentity(payload?.constraint);
-            const previous = previousByLocalId.get(localId) ?? {};
-            updateRow(localId, (r) => ({
-              ...r,
-              // A failed create keeps the typed values so the user can fix and
-              // retry; a failed update has stored values to fall back to.
-              data: r.entryId ? { ...r.data, ...previous } : r.data,
-              errors: {
-                ...r.errors,
-                ...Object.fromEntries(
-                  changedKeys.map((key) => [key, { message, constraint }])
-                )
-              }
+            const failed = errorsFor(
+              messages[0],
+              errorPayload(error)?.constraint
+            );
+            updateRow(localId, (current) => ({
+              ...current,
+              ...finish(current),
+              data: row.entryId
+                ? { ...current.data, ...previous }
+                : current.data,
+              errors: { ...current.errors, ...failed }
             }));
             setErrors(messages);
           }
@@ -878,7 +1033,10 @@ export function useHubTableSource({
       autoVerify,
       autoVerifyRow,
       hubVerified,
-      relationKeys
+      relationColumns,
+      relationEditable,
+      tableId,
+      rebase
     ]
   );
 
@@ -914,6 +1072,9 @@ export function useHubTableSource({
           localId: `new:${nextLocalId.current++}`,
           entryId: null,
           data,
+          relations: Object.fromEntries(
+            [...relationKeys].map((key) => [key, emptyCell])
+          ),
           // A row added to a table of staged data joins the staged set; only
           // a table reading verified rows creates verified ones.
           verified: verification === 'verified'
@@ -984,6 +1145,18 @@ export function useHubTableSource({
    */
   const handleUnverifyRows = useCallback(
     (rowIndexes: number[]) => {
+      if (
+        rowIndexes.some((index) =>
+          Object.entries(relationColumns).some(
+            ([key, meta]) => meta.inverse && isRelationEdit(peek?.(index, key))
+          )
+        )
+      ) {
+        setErrors([
+          "Save or discard this row's relationship changes before unverifying it."
+        ]);
+        return;
+      }
       const targets = rowIndexes
         .map((rowIndex) => rowsRef.current[rowIndex])
         .filter((row): row is HubRow => !!row?.entryId && row.verified);
@@ -1026,7 +1199,7 @@ export function useHubTableSource({
         });
       });
     },
-    [commitRows, updateRow, enqueue, hubId, client]
+    [commitRows, updateRow, enqueue, hubId, client, relationColumns, peek]
   );
 
   return {
@@ -1050,7 +1223,8 @@ export function useHubTableSource({
     discardNewRows,
     canUnverify,
     handleUnverifyRows,
-    readOnlyKeys
+    readOnlyKeys,
+    relations
   };
 }
 
@@ -1086,22 +1260,12 @@ function fieldsToRead(
   return fields.map((field) => field.key);
 }
 
-/** Each relation's linked entry labels as one display string. */
-function relationLabels(
-  relations: HubEntry['relations']
-): Record<string, string> {
-  if (!relations) return {};
-  return Object.fromEntries(
-    Object.entries(relations).map(([key, { items, count }]) => {
-      // A hidden target hub sends no label, so show the linked entry's id.
-      const labels = items.map((item) => item.label ?? item.id);
-      const more = count - items.length;
-      return [
-        key,
-        [...labels, ...(more > 0 ? [`+${more} more`] : [])].join(', ')
-      ];
-    })
-  );
+const membershipKey = (entryId: string | null | undefined, field: string) =>
+  `${entryId}|${field}`;
+
+function submittedCell(row: HubRow | undefined, field: string) {
+  const base = row?.relations?.[field] ?? emptyCell;
+  return row?.relationInFlight?.[field]?.reduce(editedCell, base) ?? base;
 }
 
 /**

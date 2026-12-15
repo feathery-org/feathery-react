@@ -1,11 +1,12 @@
 import { useCallback, useMemo, useState } from 'react';
 import { CellWrite } from '../types';
-import { CellValue } from './model';
+import { isRelationEdit, relationDiff, RelationCell } from './relationEdits';
+import { EditValue } from './model';
 import { cellErrorKey } from './validation';
 
 type PendingState = {
   /** `${rowIndex}:${fieldKey}` -> the value the user typed. */
-  values: Record<string, CellValue>;
+  values: Record<string, EditValue>;
   /** Feathery row indices the user removed but has not saved yet. */
   deletedRows: number[];
 };
@@ -16,13 +17,14 @@ type PendingEdits = {
   /** Cell edits plus row deletions still waiting on a Save. */
   count: number;
   /** The buffered value for a cell, or `undefined` if it has none. */
-  peek: (rowIndex: number, fieldKey: string) => CellValue | undefined;
+  peek: (rowIndex: number, fieldKey: string) => EditValue | undefined;
   isRowDeleted: (rowIndex: number) => boolean;
   /** Buffered edits in the shape the source's batch writer takes. */
   writes: CellWrite[];
   /** Deleted rows, highest index first, so applying them in order is safe. */
   deletedRows: number[];
   record: (writes: CellWrite[]) => void;
+  rebase: (rowIndex: number, fieldKey: string, cell: RelationCell) => void;
   recordDelete: (rowIndex: number) => void;
   /** Renumber buffered edits after a row is inserted into the source data. */
   shiftForInsert: (atIndex: number) => void;
@@ -52,11 +54,32 @@ export function usePendingEdits(): PendingEdits {
     setPending((current) => {
       const values = { ...current.values };
       writes.forEach(({ rowIndex, fieldKey, value }) => {
-        values[cellErrorKey(rowIndex, fieldKey)] = value;
+        const key = cellErrorKey(rowIndex, fieldKey);
+        if (isRelationEdit(value) && !relationDiff(value)) delete values[key];
+        else values[key] = value;
       });
       return { ...current, values };
     });
   }, []);
+
+  const rebase = useCallback(
+    (rowIndex: number, fieldKey: string, cell: RelationCell) => {
+      setPending((current) => {
+        const key = cellErrorKey(rowIndex, fieldKey);
+        const edit = current.values[key];
+        if (!isRelationEdit(edit)) return current;
+        const added = edit.added.filter(
+          (item) => !cell.items.some((i) => i.id === item.id)
+        );
+        if (added.length === edit.added.length) return current;
+        const values = { ...current.values };
+        if (!added.length && !edit.removed.length) delete values[key];
+        else values[key] = { ...edit, added };
+        return { ...current, values };
+      });
+    },
+    []
+  );
 
   const recordDelete = useCallback((rowIndex: number) => {
     setPending((current) => {
@@ -132,6 +155,7 @@ export function usePendingEdits(): PendingEdits {
       writes,
       deletedRows,
       record,
+      rebase,
       recordDelete,
       shiftForInsert,
       discard: clear,
@@ -143,6 +167,7 @@ export function usePendingEdits(): PendingEdits {
       peek,
       isRowDeleted,
       record,
+      rebase,
       recordDelete,
       shiftForInsert,
       clear
