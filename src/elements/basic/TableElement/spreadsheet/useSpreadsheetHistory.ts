@@ -1,5 +1,11 @@
 import { useCallback, useRef, useState } from 'react';
 import { CellWrite } from '../types';
+import {
+  composeEdit,
+  isRelationEdit,
+  linkedIds,
+  TableRelations
+} from './relationEdits';
 import { CellPatch } from './model';
 
 type SpreadsheetCommand = {
@@ -25,7 +31,8 @@ const EMPTY_HISTORY: HistoryStacks = { past: [], future: [] };
  * rather than silently diverging from the backend.
  */
 export function useSpreadsheetHistory(
-  applyWrites: (writes: CellWrite[]) => void
+  applyWrites: (writes: CellWrite[]) => void,
+  relations?: TableRelations
 ) {
   const [stacks, setStacks] = useState<HistoryStacks>(EMPTY_HISTORY);
   // The stacks are read through a ref so undo/redo can apply their writes
@@ -39,7 +46,33 @@ export function useSpreadsheetHistory(
   }, []);
 
   const applyRef = useRef(applyWrites);
-  applyRef.current = applyWrites;
+  applyRef.current = (writes) => {
+    const composed: CellWrite[] = [];
+    for (const write of writes) {
+      const { rowIndex, fieldKey, value } = write;
+      if (!isRelationEdit(value)) {
+        composed.push(write);
+        continue;
+      }
+      if (!relations?.editable(rowIndex, fieldKey)) continue;
+      const { base, pending, membership } = relations.state(rowIndex, fieldKey);
+      const known = linkedIds(membership);
+      // A saved addition may now be beyond the listed links.
+      if (base.count > base.items.length)
+        value.removed.forEach((id) => {
+          if (!membership.has(id)) known.add(id);
+        });
+      const edit = composeEdit(
+        base,
+        pending,
+        value,
+        relations.columns[fieldKey].many,
+        known
+      );
+      composed.push({ ...write, value: edit });
+    }
+    if (composed.length) applyWrites(composed);
+  };
 
   const execute = useCallback(
     (label: string, patches: CellPatch[]) => {

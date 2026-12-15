@@ -1300,6 +1300,7 @@ function TableElement({
               : undefined
           }
           cellIssues={cellIssues}
+          relations={isHub ? hub.relations : undefined}
           readOnlyFieldKeys={isHub ? hub.readOnlyKeys : undefined}
           sort={{
             column: sortColumn,

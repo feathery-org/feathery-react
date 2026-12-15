@@ -12,6 +12,7 @@ import { createColumnHelper, useTable } from '@tanstack/react-table';
 import type { CellSelectionState } from '@tanstack/react-table';
 import type { ScrollToOptions } from '@tanstack/react-virtual';
 import { AddColumnHandler, CellWrite, Column, GetCellShading } from '../types';
+import type { TableRelations } from './relationEdits';
 import { CellValue } from './model';
 import {
   choicesFor,
@@ -104,6 +105,7 @@ type SpreadsheetTableProps = {
    * Columns the user cannot write to, on top of what the column's own rule
    * says (a file column is never typed into). Paste, fill and clear skip them.
    */
+  relations?: TableRelations;
   readOnlyFieldKeys?: Set<string>;
   /** Column sort, offered from each header's right-click menu. */
   sort?: SpreadsheetSort;
@@ -149,6 +151,7 @@ export const SpreadsheetTable = forwardRef<
     pending,
     cellIssues,
     readOnlyFieldKeys,
+    relations,
     sort
   },
   ref
@@ -299,7 +302,7 @@ export const SpreadsheetTable = forwardRef<
     })
   );
 
-  const history = useSpreadsheetHistory(onCellsEdit);
+  const history = useSpreadsheetHistory(onCellsEdit, relations);
 
   // Adding or deleting a row renumbers every row below it, so index-keyed
   // patches from before the change can no longer be replayed safely.
@@ -380,6 +383,7 @@ export const SpreadsheetTable = forwardRef<
     table,
     rowIndexById,
     getValue,
+    relations,
     execute: history.execute,
     undo: history.undo,
     redo: history.redo,

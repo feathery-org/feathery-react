@@ -19,6 +19,12 @@ import {
   serializeTsv
 } from './model';
 import type { SeedAction } from './fieldEditors';
+import {
+  invertEdit,
+  relationDiff,
+  RelationEdit,
+  TableRelations
+} from './relationEdits';
 import { choiceRows } from './ChoiceMenu';
 import type { SpreadsheetTable } from './table';
 
@@ -50,6 +56,7 @@ type GridInteractionOptions = {
   undo: () => void;
   redo: () => void;
   canEdit: boolean;
+  relations?: TableRelations;
   onInsertRow?: (atIndex: number) => void;
   scrollToCell: (
     rowId: string,
@@ -93,6 +100,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
     undo,
     redo,
     canEdit,
+    relations,
     onInsertRow,
     scrollToCell,
     restoreFocus,
@@ -151,10 +159,11 @@ export function useGridInteractions(options: GridInteractionOptions) {
   // valid, not something to throw away. Only a read-only column takes nothing.
   const writable = React.useCallback(
     (patches: CellPatch[]): CellPatch[] =>
-      isReadOnly
-        ? patches.filter((patch) => !isReadOnly(patch.fieldKey))
-        : patches,
-    [isReadOnly]
+      patches.filter(
+        ({ fieldKey }) =>
+          !isReadOnly?.(fieldKey) && !relations?.columns[fieldKey]
+      ),
+    [isReadOnly, relations]
   );
 
   // A read-only table keeps selection and copy, so an editor left open when
@@ -255,6 +264,11 @@ export function useGridInteractions(options: GridInteractionOptions) {
       // be text (a file cell holds an array), and an editor that opened on its
       // String() form would commit that form back over the real value.
       if (!canEdit || isReadOnly?.(columnId)) return;
+      if (
+        relations?.columns[columnId] &&
+        !relations.editable(rowIndexById.get(rowId) ?? -1, columnId)
+      )
+        return;
       table.setFocusedCell(rowId, columnId);
       const stored = formatCellValue(valueByIds(rowId, columnId));
       setEditing({
@@ -266,7 +280,15 @@ export function useGridInteractions(options: GridInteractionOptions) {
       });
       scrollToCell(rowId, columnId);
     },
-    [canEdit, isReadOnly, scrollToCell, table, valueByIds]
+    [
+      canEdit,
+      isReadOnly,
+      relations,
+      rowIndexById,
+      scrollToCell,
+      table,
+      valueByIds
+    ]
   );
 
   const startEditingActive = React.useCallback(() => {
@@ -294,6 +316,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
       const after = parse(columnId, draft, before);
       if (
         rowIndex !== undefined &&
+        !relations?.columns[columnId] &&
         !isReadOnly?.(columnId) &&
         !cellValuesEqual(before, after)
       ) {
@@ -319,6 +342,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
       appendAfterLastRow,
       execute,
       isReadOnly,
+      relations,
       moveTab,
       parse,
       restoreFocus,
@@ -412,13 +436,63 @@ export function useGridInteractions(options: GridInteractionOptions) {
     [getDisplayColumns, getDisplayRows, getValue, rowIndexById]
   );
 
-  const clearSelection = React.useCallback(() => {
-    if (!canEdit) return;
-    execute(
-      'Clear cells',
-      writable(patchesForBounds(getSelectedBounds(), () => null))
-    );
-  }, [canEdit, execute, getSelectedBounds, patchesForBounds, writable]);
+  const commitRelation = React.useCallback(
+    (rowIndex: number, fieldKey: string, op: RelationEdit) => {
+      if (relations?.editable(rowIndex, fieldKey) && relationDiff(op)) {
+        const before = invertEdit(op, relations.state(rowIndex, fieldKey));
+        execute('Edit relationship', [
+          { rowIndex, fieldKey, before, after: op }
+        ]);
+      }
+      cancelEditing();
+    },
+    [relations, execute, cancelEditing]
+  );
+
+  const clearSelection = React.useCallback(
+    (fromKey = false) => {
+      if (!canEdit) return;
+      const active = getActiveRange();
+      if (
+        fromKey &&
+        active &&
+        getSelectedBounds().length === 1 &&
+        active.anchorRowId === active.focusRowId &&
+        active.anchorColumnId === active.focusColumnId
+      ) {
+        const key = active.anchorColumnId;
+        const index = rowIndexById.get(active.anchorRowId);
+        if (index !== undefined && relations?.editable(index, key)) {
+          if (relations.columns[key].many) startEditingActive();
+          else
+            commitRelation(index, key, {
+              kind: 'relation',
+              added: [],
+              removed: relations
+                .state(index, key)
+                .cell.items.map((item) => item.id)
+            });
+          return;
+        }
+      }
+      execute(
+        'Clear cells',
+        writable(patchesForBounds(getSelectedBounds(), () => null))
+      );
+    },
+    [
+      canEdit,
+      execute,
+      getActiveRange,
+      getSelectedBounds,
+      patchesForBounds,
+      writable,
+      relations,
+      rowIndexById,
+      startEditingActive,
+      commitRelation
+    ]
+  );
 
   const selectBounds = React.useCallback(
     (bounds: GridBounds) => {
@@ -793,6 +867,8 @@ export function useGridInteractions(options: GridInteractionOptions) {
   return React.useMemo(
     () => ({
       editing,
+      relations,
+      commitRelation,
       setEditingDraft,
       isColumnReadOnly,
       getActiveRange,
@@ -822,6 +898,8 @@ export function useGridInteractions(options: GridInteractionOptions) {
     }),
     [
       editing,
+      relations,
+      commitRelation,
       setEditingDraft,
       isColumnReadOnly,
       getActiveRange,

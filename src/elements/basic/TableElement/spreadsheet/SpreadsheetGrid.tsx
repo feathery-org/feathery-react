@@ -226,8 +226,11 @@ export const SpreadsheetGrid = React.forwardRef<
         callback: () => interactions.moveSelection('up')
       },
       { hotkey: 'F2', callback: interactions.startEditingActive },
-      { hotkey: 'Delete', callback: interactions.clearSelection },
-      { hotkey: 'Backspace', callback: interactions.clearSelection },
+      { hotkey: 'Delete', callback: () => interactions.clearSelection(true) },
+      {
+        hotkey: 'Backspace',
+        callback: () => interactions.clearSelection(true)
+      },
       // The way out for keyboard users (Tab walks the rows): the first press
       // clears the selection, the next leaves the grid. Announced by the hint.
       {
@@ -1474,7 +1477,17 @@ function SpreadsheetCell({
     columnIndex,
     value
   });
-  const showTooltip = Boolean(isFocused && !isEditing && shading?.message);
+  const { relations } = interactions;
+  const meta = relations?.columns[cell.column.id];
+  const canLink = relations?.editable(sourceRowIndex, cell.column.id);
+  const lockedInverse =
+    meta?.inverse && !canLink && relations?.editable(null, cell.column.id);
+  const message =
+    shading?.message ??
+    (lockedInverse
+      ? 'Verify this row before linking it from here.'
+      : undefined);
+  const showTooltip = Boolean(isFocused && !isEditing && message);
 
   return (
     <div
@@ -1482,10 +1495,10 @@ function SpreadsheetCell({
       role='gridcell'
       aria-colindex={columnIndex + 1}
       aria-selected={isSelected}
-      aria-readonly={!canEdit || undefined}
+      aria-readonly={!canEdit || (meta && !canLink) || undefined}
       // The focused cell shows the message as a bubble instead, so the native
       // tooltip would be a duplicate of it.
-      title={showTooltip ? undefined : shading?.message}
+      title={showTooltip ? undefined : message}
       data-row-id={cell.row.id}
       data-column-id={cell.column.id}
       data-feathery-field={cell.column.id}
@@ -1532,8 +1545,29 @@ function SpreadsheetCell({
           {formatCellDisplay(value as CellValue, rule)}
         </span>
       )}
-      {isEditing ? (
+      {isEditing && (!meta || canLink) ? (
         <CellEditor
+          relation={
+            meta && relations
+              ? {
+                  meta,
+                  state: relations.state(sourceRowIndex, cell.column.id),
+                  search: (term, signal) =>
+                    relations.search(
+                      sourceRowIndex,
+                      cell.column.id,
+                      term,
+                      signal
+                    ),
+                  onCommit: (op) =>
+                    interactions.commitRelation(
+                      sourceRowIndex,
+                      cell.column.id,
+                      op
+                    )
+                }
+              : undefined
+          }
           rule={rule}
           draft={interactions.editing?.draft ?? ''}
           seeded={Boolean(interactions.editing?.seeded)}
@@ -1548,10 +1582,10 @@ function SpreadsheetCell({
           onBlur={() => interactions.commitEditing()}
         />
       ) : null}
-      {showTooltip && shading?.message ? (
+      {showTooltip && message ? (
         <CellErrorTooltip
-          message={shading.message}
-          blocking={shading.severity !== 'warning'}
+          message={message}
+          blocking={!!shading && shading.severity !== 'warning'}
         />
       ) : null}
       {showFillHandle ? (
