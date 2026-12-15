@@ -419,6 +419,11 @@ describe('a hub spreadsheet table', () => {
         searchHubRelationOptions
       }
     );
+    // Alice is also visible with the fallback columns, before the host
+    // handlers have registered the live Hub schema.
+    await waitFor(() =>
+      expect(handlers().getLiveState().columns[1]?.fieldKey).toBe('home')
+    );
     request.mockClear();
     return { request, searchHubRelationOptions };
   };
@@ -574,23 +579,53 @@ describe('a hub spreadsheet table', () => {
     );
   });
 
-  it('keeps relationships read-only in classic mode even when editing is enabled', async () => {
-    const { request, searchHubRelationOptions } = await renderRelations({
-      display_mode: undefined
-    });
-    expect(handlers().getLiveState().columns[1]).toMatchObject({
-      fieldKey: 'home',
-      readOnly: true
-    });
-    await expect(search('home')).resolves.toMatchObject({
-      reason: 'not_allowed'
-    });
-    expect(write([link('home')])).toMatchObject({
-      rejected: [{ reason: 'read_only' }]
-    });
-    expect(searchHubRelationOptions).not.toHaveBeenCalled();
-    expect(request).not.toHaveBeenCalled();
-  });
+  it.each(['classic', 'legacy spreadsheet'])(
+    'keeps %s links as read-only labels',
+    async (mode) => {
+      const props =
+        mode === 'classic'
+          ? { display_mode: undefined }
+          : { hub_relations_editable: undefined };
+      const { request, searchHubRelationOptions } = await renderRelations(
+        props
+      );
+      expect(handlers().getLiveState().columns[1]).toEqual({
+        name: 'home',
+        fieldKey: 'home',
+        readOnly: true
+      });
+      expect(getTableRows(FORM, TABLE)).toEqual({
+        ok: true,
+        offset: 0,
+        rowCount: 1,
+        rows: [
+          {
+            rowIndex: 0,
+            entryId: 'entry1',
+            values: {
+              name: 'Alice',
+              home: 'Smith',
+              friends: 'Smith, +2 more',
+              neighbors: 'Smith, +2 more'
+            }
+          }
+        ]
+      });
+      await expect(search('home')).resolves.toMatchObject({
+        reason: 'not_allowed'
+      });
+      expect(
+        setTableCells(FORM, TABLE, [
+          { rowIndex: 0, fieldKey: 'home', value: 'Brown' }
+        ])
+      ).toMatchObject({ rejected: [{ reason: 'read_only' }] });
+      expect(write([link('home')])).toMatchObject({
+        rejected: [{ reason: 'read_only' }]
+      });
+      expect(searchHubRelationOptions).not.toHaveBeenCalled();
+      expect(request).not.toHaveBeenCalled();
+    }
+  );
 
   it('gates relationship search and writing on cell editing', async () => {
     const { searchHubRelationOptions } = await renderRelations({
@@ -611,6 +646,16 @@ describe('a hub spreadsheet table', () => {
     const { searchHubRelationOptions } = await renderRelations({
       readonly_hub_fields: ['home']
     });
+    expect(handlers().getLiveState().columns[1]).toMatchObject({
+      fieldKey: 'home',
+      relation: { many: false },
+      readOnly: true
+    });
+    expect(
+      setTableCells(FORM, TABLE, [
+        { rowIndex: 0, fieldKey: 'home', value: 'Brown' }
+      ])
+    ).toMatchObject({ rejected: [{ reason: 'read_only' }] });
     await expect(search('home')).resolves.toMatchObject({
       reason: 'not_allowed'
     });

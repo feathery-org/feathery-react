@@ -33,6 +33,7 @@ type CommitMove = CellSelectionDirection | 'next' | 'prev';
 
 type EditingCell = {
   rowId: string;
+  localId?: string;
   columnId: string;
   draft: string;
   /** The cell's value as text when the editor opened. */
@@ -50,6 +51,7 @@ type GridInteractionOptions = {
   table: SpreadsheetTable;
   /** Feathery row index for each TanStack row id. */
   rowIndexById: Map<string, number>;
+  localRowIds?: readonly string[];
   getValue: (rowIndex: number, fieldKey: string) => CellValue;
   /** Records the change for undo AND writes it through the source. */
   execute: (label: string, patches: CellPatch[]) => void;
@@ -95,6 +97,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
   const {
     table,
     rowIndexById,
+    localRowIds,
     getValue,
     execute,
     undo,
@@ -110,6 +113,17 @@ export function useGridInteractions(options: GridInteractionOptions) {
     choicesFor
   } = options;
   const [editing, setEditing] = React.useState<EditingCell | null>(null);
+  // A failed delete can shift the open editor before blur commits its draft.
+  if (
+    editing?.localId &&
+    localRowIds &&
+    localRowIds[rowIndexById.get(editing.rowId) ?? -1] !== editing.localId
+  ) {
+    const rowId = [...rowIndexById].find(
+      ([, index]) => localRowIds[index] === editing.localId
+    )?.[0];
+    setEditing(rowId ? { ...editing, rowId } : null);
+  }
   const pendingRowFocus = React.useRef<{
     rowIndex: number;
     columnId: string;
@@ -278,6 +292,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
       const stored = formatCellValue(valueByIds(rowId, columnId));
       setEditing({
         rowId,
+        localId: localRowIds?.[rowIndexById.get(rowId) ?? -1],
         columnId,
         draft: replacement ?? stored,
         stored,
@@ -288,6 +303,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
     [
       canEdit,
       isReadOnly,
+      localRowIds,
       relations,
       rowIndexById,
       scrollToCell,
