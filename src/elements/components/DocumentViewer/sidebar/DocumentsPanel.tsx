@@ -40,7 +40,7 @@ export default function DocumentsPanel({
   return (
     <div css={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 2 }}>
       {knowsVisibility && visibilityStale && (
-        <p css={staleCss}>
+        <p role='status' css={staleCss}>
           Your edits may change who can open these documents. DocuSign applies
           the final access when you send.
         </p>
@@ -77,9 +77,12 @@ export default function DocumentsPanel({
             key={doc.pdf_url}
             type='button'
             onClick={() => onNavigate(doc.pdf_url, 0)}
-            css={{ ...rowButtonCss, opacity: hiddenFromViewer ? 0.55 : 1 }}
+            css={rowButtonCss}
           >
-            <span css={nameCss}>{doc.name}</span>
+            {/* Dim only the title so the Hidden badge stays readable */}
+            <span css={{ ...nameCss, opacity: hiddenFromViewer ? 0.55 : 1 }}>
+              {doc.name}
+            </span>
             {visibleTo && (
               <Visibility
                 visibleTo={visibleTo}
