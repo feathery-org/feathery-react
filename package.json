@@ -131,7 +131,7 @@
     "@tanstack/react-hotkeys": "0.10.0",
     "@tanstack/react-table": "9.2.4",
     "@tanstack/react-virtual": "3.14.10",
-    "@uiw/react-color-sketch": "^2.5.4",
+    "@uiw/react-color-sketch": "2.10.6",
     "acorn": "^8.15.0",
     "acorn-loose": "^8.5.2",
     "acorn-walk": "^8.3.4",
