@@ -56,6 +56,26 @@ export function shiftForDelete(
   return next;
 }
 
+/**
+ * Rows added or removed outside the table's own handlers (a logic rule, a
+ * reload) move index keys onto other rows, so keep only those whose row is
+ * unchanged. Same-count changes are in-place edits and keep every key.
+ */
+export function keepUnmovedRows(
+  keys: ReadonlySet<SelectionKey>,
+  prevRowCount: number,
+  nextRowCount: number,
+  isSameRow: (rowIndex: number) => boolean
+): Set<SelectionKey> {
+  if (prevRowCount === nextRowCount) return new Set(keys);
+  return new Set(
+    [...keys].filter((key) => {
+      const index = indexOfKey(key);
+      return index === null || (index < nextRowCount && isSameRow(index));
+    })
+  );
+}
+
 /** The selection without the keys a finished bulk action ran on. */
 export function withoutKeys(
   keys: ReadonlySet<SelectionKey>,

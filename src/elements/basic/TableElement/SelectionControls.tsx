@@ -90,9 +90,9 @@ export function SelectionBar({
       >
         {count} selected
       </span>
-      {bulkActions.map((action) => (
+      {bulkActions.map((action, index) => (
         <button
-          key={action.label}
+          key={`${index}-${action.label}`}
           type='button'
           className={TABLE_CLASS.bulkActionButton}
           css={actionButtonStyle}

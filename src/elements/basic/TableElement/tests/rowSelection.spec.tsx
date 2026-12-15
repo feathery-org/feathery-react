@@ -13,6 +13,7 @@ import { fieldValues } from '../../../../utils/init';
 import type { TableHandlers } from '../../../../utils/formActions/tables';
 import {
   headerCheckState,
+  keepUnmovedRows,
   resolveSelection,
   shiftForDelete,
   shiftForInsert
@@ -111,6 +112,16 @@ describe('selection keys', () => {
     expect([...shiftForDelete(new Set(['r:0', 'r:2']), 0)]).toEqual(['r:1']);
     // A deleted hub row leaves the selection
     expect(resolveSelection(new Set(['h:gone']), 2, rowIds)).toEqual([]);
+  });
+
+  it('keeps only unmoved field rows when rows change outside the table', () => {
+    const keys = new Set(['r:0', 'r:2', 'h:new:0']);
+    // Row 0 removed: row 0 is now another row, row 2 is gone
+    expect([...keepUnmovedRows(keys, 3, 2, () => false)]).toEqual(['h:new:0']);
+    // A row appended: the selected rows are where they were
+    expect([...keepUnmovedRows(keys, 3, 4, () => true)]).toEqual([...keys]);
+    // Same count is an in-place edit
+    expect([...keepUnmovedRows(keys, 3, 3, () => false)]).toEqual([...keys]);
   });
 
   it('derives the header state from the rows matching the search', () => {
@@ -249,6 +260,31 @@ describe('TableElement row selection', () => {
     expect(screen.getByText('1 selected')).toBeInTheDocument();
     expect(rowBox('Cara')).toBeChecked();
     expect(handlers().getSelection().rowIndexes).toEqual([1]);
+  });
+
+  it('does not slide the selection when a rule removes rows from a read-only table', () => {
+    const { rerender } = renderTable();
+    fireEvent.click(rowBox('Alice'));
+    fireEvent.click(rowBox('Cara'));
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+
+    // A logic rule drops the first row; the form re-renders the table
+    Object.assign(fieldValues, {
+      name_key: ['Bob', 'Cara'],
+      age_key: ['40', '50']
+    });
+    rerender(
+      <TableElement
+        element={makeElement({ columns: COLUMNS.map((c) => ({ ...c })) })}
+        formId={FORM}
+        responsiveStyles={mockStyles()}
+      />
+    );
+
+    expect(screen.queryByText('Alice')).toBeNull();
+    expect(rowBox('Bob')).not.toBeChecked();
+    expect(rowBox('Cara')).not.toBeChecked();
+    expect(handlers().getSelection()).toEqual({ rowIndexes: [], rows: [] });
   });
 
   it('reads and sets the selection through the logic handlers', () => {

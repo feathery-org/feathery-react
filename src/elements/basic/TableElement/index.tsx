@@ -30,6 +30,7 @@ import {
 } from './SelectionControls';
 import {
   headerCheckState,
+  keepUnmovedRows,
   keyForRow,
   resolveSelection,
   SelectionKey,
@@ -347,6 +348,28 @@ function TableElement({
   selectionRowIdsRef.current = selectionRowIds;
   const baseNumRowsRef = useRef(baseNumRows);
   baseNumRowsRef.current = baseNumRows;
+  // Set by the table's own row add/insert/delete, which shift index keys themselves
+  const ownRowChangeRef = useRef(false);
+  const [seenFieldValues, setSeenFieldValues] = useState(() => ({
+    values: baseFieldValues,
+    rowCount: baseNumRows
+  }));
+  if (seenFieldValues.values !== baseFieldValues) {
+    setSeenFieldValues({ values: baseFieldValues, rowCount: baseNumRows });
+    const ownChange = ownRowChangeRef.current;
+    ownRowChangeRef.current = false;
+    if (!isHub && !ownChange && selectionKeysRef.current.size) {
+      const prev = seenFieldValues.values;
+      setSelectionKeys((keys) =>
+        keepUnmovedRows(keys, seenFieldValues.rowCount, baseNumRows, (index) =>
+          baseColumns.every(
+            ({ field_key: fieldKey }) =>
+              prev[fieldKey]?.[index] === baseFieldValues[fieldKey]?.[index]
+          )
+        )
+      );
+    }
+  }
   const selectedRowIndexes = useMemo(
     () =>
       selectsRows
@@ -489,6 +512,7 @@ function TableElement({
   const wrappedHandleAddRow = useCallback(() => {
     setDeleteRowIndex(null);
     bumpRowIdentity();
+    ownRowChangeRef.current = true;
     setSelectionKeys((keys) => shiftForInsert(keys, 0));
     handleAddRow();
     // Hub mutations don't own search/pagination; mirror the field-mode UX so the
@@ -517,6 +541,7 @@ function TableElement({
   const wrappedHandleDeleteRow = useCallback(
     (rowIndex: number) => {
       bumpRowIdentity();
+      ownRowChangeRef.current = true;
       setSelectionKeys((keys) =>
         shiftForDelete(keys, rowIndex, selectionRowIdsRef.current)
       );
@@ -532,6 +557,7 @@ function TableElement({
       // Appending preserves every existing row index and its edit history.
       // Use the source count, which still includes pending deleted rows.
       if (atIndex < totalRows) bumpRowIdentity();
+      ownRowChangeRef.current = true;
       setSelectionKeys((keys) => shiftForInsert(keys, atIndex));
       handleInsertRow(atIndex);
       // The row lands in the source data straight away, so every buffered edit
