@@ -1805,6 +1805,28 @@ export default class FeatheryClient extends IntegrationClient {
     return apiDataHubAction(sdkKey, resolved, this.formKey, userId);
   }
 
+  async searchHubRelationOptions(
+    hubId: string,
+    fieldKey: string,
+    {
+      search = '',
+      entryId,
+      signal
+    }: { search?: string; entryId?: string; signal?: AbortSignal } = {}
+  ): Promise<{ results: { id: string; label: string; linked?: boolean }[] }> {
+    const params = new URLSearchParams({ field: fieldKey, search });
+    if (entryId) params.set('entry_id', entryId);
+    if (this.formKey) params.set('form_key', this.formKey);
+    const res = await this._fetch(
+      `${API_URL}hub/${hubId}/relation_options/?${params.toString()}`,
+      { method: 'GET', signal },
+      false
+    );
+    if (!res) throw Error('Could not load relationship options');
+    if (!res.ok) throw Error(parseAPIError(await res.json()));
+    return res.json();
+  }
+
   // `hubKeys` resolves hubs by key as well as id, for a table whose hub is
   // named at runtime by a hidden field's value.
   async getHubSchemas(hubIds: string[], hubKeys: string[] = []) {
