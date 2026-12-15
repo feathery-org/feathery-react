@@ -1195,7 +1195,7 @@ export function useHubTableSource({
           const fields = Object.keys(relationWrites);
           const changedKeys = [...scalarKeys, ...Object.keys(links)];
           const draft = row.entryId ? row.data : submittedData(row);
-          let result;
+          let result: any;
           let failure: string[] | undefined;
           let constraint: unknown;
           try {
