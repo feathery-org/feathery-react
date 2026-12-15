@@ -20,6 +20,7 @@ export type RelationState = {
   entryId: string | null;
   saved: RelationCell;
   base: RelationCell;
+  undoBase?: () => RelationCell;
   pending: RelationEdit;
   cell: RelationCell;
   membership: Map<string, boolean>;
@@ -123,8 +124,9 @@ export function composeEdit(
 
 export function invertEdit(
   op: RelationEdit,
-  { cell, label }: RelationState
-): RelationEdit {
+  { cell, label, undoBase }: RelationState
+): RelationEdit | (() => RelationEdit) {
+  if (undoBase) return () => ({ ...emptyEdit, added: undoBase().items });
   return {
     kind: 'relation',
     added: op.removed.map(
@@ -170,14 +172,14 @@ export function changeRelation(
     if (clear)
       return `Column '${hubFieldKey}' has links that aren't listed; remove them by id.`;
     if (
-      add.some(
+      [...add, ...remove].some(
         (id) =>
           !cell.items.some((item) => item.id === id) &&
           !pending.removed.includes(id) &&
           !membership.has(id)
       )
     ) {
-      return "Search this row's options before linking";
+      return "Search this row's options before adding or removing unlisted links.";
     }
   }
   return composeEdit(

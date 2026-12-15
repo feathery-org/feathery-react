@@ -4,6 +4,7 @@ import {
   composeEdit,
   isRelationEdit,
   linkedIds,
+  rebaseRelation,
   TableRelations
 } from './relationEdits';
 import { CellPatch } from './model';
@@ -50,25 +51,25 @@ export function useSpreadsheetHistory(
     const composed: CellWrite[] = [];
     for (const write of writes) {
       const { rowIndex, fieldKey, value } = write;
-      if (!isRelationEdit(value)) {
+      if (!relations?.columns[fieldKey]) {
         composed.push(write);
         continue;
       }
-      if (!relations?.editable(rowIndex, fieldKey)) continue;
+      if (!isRelationEdit(value) || !relations.editable(rowIndex, fieldKey))
+        continue;
       const { base, pending, membership } = relations.state(rowIndex, fieldKey);
+      // Single picks and clears replace the current selection, even after rollback.
+      if (!relations.columns[fieldKey].many) {
+        composed.push({ ...write, value: rebaseRelation(base, value, false) });
+        continue;
+      }
       const known = linkedIds(membership);
       // A saved addition may now be beyond the listed links.
       if (base.count > base.items.length)
         value.removed.forEach((id) => {
           if (!membership.has(id)) known.add(id);
         });
-      const edit = composeEdit(
-        base,
-        pending,
-        value,
-        relations.columns[fieldKey].many,
-        known
-      );
+      const edit = composeEdit(base, pending, value, true, known);
       composed.push({ ...write, value: edit });
     }
     if (composed.length) applyWrites(composed);
@@ -131,6 +132,9 @@ function toWrites(
   return patches.map((patch) => ({
     fieldKey: patch.fieldKey,
     rowIndex: patch.rowIndex,
-    value: patch[value]
+    value:
+      value === 'before' && typeof patch.before === 'function'
+        ? patch.before()
+        : patch[value]
   }));
 }

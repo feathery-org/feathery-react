@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { CellWrite } from '../types';
-import { isRelationEdit, relationDiff } from './relationEdits';
+import { isRelationEdit, relationDiff, TableRelations } from './relationEdits';
 import { EditValue } from './model';
 
 // Hub rows keep their local id through creates, inserts and rejected deletes.
@@ -33,7 +33,7 @@ export function usePendingEdits() {
   }, []);
 
   const record = useCallback(
-    (writes: CellWrite[]) => {
+    (writes: CellWrite[], columns?: TableRelations['columns']) => {
       if (!writes.length) return;
       const next = new Map(current.current);
       for (const { rowIndex, fieldKey, value } of writes) {
@@ -42,7 +42,11 @@ export function usePendingEdits() {
         if (cells === null) continue;
         if (!cells || cells === current.current.get(key))
           cells = new Map(cells);
-        if (isRelationEdit(value) && !relationDiff(value))
+        if (
+          columns?.[fieldKey] &&
+          isRelationEdit(value) &&
+          !relationDiff(value)
+        )
           cells.delete(fieldKey);
         else cells.set(fieldKey, value);
         if (cells.size) next.set(key, cells);

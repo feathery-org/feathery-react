@@ -37,7 +37,6 @@ import {
 } from './spreadsheet/SpreadsheetTable';
 import { cellDisplay } from './spreadsheet/model';
 import {
-  isRelationEdit,
   changeRelation,
   editedCell,
   RelationEdit
@@ -525,7 +524,7 @@ function TableElement({
       if (buffersEdits) {
         // A held edit leaves the row provisional: nothing is written until
         // Save, and Discard has to be able to take the row away again.
-        pendingEdits.record(writes);
+        pendingEdits.record(writes, hub.relations.columns);
         return;
       }
       const touched = new Set(writes.map((write) => write.rowIndex));
@@ -541,7 +540,7 @@ function TableElement({
       }
       handleCellsEdit(writes, { submitAllColumns: commitsProvisional });
     },
-    [handleCellsEdit, buffersEdits, pendingEdits]
+    [handleCellsEdit, buffersEdits, pendingEdits, hub.relations.columns]
   );
 
   // Rows the user removed but has not saved are simply not rendered; the
@@ -570,7 +569,7 @@ function TableElement({
         values[fieldKey] = Array.isArray(current) ? [...current] : [];
         copied.add(fieldKey);
       }
-      values[fieldKey][rowIndex] = isRelationEdit(value)
+      values[fieldKey][rowIndex] = hub.relations.columns[fieldKey]
         ? cellDisplay(hub.relations.state(rowIndex, fieldKey).cell)
         : value;
     });
@@ -621,7 +620,7 @@ function TableElement({
           cellRules,
           (rowIndex, fieldKey) =>
             (hub.relationsEnabled && pendingEdits.isRowDeleted(rowIndex)) ||
-            pendingEdits.peek(rowIndex, fieldKey) !== undefined,
+            hub.pendingReplacesError(rowIndex, fieldKey),
           hub.cellErrorConstraints,
           hub.relationsEnabled
         )
@@ -631,6 +630,7 @@ function TableElement({
     isHub,
     hub.cellErrors,
     hub.cellErrorConstraints,
+    hub.pendingReplacesError,
     hub.relationsEnabled,
     hub.rowVerified,
     hub.entryIds,

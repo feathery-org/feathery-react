@@ -15,7 +15,10 @@ import { relationOptionStyle, relationPickerStyle } from './styles';
 export type RelationPickerProps = {
   meta: RelationColumnMeta;
   state: RelationState;
-  initialSearch: string;
+  term: string;
+  setTerm: (term: string) => void;
+  op?: RelationEdit;
+  setOp: (op: RelationEdit) => void;
   label: string;
   search: (
     term: string,
@@ -29,7 +32,10 @@ export type RelationPickerProps = {
 export function RelationPicker({
   meta,
   state,
-  initialSearch,
+  term,
+  setTerm,
+  op = emptyEdit,
+  setOp,
   label,
   search,
   commitRef,
@@ -39,12 +45,10 @@ export function RelationPicker({
   const { many, required } = meta;
   const { cell, pending, verified } = state;
   const listboxId = React.useId();
-  const [term, setTerm] = React.useState(initialSearch);
   const [results, setResults] = React.useState<RelationOption[]>([]);
   const [error, setError] = React.useState('');
   const [loading, setLoading] = React.useState(true);
   const [highlightId, setHighlightId] = React.useState<string | null>(null);
-  const [op, setOp] = React.useState(emptyEdit);
   const searchRef = React.useRef(search);
   searchRef.current = search;
   const closed = React.useRef(false);
@@ -188,7 +192,11 @@ export function RelationPicker({
             setHighlightId(rows[next].id);
           } else if (
             event.key === 'Enter' ||
-            (many && event.key === ' ' && !event.shiftKey)
+            (many &&
+              highlightId !== null &&
+              active >= 0 &&
+              event.key === ' ' &&
+              !event.shiftKey)
           ) {
             event.preventDefault();
             if (rows[active]) pick(rows[active]);

@@ -20,7 +20,7 @@ export function cellDisplay({ items, count }: RelationCell): string {
 export type CellPatch = {
   rowIndex: number;
   fieldKey: string;
-  before: EditValue;
+  before: EditValue | (() => RelationEdit);
   after: EditValue;
 };
 
