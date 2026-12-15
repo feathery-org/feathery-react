@@ -688,7 +688,9 @@ describe('Data Hub relationship writes', () => {
               }))
             )
           : write(options),
-      getHubSchemas: async () => ({ hubs: [{ id: 'hub', fields }] }),
+      getHubSchemas: async () => ({
+        hubs: [{ id: 'hub', fields: [...fields] }]
+      }),
       searchHubRelationOptions: async () => ({
         results: [
           { ...first, linked: true },
@@ -724,7 +726,34 @@ describe('Data Hub relationship writes', () => {
       />
     );
     await screen.findByText('Alice');
+    return fields;
   };
+
+  test.each([
+    ['same field', {}, 1],
+    ['new field id', { id: 'replacement' }, 0],
+    ['new field type', { type: 'text' }, 0]
+  ] as const)(
+    'undo after a schema refresh with the same row and key (%s)',
+    async (_, change, edits) => {
+      const write = jest.fn().mockResolvedValue({
+        updated: 1,
+        relations: { house: { items: [extra], count: 1 } }
+      });
+      const fields = await setup(write, false);
+      await pick('Brown');
+      await pick('Jones');
+      await saveDiff(write, ['x'], ['h1']);
+      fields[1] = { ...fields[1], ...change };
+      await act(async () => {
+        fireEvent.focus(window);
+      });
+      expect(cell()).not.toHaveTextContent('Jones');
+      undo();
+      expect(handlers().getLiveState().pending?.edits).toBe(edits);
+      if (edits) expect(cell()).toHaveTextContent('Brown');
+    }
+  );
 
   test('reopening composes with pending changes, reconciles and undoes a saved diff', async () => {
     const write = jest.fn().mockResolvedValue({
@@ -1143,7 +1172,7 @@ describe('Data Hub relationship writes', () => {
     expect(cell()).toHaveStyle({ backgroundColor: '#fef3f2' });
   });
 
-  test('a failed create blocks an unrelated pending link until the rejected partner is removed', async () => {
+  test('undoing a removal made during create restores the rejected partner and blocks save', async () => {
     const message =
       'Record x already links a record through `owner`, which holds only one';
     const held = deferred();
@@ -1175,9 +1204,16 @@ describe('Data Hub relationship writes', () => {
         { rowIndex: 1, fieldKey: 'house', relation: { add: ['h1'] } }
       ]);
     });
+    fireEvent.doubleClick(cell('house', 1));
+    await toggle('Jones');
+    done();
     await act(async () => {
       held.reject(new Error(message));
     });
+    expect(cell('house', 1)).toHaveTextContent('Smith');
+    expect(handlers().getIssues(1)).toEqual([]);
+    expect(save()).toBeEnabled();
+    undo();
     expect(cell('house', 1)).toHaveTextContent('Jones, Smith');
     expect(handlers().getIssues(1)).toMatchObject([
       { fieldKey: 'house', message }
