@@ -1007,7 +1007,6 @@ describe('spreadsheet relationship picker', () => {
         element={makeElement({
           data_source: 'hub',
           hub_id: 'hub1',
-          hub_relations_editable: true,
           add_delete_rows: true
         })}
         formId={formId}

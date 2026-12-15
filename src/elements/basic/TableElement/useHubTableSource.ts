@@ -135,7 +135,6 @@ type UseHubTableSourceProps = {
       readonly_hub_fields?: string[];
       display_mode?: string;
       enable_editing?: boolean;
-      hub_relations_editable?: boolean;
       hub_verification?: HubVerification;
       hub_filters?: HubFilter[];
       // Lets the form user send a verified row back to the staged set.
@@ -415,7 +414,6 @@ export function useHubTableSource({
     enabled &&
     element.properties.display_mode === 'spreadsheet' &&
     !!element.properties.enable_editing &&
-    !!element.properties.hub_relations_editable &&
     !!client?.searchHubRelationOptions;
   // A schema can arrive even if reading its fields failed. Keep those
   // columns locked until this hub has returned the corresponding rows.
@@ -711,9 +709,8 @@ export function useHubTableSource({
       }
       if (isStale()) return;
       const hubSchema = schemas?.hubs?.find((h) => h.id === targetHubId);
-      // An unprojected read omits all links. If we keep the last editable
-      // schema on a failed refresh, keep its projection too. Legacy tables
-      // still fall back to an unfiltered scalar read.
+      // Keep the last editable schema's projection on a failed refresh.
+      // An unfiltered read would omit all links.
       const wantedFields =
         !hubSchema?.fields && configuredForRelations
           ? sentFields
