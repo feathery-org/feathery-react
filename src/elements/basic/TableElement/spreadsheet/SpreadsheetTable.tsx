@@ -306,13 +306,13 @@ export const SpreadsheetTable = forwardRef<
 
   const history = useSpreadsheetHistory(onCellsEdit, relations);
 
-  // Adding or deleting a row renumbers every row below it, so index-keyed
-  // patches from before the change can no longer be replayed safely.
+  // Patches target a row index and field key. A refreshed Hub schema can
+  // reuse a key for a different field even when the rows stay the same.
   const historyResetRef = useRef(history.reset);
   historyResetRef.current = history.reset;
   useEffect(() => {
     historyResetRef.current();
-  }, [rowIdentityVersion]);
+  }, [rowIdentityVersion, relations?.fieldIdentity]);
 
   const gridRef = useRef<SpreadsheetGridHandle>(null);
   const scrollToCell = useCallback(

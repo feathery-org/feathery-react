@@ -29,6 +29,7 @@ export type RelationState = {
 };
 
 export type TableRelations = {
+  fieldIdentity?: string;
   columns: Record<string, RelationColumnMeta>;
   editable: (rowIndex: number | null, key: string) => boolean;
   state: (rowIndex: number, key: string) => RelationState;

@@ -290,6 +290,11 @@ function TableElement({
   const isSpreadsheet = wantsSpreadsheet;
   const hubLocked = isHub && (hub.loading || hub.rowsStale);
   const canEdit = enableEditing && !isTransposed && !hubLocked;
+  // Locking stale rows must not turn an editable table into a row action.
+  const allowsRowClick =
+    !isSpreadsheet &&
+    !isTransposed &&
+    (!enableEditing || (isHub && hub.loading));
   const canAddRows = canEdit && enableAddDeleteRows;
   // The spreadsheet has its own trailing "add row" strip and a row-header
   // context menu, so the toolbar button would be a second way to do the same
@@ -950,7 +955,7 @@ function TableElement({
       canAddRows,
       canDeleteRows,
       showsActions: !isSpreadsheet && actions.length > 0,
-      allowsRowClick: !isSpreadsheet && !isTransposed && !canEdit,
+      allowsRowClick,
       buffersEdits,
       ...(isHub ? { entryIds: hub.entryIds } : {}),
       ...(buffersEdits
@@ -997,7 +1002,7 @@ function TableElement({
     canDeleteRows,
     isSpreadsheet,
     actions.length,
-    isTransposed,
+    allowsRowClick,
     buffersEdits,
     pendingEdits.writes,
     pendingEdits.deletedRows,
@@ -1517,7 +1522,7 @@ function TableElement({
                 }
 
                 const handleRowClick = () => {
-                  if (!isTransposed && !canEdit) {
+                  if (allowsRowClick) {
                     onClick({
                       rowIndex,
                       rowData
@@ -1603,7 +1608,7 @@ function TableElement({
                             columnKey: originalColumn?.field_key,
                             columnName: originalColumn?.name
                           });
-                        } else if (!isTransposed && !canEdit) {
+                        } else if (allowsRowClick) {
                           e.stopPropagation();
                           onClick({
                             rowIndex,

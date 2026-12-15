@@ -542,14 +542,28 @@ export function useHubTableSource({
     [rows, relationColumns, peek]
   );
 
+  const fieldIdentity = useMemo(
+    () =>
+      configuredForRelations && relationKeys.size
+        ? JSON.stringify(schemaFields, ['key', 'id', 'type', 'relation_many'])
+        : undefined,
+    [configuredForRelations, relationKeys, schemaFields]
+  );
   const relations = useMemo(
     () => ({
+      fieldIdentity,
       columns: relationColumns,
       editable: relationEditable,
       state: relationState,
       search: searchRelations
     }),
-    [relationColumns, relationEditable, relationState, searchRelations]
+    [
+      fieldIdentity,
+      relationColumns,
+      relationEditable,
+      relationState,
+      searchRelations
+    ]
   );
 
   const commitRows = useCallback(
@@ -1302,7 +1316,8 @@ export function useHubTableSource({
                   : touchesLink(links[key], partnerId))
                   ? partnerId
                   : undefined;
-              // A change to another link doesn't supersede a rejected move.
+              // Failed creates keep the rejected link. A pending removal only
+              // hides its error via pendingReplacesError until saved or undone.
               const pending =
                 rowIndex >= 0 ? peek?.(rowIndex, fieldKey) : undefined;
               const superseded = rejectedId
@@ -1311,7 +1326,9 @@ export function useHubTableSource({
                     .some((batch) =>
                       touchesLink(batch.links[key], rejectedId)
                     ) ||
-                  (isRelationEdit(pending) && touchesLink(pending, rejectedId))
+                  (rolledBack &&
+                    isRelationEdit(pending) &&
+                    touchesLink(pending, rejectedId))
                 : inFlight.some(
                     (batch) => key in batch.data || key in batch.links
                   ) || rebased.some((write) => write.fieldKey === fieldKey);

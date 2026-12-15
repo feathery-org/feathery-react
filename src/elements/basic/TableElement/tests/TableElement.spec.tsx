@@ -2,6 +2,9 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import TableElement from '../index';
 import { fieldValues } from '../../../../utils/init';
+import internalState, {
+  setFormInternalState
+} from '../../../../utils/internalState';
 
 const COLUMNS = [
   { name: 'Name', field_id: 'f1', field_type: 'text', field_key: 'name_key' },
@@ -374,6 +377,7 @@ describe('TableElement - Data Hub chosen by hidden field', () => {
 
   afterEach(() => {
     delete (fieldValues as any).which_hub;
+    delete internalState.dynamicHub;
     getHubSchemas.mockClear();
     dataHubAction.mockClear();
   });
@@ -413,9 +417,13 @@ describe('TableElement - Data Hub chosen by hidden field', () => {
 
   it('locks classic edits after a failed switch and reopens them on a successful load', async () => {
     (fieldValues as any).which_hub = 'orgs';
+    setFormInternalState('dynamicHub', {});
+    const onClick = jest.fn();
     const client = { dataHubAction, getHubSchemas };
     const table = () => (
       <TableElement
+        formId='dynamicHub'
+        onClick={onClick}
         element={dynamicElement()}
         responsiveStyles={mockStyles()}
         client={client}
@@ -431,6 +439,14 @@ describe('TableElement - Data Hub chosen by hidden field', () => {
     rerender(table());
     await screen.findByText('Read failed');
     fireEvent.click(screen.getByText('Acme'));
+    fireEvent.click(screen.getByText('Acme').closest('tr')!);
+    expect(onClick).not.toHaveBeenCalled();
+    expect(
+      internalState.dynamicHub.tables?.get('table1')?.getLiveState()
+    ).toMatchObject({
+      canEditCells: false,
+      allowsRowClick: false
+    });
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.queryByRole('button', { name: '+ Add Row' })).toBeNull();
     fireEvent.focus(window);
