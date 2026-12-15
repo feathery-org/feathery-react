@@ -1540,7 +1540,7 @@ function SpreadsheetCell({
           interactive={chipOpens}
           onOpen={openFromChip}
         />
-      ) : isEditing ? null : (
+      ) : isEditing && !meta ? null : (
         <span css={cellValueStyle}>
           {formatCellDisplay(value as CellValue, rule)}
         </span>

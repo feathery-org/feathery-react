@@ -856,7 +856,9 @@ function TableElement({
           rowIndex,
           ...(isHub ? { entryId: hub.entryIds[rowIndex] ?? null } : {}),
           values,
-          ...(links.length
+          ...(links.length &&
+          shown.length >= offset &&
+          shown.length < offset + limit
             ? {
                 relations: Object.fromEntries(
                   links.map((column) => [
@@ -1004,9 +1006,9 @@ function TableElement({
           };
         }
         const meta = hub.relations.columns[storageKey];
+        const isLink = 'relation' in write;
         if (
-          Boolean(meta) !==
-            Object.prototype.hasOwnProperty.call(write, 'relation') ||
+          Boolean(meta) !== isLink ||
           ('value' in write &&
             write.value !== null &&
             !['string', 'number', 'boolean'].includes(typeof write.value))
