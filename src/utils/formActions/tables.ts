@@ -1,3 +1,8 @@
+import type {
+  RelationCell,
+  RelationOption,
+  RelationChange
+} from '../../elements/basic/TableElement/spreadsheet/relationEdits';
 import internalState from '../internalState';
 import { getPositionKey } from '../hideAndRepeats';
 import {
@@ -37,7 +42,12 @@ export type TableSelection = {
 
 export type TableLiveState = {
   hubId?: string;
-  columns: Array<{ name: string; fieldKey: string; readOnly?: boolean }>;
+  columns: Array<{
+    name: string;
+    fieldKey: string;
+    readOnly?: boolean;
+    relation?: { many: boolean };
+  }>;
   rowCount: number;
   canEditCells: boolean;
   canAddRows: boolean;
@@ -86,6 +96,7 @@ export type TableRowRead = {
   rowIndex: number;
   entryId?: string | null;
   values: Record<string, unknown>;
+  relations?: Record<string, RelationCell>;
   pending?: true;
 };
 
@@ -95,11 +106,20 @@ export type TableCellWrite = {
   value: TableCellValue;
 };
 
+export type TableRelationWrite =
+  | TableCellWrite
+  | { rowIndex: number; fieldKey: string; relation: RelationChange };
+export type RelationQuery = {
+  rowIndex?: number;
+  fieldKey: string;
+  search?: string;
+};
+
 export type TableCellOutcome =
   | { ok: true; value: unknown }
   | {
       ok: false;
-      reason: 'row_deleted' | 'unknown_column' | 'read_only';
+      reason: 'row_deleted' | 'unknown_column' | 'read_only' | 'invalid_value';
       message: string;
     };
 
@@ -112,6 +132,12 @@ export type TableHandlers = {
     rows: TableRowRead[];
   };
   editCells: (writes: TableCellWrite[]) => TableCellOutcome[];
+  setRelationCells: (writes: TableRelationWrite[]) => TableCellOutcome[];
+  searchRelationOptions: (
+    rowIndex: number | null,
+    fieldKey: string,
+    search: string
+  ) => Promise<{ results: RelationOption[] }> | null;
   addRow: () => number;
   deleteRow: (rowIndex: number) => void;
   runAction: (rowIndex: number, actionLabel?: string) => Promise<void>;
@@ -148,6 +174,10 @@ export type SetTableCellsInput = TableRowTarget & {
   fieldKey: string;
   value: TableCellValue;
 };
+
+export type SetTableRelationCellsInput =
+  | SetTableCellsInput
+  | (TableRowTarget & { fieldKey: string; relation: RelationChange });
 
 type ResolvedRow = { rowIndex: number; entryId?: string | null };
 
@@ -356,10 +386,55 @@ export function getTableRows(
   };
 }
 
+export async function searchTableRelationOptions(
+  formUuid: string,
+  tableId: string,
+  { fieldKey, rowIndex, search = '' }: RelationQuery
+) {
+  const found = findTable(formUuid, tableId);
+  if (!found.ok) return found;
+  const { handlers, live } = found;
+  if (!live.canEditCells) return notAllowed(tableId, 'cell editing');
+  const column = live.columns.find((col) => col.fieldKey === fieldKey);
+  if (!column)
+    return {
+      ok: false,
+      reason: 'unknown_column',
+      message: `This table has no column with fieldKey '${fieldKey}'.`
+    };
+  if (rowIndex != null) {
+    const row = resolveRow({ rowIndex }, live);
+    if (!row.ok) return row;
+  }
+  const response =
+    column.relation &&
+    !column.readOnly &&
+    handlers.searchRelationOptions(rowIndex ?? null, fieldKey, search);
+  if (!response) return notAllowed(tableId, 'editing this relationship');
+  return { ok: true, ...(await response) };
+}
+
 export function setTableCells(
   formUuid: string,
   tableId: string,
   cells: SetTableCellsInput[]
+): SetTableCellsResult {
+  return applyTableCells(formUuid, tableId, cells, false);
+}
+
+export function setTableRelationCells(
+  formUuid: string,
+  tableId: string,
+  cells: SetTableRelationCellsInput[]
+): SetTableCellsResult {
+  return applyTableCells(formUuid, tableId, cells, true);
+}
+
+function applyTableCells(
+  formUuid: string,
+  tableId: string,
+  cells: SetTableRelationCellsInput[],
+  allowRelations: boolean
 ): SetTableCellsResult {
   const found = findTable(formUuid, tableId);
   if (!found.ok) return found;
@@ -369,7 +444,7 @@ export function setTableCells(
 
   type Verdict = AppliedCell | RejectedCell;
   const verdicts: Verdict[] = new Array(cells.length);
-  const writes: TableCellWrite[] = [];
+  const writes: TableRelationWrite[] = [];
   const writeCells: number[] = [];
   cells.forEach((cell, index) => {
     const row = resolveRow(cell, live);
@@ -383,7 +458,16 @@ export function setTableCells(
       };
       return;
     }
-    if (isMaskedValue(cell.value)) {
+    if ('relation' in cell && !allowRelations) {
+      verdicts[index] = {
+        rowIndex: row.rowIndex,
+        fieldKey: cell.fieldKey,
+        reason: 'invalid_value',
+        message: 'Use set_table_relation_cells to link records.'
+      };
+      return;
+    }
+    if ('value' in cell && isMaskedValue(cell.value)) {
       verdicts[index] = {
         rowIndex: row.rowIndex,
         ...('entryId' in row ? { entryId: row.entryId } : {}),
@@ -393,34 +477,43 @@ export function setTableCells(
       };
       return;
     }
+    const prior = handlers.getRow(row.rowIndex)?.[cell.fieldKey] ?? null;
     verdicts[index] = {
       rowIndex: row.rowIndex,
       ...('entryId' in row ? { entryId: row.entryId } : {}),
       fieldKey: cell.fieldKey,
       value: undefined,
-      priorValue: maskFieldValue(
-        types.get(cell.fieldKey),
-        handlers.getRow(row.rowIndex)?.[cell.fieldKey] ?? null
-      ),
+      priorValue:
+        'relation' in cell
+          ? prior
+          : maskFieldValue(types.get(cell.fieldKey), prior),
       ...(live.buffersEdits ? { pending: true } : {})
     };
     writes.push({
       rowIndex: row.rowIndex,
       fieldKey: cell.fieldKey,
-      value: cell.value
+      ...('relation' in cell
+        ? { relation: cell.relation }
+        : { value: cell.value })
     });
     writeCells.push(index);
   });
 
   markInteraction();
   // One grid call for the whole batch, each accepted cell takes the value the grid stored
-  handlers.editCells(writes).forEach((outcome, writeIndex) => {
+  const outcomes = allowRelations
+    ? handlers.setRelationCells(writes)
+    : handlers.editCells(writes as TableCellWrite[]);
+  outcomes.forEach((outcome, writeIndex) => {
     const index = writeCells[writeIndex];
     const { rowIndex, entryId, fieldKey } = verdicts[index];
     verdicts[index] = outcome.ok
       ? {
           ...verdicts[index],
-          value: maskFieldValue(types.get(fieldKey), outcome.value)
+          value:
+            'relation' in cells[index]
+              ? outcome.value
+              : maskFieldValue(types.get(fieldKey), outcome.value)
         }
       : {
           rowIndex,

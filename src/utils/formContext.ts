@@ -45,6 +45,10 @@ import {
   getTableRows,
   setTableCells,
   SetTableCellsInput,
+  setTableRelationCells,
+  SetTableRelationCellsInput,
+  searchTableRelationOptions,
+  RelationQuery,
   setTableFindings,
   SetTableFindingsInput,
   TableRowTarget,
@@ -210,6 +214,12 @@ export const getFormContext = (formUuid: string) => {
     ) => getTableRows(formUuid, tableId, query),
     setTableCells: (tableId: string, cells: SetTableCellsInput[]) =>
       setTableCells(formUuid, tableId, cells),
+    setTableRelationCells: (
+      tableId: string,
+      cells: SetTableRelationCellsInput[]
+    ) => setTableRelationCells(formUuid, tableId, cells),
+    searchTableRelationOptions: (tableId: string, query: RelationQuery) =>
+      searchTableRelationOptions(formUuid, tableId, query),
     addTableRow: (tableId: string) => addTableRow(formUuid, tableId),
     deleteTableRow: (tableId: string, target: TableRowTarget) =>
       deleteTableRow(formUuid, tableId, target),
