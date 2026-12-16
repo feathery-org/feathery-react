@@ -877,6 +877,10 @@ function TableElement({
   // created or were refused is not reported as its own. It then waits for the
   // render that follows, since the buffer, the errors those writes left and an
   // edit the host made just before this call reach the save only through one.
+  // Host saves also run one at a time. Two whose waits overlapped would be
+  // released by the same render and both save its buffer, the second against
+  // rows the first had already moved.
+  const lastHostSave = useRef<Promise<unknown>>(Promise.resolve());
   const saveEdits = useCallback(async (): Promise<TableSaveOutcome> => {
     if (!buffersEdits) {
       return {
@@ -885,11 +889,16 @@ function TableElement({
         message: 'This table saves each edit as it is made.'
       };
     }
-    await hub.settled();
-    const isStillMounted = await nextCommit();
-    // The buffer went with the table
-    if (!isStillMounted) return NOTHING_TO_SAVE;
-    return saveBufferedEditsRef.current();
+    const save = lastHostSave.current.then(async () => {
+      await hub.settled();
+      const isStillMounted = await nextCommit();
+      // The buffer went with the table
+      if (!isStillMounted) return NOTHING_TO_SAVE;
+      return saveBufferedEditsRef.current();
+    });
+    // A save that throws must not hold back the ones behind it
+    lastHostSave.current = save.catch(() => undefined);
+    return save;
   }, [buffersEdits, hub.settled, nextCommit]);
 
   // Discarding also drops the undo history: its entries describe edits that

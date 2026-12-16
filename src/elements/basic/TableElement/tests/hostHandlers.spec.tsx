@@ -1603,6 +1603,89 @@ describe('a hub spreadsheet table', () => {
     expect(held).toHaveLength(1);
   });
 
+  it('saves nothing for a table that goes away while the save waits for it to render', async () => {
+    const dataHubAction = jest.fn(({ operation }: any) =>
+      operation === 'get' ? stagedRows() : Promise.resolve({ updated: 1 })
+    );
+    await renderHubTable({ hub_verification: 'unverified' }, { dataHubAction });
+    act(() => {
+      handlers().editCells([{ rowIndex: 0, fieldKey: 'name', value: 'Al' }]);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 })
+    );
+
+    let saving: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      saving = handlers().saveEdits();
+      // The scope holds the render back, so the save is left waiting for it
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      cleanup();
+    });
+
+    expect(await settle(saving)).toMatchObject({
+      ok: false,
+      reason: 'nothing_to_save'
+    });
+    expect(hubWrites(dataHubAction)).toHaveLength(0);
+  });
+
+  it('runs a second save only after the first has answered, on the buffer the first left', async () => {
+    const { dataHubAction, held } = heldHub(stagedRows);
+    await renderHubTable({ hub_verification: 'unverified' }, { dataHubAction });
+
+    act(() => {
+      handlers().editCells([{ rowIndex: 0, fieldKey: 'name', value: 'Al' }]);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 })
+    );
+    clickSave();
+    await waitFor(() => expect(held).toHaveLength(1));
+    act(() => {
+      handlers().editCells([
+        { rowIndex: 1, fieldKey: 'name', value: 'Robert' }
+      ]);
+      handlers().deleteRow(0);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toMatchObject({
+        edits: 1,
+        deletions: 1
+      })
+    );
+    const first = handlers().saveEdits();
+    const second = handlers().saveEdits();
+
+    held[0].resolve({ updated: 1 });
+    await waitFor(() => expect(held).toHaveLength(2));
+    held[1].resolve({ updated: 1 });
+    await waitFor(() => expect(held).toHaveLength(3));
+    held[2].resolve({ deleted: 1 });
+
+    expect(await settle(first)).toEqual({
+      ok: true,
+      saved: 2,
+      created: [],
+      rowErrors: []
+    });
+    expect(await settle(second)).toMatchObject({
+      ok: false,
+      reason: 'nothing_to_save'
+    });
+    expect(held.slice(1).map(({ options }) => options)).toEqual([
+      expect.objectContaining({
+        operation: 'update',
+        where: [{ entryId: 'entry2' }],
+        data: { name: 'Robert' }
+      }),
+      expect.objectContaining({
+        operation: 'delete',
+        where: [{ entryId: 'entry1' }]
+      })
+    ]);
+  });
+
   it('answers only once the Hub has answered a relation link saved with the edits', async () => {
     publishShownRecords(FORM, 'households-table', 'hub-households', [
       { id: 'h2', label: 'Jones' }
