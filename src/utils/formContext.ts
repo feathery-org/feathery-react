@@ -1,3 +1,4 @@
+import { validate as validateUuid } from 'uuid';
 import type { GenerateDocumentRef } from './featheryClient/integrationClient';
 import Field from './entities/Field';
 import { featheryWindow } from './browser';
@@ -444,7 +445,8 @@ export const getFormContext = (formUuid: string) => {
       zipName,
       saveDocumentFieldKey,
       redirect,
-      hubAssociation
+      hubAssociation,
+      generationId
     }: {
       // A plain template UUID string, a file upload field itself (e.g.
       // `FileUpload1`), or a source object such as the Quik item
@@ -555,6 +557,10 @@ export const getFormContext = (formUuid: string) => {
       redirect?: boolean | string;
       // The data hub entry the generated files are filed in.
       hubAssociation?: HubAssociation;
+      // A UUID that scopes this generation: calls with different ids for the
+      // same submission run side by side instead of waiting on each other, and
+      // each call gets back only its own result.
+      generationId?: string;
     }) => {
       if (ccRecipients !== undefined && signMethod !== 'docusign') {
         return Promise.reject(
@@ -698,6 +704,11 @@ export const getFormContext = (formUuid: string) => {
         }
         envelopeAction = 'sign';
       }
+      if (generationId !== undefined && !validateUuid(generationId)) {
+        return Promise.reject(
+          new Error('generateDocuments: generationId must be a UUID')
+        );
+      }
       // A field passed as-is is named by key, resolved to its id below.
       let documentIds: GenerateDocumentRef[] = documentSources.map((doc) =>
         doc instanceof Field ? { kind: 'file_upload', field_key: doc.id } : doc
@@ -709,6 +720,7 @@ export const getFormContext = (formUuid: string) => {
         !!toolbarActions?.length ||
         !!repeatable ||
         !!mergeGroups?.length ||
+        !!generationId ||
         documentIds.some((doc) => typeof doc !== 'string');
       // Captured before awaits below, like the document sources.
       mergeGroups = mergeGroups?.map((group) =>
@@ -897,6 +909,7 @@ export const getFormContext = (formUuid: string) => {
             save_document_field_key: saveDocumentFieldKey,
             redirect,
             hub_association: hubAssociation,
+            ...(generationId ? { generation_id: generationId } : {}),
             run_async: true
           })
         );
@@ -926,6 +939,13 @@ export const getFormContext = (formUuid: string) => {
         return Promise.reject(
           new Error(
             'generateDocuments: mergeGroups require a mounted <Form />.'
+          )
+        );
+      }
+      if (generationId) {
+        return Promise.reject(
+          new Error(
+            'generateDocuments: generationId requires a mounted <Form />.'
           )
         );
       }

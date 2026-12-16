@@ -758,6 +758,47 @@ describe('IntegrationClient', () => {
       expect(result).toEqual({ files: ['merged.pdf'] });
     });
 
+    it('sends a caller generation id and accepts only its own result', async () => {
+      // A caller-chosen id lets several generations for one submission run
+      // side by side, so the plain action must take the direct call too.
+      const integrationClient = new IntegrationClient('test_form_key');
+      const generationId = '6f1c3a52-9b7e-4d2a-8c11-0e5f4b3a2d19';
+      const action = {
+        documents: ['doc1'],
+        run_async: false,
+        envelope_action: 'fill',
+        generation_id: generationId
+      };
+
+      global.fetch.mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockResolvedValue({
+          files: ['doc1.pdf'],
+          generation_id: generationId
+        })
+      });
+      const result = await integrationClient.generateEnvelopes(action);
+      expect(requestUrl()).toBe(`${API_URL}document/form/generate/`);
+      expect(requestBody()).toEqual(
+        expect.objectContaining({ generation_id: generationId })
+      );
+      expect(result).toEqual({
+        files: ['doc1.pdf'],
+        generation_id: generationId
+      });
+
+      // Another generation's result is refused rather than used.
+      global.fetch.mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockResolvedValue({
+          files: ['other.pdf'],
+          generation_id: '0b9d2e41-7c6a-4f3b-9e28-1a5c7d4e6f80'
+        })
+      });
+      const mismatch = await integrationClient.generateEnvelopes(action);
+      expect(mismatch.status).toBe('error');
+    });
+
     it('does not treat a plain action as an editor action (regression)', async () => {
       const formKey = 'test_form_key';
       const integrationClient = new IntegrationClient(formKey);
