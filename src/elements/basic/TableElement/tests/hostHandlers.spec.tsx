@@ -363,6 +363,13 @@ describe('a hub spreadsheet table', () => {
               type: 'relation',
               relation_target_hub: 'hub-households',
               relation_many: false
+            },
+            {
+              id: 'hf4',
+              key: 'advisors',
+              type: 'relation',
+              relation_target_hub: 'hub-advisors',
+              relation_many: true
             }
           ]
         }
@@ -761,7 +768,8 @@ describe('a hub spreadsheet table', () => {
             id: 'entry1',
             data: { name: 'Alice', email: 'alice@test.com' },
             relations: {
-              household: { items: [{ id: 'h1', label: 'Smith' }], count: 1 }
+              household: { items: [{ id: 'h1', label: 'Smith' }], count: 1 },
+              advisors: { items: [{ id: 'a1', label: 'Ann' }], count: 1 }
             }
           }
         ])
@@ -789,8 +797,96 @@ describe('a hub spreadsheet table', () => {
       .columns.find((column) => column.fieldKey === 'household');
     expect(household).not.toHaveProperty('readOnly');
     expect(handlers().getRows({ offset: 0, limit: 10 }).rows[0].links).toEqual({
-      household: [{ id: 'h1', label: 'Smith' }]
+      household: [{ id: 'h1', label: 'Smith' }],
+      advisors: [{ id: 'a1', label: 'Ann' }]
     });
+  });
+
+  it('adds a shown record to a many-side cell beside the one it already links', async () => {
+    publishShownRecords(FORM, 'advisors-table', 'hub-advisors', [
+      { id: 'a2', label: 'Ben' }
+    ]);
+    await renderRelationTable();
+
+    let outcomes: any;
+    act(() => {
+      outcomes = handlers().editCells([
+        { rowIndex: 0, fieldKey: 'advisors', value: ['a1', 'a2'] }
+      ]);
+    });
+
+    expect(outcomes).toEqual([{ ok: true, value: ['a1', 'a2'] }]);
+    await waitFor(() =>
+      expect(handlers().getRow(0)).toMatchObject({ advisors: 'Ann, Ben' })
+    );
+  });
+
+  it('refuses a record the form has not shown beside one the cell already links, naming the new one', async () => {
+    await renderRelationTable();
+
+    let outcomes: any;
+    act(() => {
+      outcomes = handlers().editCells([
+        { rowIndex: 0, fieldKey: 'advisors', value: ['a1', 'a-unseen'] }
+      ]);
+    });
+
+    expect(outcomes).toEqual([
+      {
+        ok: false,
+        reason: 'not_shown',
+        message: expect.stringContaining("'a-unseen'")
+      }
+    ]);
+    expect(handlers().getRow(0)).toMatchObject({ advisors: 'Ann' });
+  });
+
+  it('counts a record named twice in one value once', async () => {
+    publishShownRecords(FORM, 'households-table', 'hub-households', [
+      { id: 'h2', label: 'Jones' }
+    ]);
+    await renderRelationTable();
+
+    let outcomes: any;
+    act(() => {
+      outcomes = handlers().editCells([
+        { rowIndex: 0, fieldKey: 'household', value: ['h2', 'h2'] }
+      ]);
+    });
+
+    expect(outcomes).toEqual([{ ok: true, value: ['h2'] }]);
+  });
+
+  it('refuses a list for a column that is not a relation', async () => {
+    await renderRelationTable();
+
+    let outcomes: any;
+    act(() => {
+      outcomes = handlers().editCells([
+        { rowIndex: 0, fieldKey: 'email', value: ['a@test.com', 'b@test.com'] }
+      ]);
+    });
+
+    expect(outcomes).toEqual([
+      {
+        ok: false,
+        reason: 'invalid_value',
+        message: expect.stringContaining('not a list')
+      }
+    ]);
+    expect(handlers().getRow(0)).toMatchObject({ email: 'alice@test.com' });
+  });
+
+  it('records a hub cell it wrote as a value the host supplied', async () => {
+    await renderRelationTable();
+
+    act(() => {
+      handlers().editCells([
+        { rowIndex: 0, fieldKey: 'email', value: 'entry-9' }
+      ]);
+    });
+
+    expect(isHostWrittenValue(FORM, 'entry-9')).toBe(true);
   });
 
   it('links a record another table of the form has shown, by its entry id', async () => {
@@ -895,6 +991,9 @@ describe('a hub spreadsheet table', () => {
     });
 
     expect(outcomes).toEqual([{ ok: true, value: [] }]);
+    await waitFor(() =>
+      expect(handlers().getRow(0)).toMatchObject({ household: '' })
+    );
   });
 
   it('refuses a relation value that is not an entry id, leaving the cell linked', async () => {

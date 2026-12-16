@@ -1024,15 +1024,16 @@ function TableElement({
           if (relation) {
             // The entry ids to link: one, a list, or none to clear the cell.
             const given: unknown[] = Array.isArray(value) ? value : [value];
-            const ids = given.filter((id) => id != null && id !== '');
+            const named = given.filter((id) => id != null && id !== '');
             // Anything else would otherwise read as blank and clear the links.
-            if (!ids.every((id): id is string => typeof id === 'string')) {
+            if (!named.every((id): id is string => typeof id === 'string')) {
               return {
                 ok: false,
                 reason: 'invalid_value',
                 message: `Column '${fieldKey}' takes the entry id of each record to link.`
               };
             }
+            const ids = Array.from(new Set(named));
             if (!relation.many && ids.length > 1) {
               return {
                 ok: false,
@@ -1040,10 +1041,19 @@ function TableElement({
                 message: `Column '${fieldKey}' takes one record.`
               };
             }
+            // A record the cell already links stays as it is: the list
+            // replaces the cell's links, so the host names it to keep it.
+            const linkedNow = new Map(
+              (hub.rowLinks[rowIndex]?.[fieldKey] ?? []).map((link) => [
+                link.id,
+                link
+              ])
+            );
             // The Hub accepts any link this form's key sends, so what the
-            // host may link is bounded here.
+            // host may add is bounded here.
             const unshown = ids.find(
               (id) =>
+                !linkedNow.has(id) &&
                 !isShownRecord(formId, relation.hubId, id) &&
                 !isHeldByField(formId, id)
             );
@@ -1054,10 +1064,13 @@ function TableElement({
                 message: `Record '${unshown}' is not shown on this form. Open the table that lists it first.`
               };
             }
-            const links: HubLink[] = ids.map((id) => ({
-              id,
-              label: shownLabel(formId, relation.hubId, id)
-            }));
+            const links: HubLink[] = ids.map(
+              (id) =>
+                linkedNow.get(id) ?? {
+                  id,
+                  label: shownLabel(formId, relation.hubId, id)
+                }
+            );
             // The hub source keeps these targets only while the cell shows
             // the text it returns here.
             accepted.push({
@@ -1080,8 +1093,10 @@ function TableElement({
             cellValue(rowIndex, storageKey)
           );
           accepted.push({ fieldKey: storageKey, rowIndex, value: parsed });
-          // A field-backed table's cells are form field values.
-          if (!isHub) noteHostWrittenValues(formId, [parsed]);
+          // A cell's value can reach a form field: a field-backed table's
+          // cells are field values, and a row action hands any table's row to
+          // the designer's rule.
+          noteHostWrittenValues(formId, [parsed]);
           return { ok: true, value: parsed };
         }
       );
@@ -1094,6 +1109,7 @@ function TableElement({
       isHostReadOnly,
       isHub,
       hub.relationFields,
+      hub.rowLinks,
       hub.stageLinks,
       formId,
       cellRules,

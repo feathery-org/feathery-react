@@ -9,8 +9,10 @@
  * another.
  *
  * A relation cell may also link an entry id a form field holds as its value.
- * A value the host itself wrote into a field says nothing about what the form
- * showed the person, so those are kept here too and never count as held.
+ * A value the form's host supplied says nothing about what the form showed the
+ * person, so those are kept here too and never count as held. They last for
+ * the page's life: after a reload, a value the host wrote earlier and the form
+ * saved is no longer known to be the host's.
  */
 export type HubLink = { id: string; label: string | null };
 
@@ -62,10 +64,10 @@ export function shownLabel(
   return tableShowing(formUuid, hubId, entryId)?.labels.get(entryId) ?? null;
 }
 
-// formUuid -> the values the form's host has written into form fields.
+// formUuid -> the values the form's host supplied.
 const hostWrittenByForm = new Map<string, Set<string>>();
 
-/** Records what the form's host wrote into form fields: each string, and each string in a list. */
+/** Records the values the form's host supplied: each string, and each string in a list. */
 export function noteHostWrittenValues(
   formUuid: string,
   values: unknown[]
