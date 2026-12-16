@@ -20,6 +20,8 @@ module.exports = {
   plugins: [['@babel/transform-runtime', { regenerator: true }]],
   env: {
     test: {
+      // Tests run on Node, so skip the ES5 helpers the untargeted preset adds to every loop
+      presets: [['@babel/preset-env', { targets: { node: 'current' } }]],
       plugins: ['babel-plugin-transform-import-meta']
     }
   }
