@@ -553,41 +553,61 @@ function logFeatheryBadge() {
 
 // Tracks concurrent mounts per formId so unmounting one instance doesn't wipe
 // the secret still needed by another mounted instance of the same form.
-const formSecretRefs = new Map<string, string[]>();
+// Passing a per-mount `owner` symbol makes repeated registrations from the same
+// instance (e.g., eager registration on A/B `new_form_id` followed by effect)
+// idempotent so unmount never leaves a leaked entry behind.
+type FormSecretEntry = { secret: string; owner?: symbol };
+const formSecretRefs = new Map<string, FormSecretEntry[]>();
 
-function setFormSecret(formId: string, secret?: string) {
+function setFormSecret(formId: string, secret?: string, owner?: symbol) {
   if (!formId) return;
   const trimmed = secret?.trim() ?? '';
   if (trimmed) {
     const stack = formSecretRefs.get(formId) ?? [];
-    stack.push(trimmed);
+    if (owner) {
+      const existingIdx = stack.findIndex((entry) => entry.owner === owner);
+      if (existingIdx !== -1) stack.splice(existingIdx, 1);
+    }
+    stack.push({ secret: trimmed, owner });
     formSecretRefs.set(formId, stack);
     initState.formSecrets[formId] = trimmed;
+  } else if (owner) {
+    clearFormSecret(formId, undefined, owner);
   } else {
     formSecretRefs.delete(formId);
     delete initState.formSecrets[formId];
   }
 }
 
-function clearFormSecret(formId: string, secret?: string) {
+function clearFormSecret(formId: string, secret?: string, owner?: symbol) {
   if (!formId) return;
   const trimmed = secret?.trim() ?? '';
-  if (!trimmed) {
+  if (!trimmed && !owner) {
     formSecretRefs.delete(formId);
     delete initState.formSecrets[formId];
     return;
   }
   const stack = formSecretRefs.get(formId);
   if (stack) {
-    const idx = stack.lastIndexOf(trimmed);
+    let idx = -1;
+    if (owner) {
+      idx = stack.findIndex((entry) => entry.owner === owner);
+    } else {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].secret === trimmed) {
+          idx = i;
+          break;
+        }
+      }
+    }
     if (idx !== -1) stack.splice(idx, 1);
     if (stack.length > 0) {
-      initState.formSecrets[formId] = stack[stack.length - 1];
+      initState.formSecrets[formId] = stack[stack.length - 1].secret;
       return;
     }
     formSecretRefs.delete(formId);
   }
-  if (initState.formSecrets[formId] === trimmed) {
+  if (owner || initState.formSecrets[formId] === trimmed) {
     delete initState.formSecrets[formId];
   }
 }
