@@ -39,7 +39,11 @@ import { getNextEditableCell } from './utils';
 import { DeleteConfirm } from './DeleteConfirm';
 import { useTableData } from './useTableData';
 import { useTableMutations } from './useTableMutations';
-import { entryIdsShifted, useHubTableSource } from './useHubTableSource';
+import {
+  entryIdsShifted,
+  hubFilterFieldValues,
+  useHubTableSource
+} from './useHubTableSource';
 import {
   SpreadsheetTable,
   SpreadsheetTableHandle
@@ -798,6 +802,14 @@ function TableElement({
   );
   // Runs the save the person's button runs, and answers once the Hub has
   // answered every write it queued
+  // Read at call time: field values change outside React state
+  const getHubScope = useCallback(
+    () =>
+      isHub
+        ? { fieldValues: hubFilterFieldValues(element.properties, fieldValues) }
+        : null,
+    [isHub, element.properties]
+  );
   const saveEdits = useCallback(async (): Promise<TableSaveOutcome> => {
     if (!buffersEdits) {
       return {
@@ -1377,6 +1389,7 @@ function TableElement({
       focusCell,
       getIssues,
       getPendingEdits,
+      getHubScope,
       saveEdits
     };
     tables.set(tableId, handlers);
@@ -1398,6 +1411,7 @@ function TableElement({
     focusCell,
     getIssues,
     getPendingEdits,
+    getHubScope,
     saveEdits
   ]);
 

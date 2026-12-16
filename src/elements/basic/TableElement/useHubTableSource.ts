@@ -109,6 +109,8 @@ type UseHubTableSourceProps = {
       // When set, the hub is whichever one's key or id equals this hidden
       // field's value at runtime, and `hub_id` is ignored.
       hub_dynamic?: boolean;
+      // The id of the form field named by hub_id_field_key.
+      hub_id_field?: string;
       hub_id_field_key?: string;
       hidden_hub_fields?: string[];
       readonly_hub_fields?: string[];
@@ -1437,6 +1439,36 @@ export function entryIdsShifted(
     (entryId, index) =>
       entryId != null && index < next.length && next[index] !== entryId
   );
+}
+
+/**
+ * The live values of the form fields a table's row filters and dynamic hub
+ * reference read, keyed by form field id. The Hub's published copy of the
+ * table names those fields by id, so this is what lets another reader load
+ * the rows this table shows.
+ */
+export function hubFilterFieldValues(
+  properties: {
+    hub_filters?: HubFilter[];
+    hub_dynamic?: boolean;
+    hub_id_field?: string;
+    hub_id_field_key?: string;
+  },
+  values: Record<string, any>
+): Record<string, unknown> {
+  const held: Record<string, unknown> = {};
+  const read = (fieldId?: string, fieldKey?: string) => {
+    if (!fieldId || !fieldKey) return;
+    const value = values[fieldKey];
+    if (value != null && value !== '') held[fieldId] = value;
+  };
+  (properties.hub_filters ?? []).forEach((filter) =>
+    read(filter.field_id, filter.field_key)
+  );
+  if (properties.hub_dynamic) {
+    read(properties.hub_id_field, properties.hub_id_field_key);
+  }
+  return held;
 }
 
 /**

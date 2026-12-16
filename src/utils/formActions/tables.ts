@@ -158,6 +158,8 @@ export type TableHandlers = {
   getIssues: (rowIndex?: number) => TableCellIssue[];
   // Null when the table writes each edit through and holds nothing to save
   getPendingEdits: () => TablePendingEdits | null;
+  // Null for a table no data hub backs
+  getHubScope: () => { fieldValues: Record<string, unknown> } | null;
   saveEdits: () => Promise<TableSaveOutcome>;
 };
 
@@ -763,4 +765,31 @@ export async function saveTableEdits(
   if (!found.ok) return found;
   markInteraction();
   return found.handlers.saveEdits();
+}
+
+export type GetHubTableScopesResult =
+  | {
+      ok: true;
+      tables: Array<{ tableId: string; fieldValues: Record<string, unknown> }>;
+    }
+  | TableActionFailure;
+
+// The hub tables the person can see right now, each with the field values its filters read
+export function getHubTableScopes(formUuid: string): GetHubTableScopesResult {
+  const state = internalState[formUuid];
+  if (!state?.currentStep) {
+    return { ok: false, reason: 'not_loaded', message: NOT_LOADED_MESSAGE };
+  }
+  const tables: Array<{
+    tableId: string;
+    fieldValues: Record<string, unknown>;
+  }> = [];
+  (state.currentStep.tables ?? []).forEach((table: any) => {
+    // The same rule every table action follows: on the step, showing, rendered
+    const found = findTable(formUuid, table?.id);
+    if (!found.ok) return;
+    const scope = found.handlers.getHubScope();
+    if (scope) tables.push({ tableId: table.id, ...scope });
+  });
+  return { ok: true, tables };
 }

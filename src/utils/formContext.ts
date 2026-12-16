@@ -42,6 +42,7 @@ import {
   deleteTableRow,
   focusTableCell,
   getTableIssues,
+  getHubTableScopes,
   getTablePendingEdits,
   getTableRows,
   saveTableEdits,
@@ -235,6 +236,8 @@ export const getFormContext = (formUuid: string) => {
     getTablePendingEdits: (tableId: string) =>
       getTablePendingEdits(formUuid, tableId),
     saveTableEdits: (tableId: string) => saveTableEdits(formUuid, tableId),
+    // The hub tables showing now, so a data hub read can be held to their rows
+    getHubTableScopes: () => getHubTableScopes(formUuid),
     isLastStep: () => {
       const step = formState.currentStep;
       return step.next_conditions.length === 0;

@@ -198,6 +198,8 @@ function createFormToolHandlers({
       ),
     save_table_edits: (payload: Record<string, unknown>) =>
       withForm((context) => context.saveTableEdits(payload.tableId as string)),
+    get_hub_table_scopes: () =>
+      withForm((context) => context.getHubTableScopes()),
     document_outline: documentHandler('outline'),
     document_read: documentHandler('read'),
     document_find: documentHandler('find'),

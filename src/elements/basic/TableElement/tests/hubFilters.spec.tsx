@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { fieldValues } from '../../../../utils/init';
 import {
+  hubFilterFieldValues,
   hubFilterList,
   hubFilterWhere,
   useHubTableSource
@@ -306,5 +307,55 @@ describe('useHubTableSource row filters', () => {
         where: [{ fieldId: 'customer', value: 'acme' }]
       })
     );
+  });
+});
+
+describe('hubFilterFieldValues', () => {
+  const filters = [
+    {
+      hub_field_id: 'hf1',
+      hub_field_key: 'transition',
+      operator: 'equals' as const,
+      field_id: 'form-field-1',
+      field_type: 'hidden',
+      field_key: 'transition_pick'
+    }
+  ];
+
+  it('names each filter field by its id with the value the form holds now', () => {
+    expect(
+      hubFilterFieldValues(
+        { hub_filters: filters },
+        { transition_pick: 'NORDEN', unrelated: 'x' }
+      )
+    ).toEqual({ 'form-field-1': 'NORDEN' });
+  });
+
+  it('adds the field a dynamic table reads its hub from', () => {
+    expect(
+      hubFilterFieldValues(
+        {
+          hub_filters: filters,
+          hub_dynamic: true,
+          hub_id_field: 'form-field-2',
+          hub_id_field_key: 'hub_pick'
+        },
+        { transition_pick: 'NORDEN', hub_pick: 'accounts' }
+      )
+    ).toEqual({ 'form-field-1': 'NORDEN', 'form-field-2': 'accounts' });
+  });
+
+  it('leaves out a field with no value and a filter whose field is gone', () => {
+    expect(
+      hubFilterFieldValues(
+        {
+          hub_filters: [
+            ...filters,
+            { ...filters[0], field_id: 'form-field-9', field_key: undefined }
+          ]
+        },
+        {}
+      )
+    ).toEqual({});
   });
 });

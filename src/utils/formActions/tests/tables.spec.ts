@@ -3,6 +3,7 @@ import {
   addTableRow,
   deleteTableRow,
   focusTableCell,
+  getHubTableScopes,
   getTableIssues,
   getTablePendingEdits,
   getTableRows,
@@ -64,6 +65,7 @@ describe('table form actions', () => {
     focusCell: jest.fn(() => ({ ok: true as const })),
     getIssues: jest.fn(() => []),
     getPendingEdits: () => null,
+    getHubScope: () => null,
     saveEdits: jest.fn(async () => ({
       ok: false as const,
       reason: 'not_buffered' as const,
@@ -389,7 +391,11 @@ describe('table form actions', () => {
       );
 
       expect(getTableIssues(formUuid, TABLE, { scope: 'table' })).toMatchObject(
-        { groups: [{ fieldKey: 'ssn', rows: [{ rowIndex: 0, value: '••••6789' }] }] }
+        {
+          groups: [
+            { fieldKey: 'ssn', rows: [{ rowIndex: 0, value: '••••6789' }] }
+          ]
+        }
       );
     });
   });
@@ -560,7 +566,12 @@ describe('table form actions', () => {
       const result = setTableFindings(formUuid, TABLE, [
         { entryId: 'e9', message: 'gone' },
         { rowIndex: 1, message: 'deleted' },
-        { rowIndex: 0, fieldKey: 'name', message: 'Fix.', suggestedValue: 'Al' },
+        {
+          rowIndex: 0,
+          fieldKey: 'name',
+          message: 'Fix.',
+          suggestedValue: 'Al'
+        },
         { rowIndex: 0, fieldKey: 'phone', message: 'No column' },
         { rowIndex: 0, fieldKey: '', message: 'Whole row' }
       ]);
@@ -589,7 +600,11 @@ describe('table form actions', () => {
         {
           focusCell: jest.fn((rowIndex) =>
             rowIndex === 1
-              ? { ok: false as const, reason: 'row_hidden' as const, message: 'hidden' }
+              ? {
+                  ok: false as const,
+                  reason: 'row_hidden' as const,
+                  message: 'hidden'
+                }
               : { ok: true as const }
           )
         }
@@ -665,7 +680,11 @@ describe('table form actions', () => {
             source: 'rule',
             value: 1
           },
-          { message: 'Row looks wrong', severity: 'warning', source: 'assistant' }
+          {
+            message: 'Row looks wrong',
+            severity: 'warning',
+            source: 'assistant'
+          }
         ]
       });
 
@@ -738,6 +757,50 @@ describe('table form actions', () => {
       });
       expect(saveEdits).not.toHaveBeenCalled();
       expect(markInteraction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the hub tables showing', () => {
+    const hubTable = (fieldValues: Record<string, unknown>) =>
+      makeHandlers(liveState(), { getHubScope: () => ({ fieldValues }) });
+    const table = (id: string, index: number) => ({
+      id,
+      position: [index],
+      properties: {}
+    });
+
+    it('reports only the hub tables the person can see on the current step', () => {
+      makeState(undefined, {
+        currentStep: {
+          key: 'step-1',
+          tables: [
+            table('shown', 0),
+            table('hidden', 1),
+            table('plain', 2),
+            table('not-rendered', 3)
+          ]
+        },
+        visiblePositions: { '1': [false] },
+        tables: new Map([
+          ['shown', hubTable({ 'form-field-1': 'NORDEN' })],
+          ['hidden', hubTable({ 'form-field-1': 'OTHER' })],
+          ['plain', makeHandlers()]
+        ])
+      });
+
+      expect(getHubTableScopes(formUuid)).toEqual({
+        ok: true,
+        tables: [
+          { tableId: 'shown', fieldValues: { 'form-field-1': 'NORDEN' } }
+        ]
+      });
+    });
+
+    it('answers not_loaded before the form has a step', () => {
+      expect(getHubTableScopes(formUuid)).toMatchObject({
+        ok: false,
+        reason: 'not_loaded'
+      });
     });
   });
 });
