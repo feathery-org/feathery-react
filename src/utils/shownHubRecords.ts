@@ -7,6 +7,10 @@
  * filter no longer shows drop out. Nothing is removed when a table unmounts:
  * tabs show one table at a time, and a record seen on one tab is linked from
  * another.
+ *
+ * A relation cell may also link an entry id a form field holds as its value.
+ * A value the host itself wrote into a field says nothing about what the form
+ * showed the person, so those are kept here too and never count as held.
  */
 export type HubLink = { id: string; label: string | null };
 
@@ -58,4 +62,29 @@ export function shownLabel(
   return tableShowing(formUuid, hubId, entryId)?.labels.get(entryId) ?? null;
 }
 
-export const _clearShownHubRecords = () => shownByForm.clear();
+// formUuid -> the values the form's host has written into form fields.
+const hostWrittenByForm = new Map<string, Set<string>>();
+
+/** Records what the form's host wrote into form fields: each string, and each string in a list. */
+export function noteHostWrittenValues(
+  formUuid: string,
+  values: unknown[]
+): void {
+  const written = hostWrittenByForm.get(formUuid) ?? new Set<string>();
+  hostWrittenByForm.set(formUuid, written);
+  values.forEach((value) => {
+    const members: unknown[] = Array.isArray(value) ? value : [value];
+    members.forEach((member) => {
+      if (typeof member === 'string') written.add(member);
+    });
+  });
+}
+
+export function isHostWrittenValue(formUuid: string, value: string): boolean {
+  return hostWrittenByForm.get(formUuid)?.has(value) ?? false;
+}
+
+export const _clearShownHubRecords = () => {
+  shownByForm.clear();
+  hostWrittenByForm.clear();
+};

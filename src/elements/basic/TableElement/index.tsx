@@ -9,7 +9,12 @@ import { nameProps } from '../../../utils/domName';
 import { stringifyWithNull } from '../../../utils/primitives';
 import internalState from '../../../utils/internalState';
 import { fieldValues } from '../../../utils/init';
-import { isShownRecord, shownLabel } from '../../../utils/shownHubRecords';
+import {
+  isHostWrittenValue,
+  isShownRecord,
+  noteHostWrittenValues,
+  shownLabel
+} from '../../../utils/shownHubRecords';
 import type { HubLink } from '../../../utils/shownHubRecords';
 import type {
   TableCellIssue,
@@ -83,8 +88,11 @@ import { TABLE_CLASS } from './classNames';
 const rowHiddenMessage = (rowIndex: number) =>
   `Row ${rowIndex} is hidden by a column filter right now.`;
 
-// An entry id a form field holds as its value, alone or in a list.
-const isHeldByField = (entryId: string) =>
+// An entry id a form field holds as its value, alone or in a list. One the
+// form's host wrote into a field never counts, even if the person later picks
+// it too: the host cannot vouch for its own link target.
+const isHeldByField = (formUuid: string, entryId: string) =>
+  !isHostWrittenValue(formUuid, entryId) &&
   Object.values(fieldValues).some(
     (held) =>
       held === entryId || (Array.isArray(held) && held.includes(entryId))
@@ -1036,7 +1044,8 @@ function TableElement({
             // host may link is bounded here.
             const unshown = ids.find(
               (id) =>
-                !isShownRecord(formId, relation.hubId, id) && !isHeldByField(id)
+                !isShownRecord(formId, relation.hubId, id) &&
+                !isHeldByField(formId, id)
             );
             if (unshown) {
               return {
@@ -1071,6 +1080,8 @@ function TableElement({
             cellValue(rowIndex, storageKey)
           );
           accepted.push({ fieldKey: storageKey, rowIndex, value: parsed });
+          // A field-backed table's cells are form field values.
+          if (!isHub) noteHostWrittenValues(formId, [parsed]);
           return { ok: true, value: parsed };
         }
       );

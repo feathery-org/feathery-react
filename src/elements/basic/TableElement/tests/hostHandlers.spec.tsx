@@ -12,7 +12,9 @@ import internalState from '../../../../utils/internalState';
 import { fieldValues } from '../../../../utils/init';
 import {
   _clearShownHubRecords,
+  isHostWrittenValue,
   isShownRecord,
+  noteHostWrittenValues,
   publishShownRecords,
   shownLabel
 } from '../../../../utils/shownHubRecords';
@@ -126,6 +128,7 @@ afterEach(() => {
   delete (internalState as any)[FORM];
   delete (fieldValues as any).name_key;
   delete (fieldValues as any).age_key;
+  delete (fieldValues as any).household_pick;
   sessionStorage.clear();
 });
 
@@ -231,6 +234,19 @@ describe('a field-backed classic table', () => {
       age_key: [35, 40],
       name_key: ['Alice', null]
     });
+  });
+
+  it('records a cell it wrote as a value the host put in a form field', () => {
+    renderTable();
+
+    act(() => {
+      handlers().editCells([
+        { rowIndex: 0, fieldKey: 'name_key', value: 'entry-9' }
+      ]);
+    });
+
+    expect(isHostWrittenValue(FORM, 'entry-9')).toBe(true);
+    expect(isHostWrittenValue(FORM, 'Bob')).toBe(false);
   });
 
   it('adds a row at the top, where the classic add-row button puts one', () => {
@@ -809,6 +825,34 @@ describe('a hub spreadsheet table', () => {
 
     expect(outcomes).toEqual([{ ok: true, value: ['h9'] }]);
     delete (fieldValues as any).household_pick;
+  });
+
+  it('refuses a record the host itself wrote into a form field, until a table shows it', async () => {
+    Object.assign(fieldValues, { household_pick: 'h9' });
+    noteHostWrittenValues(FORM, ['h9']);
+    await renderRelationTable();
+    const linkHostWrittenRecord = () => {
+      let outcomes: any;
+      act(() => {
+        outcomes = handlers().editCells([
+          { rowIndex: 0, fieldKey: 'household', value: 'h9' }
+        ]);
+      });
+      return outcomes;
+    };
+
+    expect(linkHostWrittenRecord()).toEqual([
+      {
+        ok: false,
+        reason: 'not_shown',
+        message: expect.stringContaining('h9')
+      }
+    ]);
+
+    publishShownRecords(FORM, 'households-table', 'hub-households', [
+      { id: 'h9', label: 'Nine' }
+    ]);
+    expect(linkHostWrittenRecord()).toEqual([{ ok: true, value: ['h9'] }]);
   });
 
   it('refuses a record the form has not shown, and two records on a single side', async () => {
