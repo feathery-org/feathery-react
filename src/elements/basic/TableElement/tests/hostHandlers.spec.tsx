@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -118,6 +119,18 @@ const handlers = (): TableHandlers =>
 
 const cell = (text: string) =>
   screen.getByText(text).closest('[role="gridcell"]')!;
+
+// A host save waits for the table to render what was written ahead of it. An
+// `act` scope holds renders back until it closes, so the save runs outside one.
+const settle = async (saving: Promise<unknown>): Promise<any> => {
+  let outcome: unknown;
+  saving.then((answer) => {
+    outcome = answer;
+  });
+  await waitFor(() => expect(outcome).toBeDefined());
+  return outcome;
+};
+const hostSave = () => settle(handlers().saveEdits());
 
 beforeEach(() => {
   (internalState as any)[FORM] = {};
@@ -318,10 +331,7 @@ describe('a field-backed classic table', () => {
     );
     expect(updateFieldValues).not.toHaveBeenCalled();
 
-    let outcome: any;
-    await act(async () => {
-      outcome = await handlers().saveEdits();
-    });
+    const outcome = await hostSave();
 
     expect(outcome).toEqual({ ok: true, saved: 1, created: [], rowErrors: [] });
     expect(updateFieldValues).toHaveBeenCalledWith({ age_key: [30, 41] });
@@ -1145,10 +1155,7 @@ describe('a hub spreadsheet table', () => {
       expect(handlers().getPendingEdits()).toMatchObject({ edits: 2 })
     );
 
-    let outcome: any;
-    await act(async () => {
-      outcome = await handlers().saveEdits();
-    });
+    const outcome = await hostSave();
 
     expect(outcome).toEqual({
       ok: true,
@@ -1157,12 +1164,14 @@ describe('a hub spreadsheet table', () => {
       rowErrors: []
     });
     expect(hubWrites(dataHubAction)).toHaveLength(2);
-    expect(handlers().getPendingEdits()).toEqual({
-      edits: 0,
-      deletions: 0,
-      newRows: 0,
-      blocked: false
-    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toEqual({
+        edits: 0,
+        deletions: 0,
+        newRows: 0,
+        blocked: false
+      })
+    );
   });
 
   it('refuses a save with nothing waiting, and reports a row the Hub rejected', async () => {
@@ -1175,10 +1184,7 @@ describe('a hub spreadsheet table', () => {
     );
     await renderHubTable({}, { dataHubAction });
 
-    let outcome: any;
-    await act(async () => {
-      outcome = await handlers().saveEdits();
-    });
+    let outcome = await hostSave();
     expect(outcome).toMatchObject({ ok: false, reason: 'nothing_to_save' });
 
     act(() => {
@@ -1189,9 +1195,7 @@ describe('a hub spreadsheet table', () => {
     await waitFor(() =>
       expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 })
     );
-    await act(async () => {
-      outcome = await handlers().saveEdits();
-    });
+    outcome = await hostSave();
     expect(outcome).toMatchObject({
       ok: true,
       rowErrors: [{ rowIndex: 0, message: 'Email is taken' }]
@@ -1233,10 +1237,7 @@ describe('a hub spreadsheet table', () => {
     );
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
 
-    let outcome: any;
-    await act(async () => {
-      outcome = await handlers().saveEdits();
-    });
+    const outcome = await hostSave();
 
     expect(outcome).toMatchObject({ ok: false, reason: 'blocked' });
     expect(hubWrites(dataHubAction)).toHaveLength(0);
@@ -1261,10 +1262,7 @@ describe('a hub spreadsheet table', () => {
     await waitFor(() =>
       expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 })
     );
-    let outcome: any;
-    await act(async () => {
-      outcome = await handlers().saveEdits();
-    });
+    let outcome = await hostSave();
     expect(outcome).toMatchObject({
       rowErrors: [{ rowIndex: 0, message: 'Email is taken' }]
     });
@@ -1288,9 +1286,7 @@ describe('a hub spreadsheet table', () => {
         blocked: false
       })
     );
-    await act(async () => {
-      outcome = await handlers().saveEdits();
-    });
+    outcome = await hostSave();
 
     expect(outcome).toEqual({ ok: true, saved: 1, created: [], rowErrors: [] });
   });
@@ -1316,10 +1312,7 @@ describe('a hub spreadsheet table', () => {
         blocked: false
       })
     );
-    let outcome: any;
-    await act(async () => {
-      outcome = await handlers().saveEdits();
-    });
+    const outcome = await hostSave();
 
     expect(outcome).toEqual({
       ok: true,
@@ -1327,7 +1320,9 @@ describe('a hub spreadsheet table', () => {
       created: [],
       rowErrors: [{ rowIndex: 1, message: 'Entry is locked' }]
     });
-    expect(handlers().getRow(1)).toMatchObject({ name: 'Bob' });
+    await waitFor(() =>
+      expect(handlers().getRow(1)).toMatchObject({ name: 'Bob' })
+    );
   });
 
   it('reports a staged row the Hub stored with a rule error, a new one beside the entry it got', async () => {
@@ -1355,10 +1350,7 @@ describe('a hub spreadsheet table', () => {
     await waitFor(() =>
       expect(handlers().getPendingEdits()).toMatchObject({ edits: 2 })
     );
-    let outcome: any;
-    await act(async () => {
-      outcome = await handlers().saveEdits();
-    });
+    const outcome = await hostSave();
 
     expect(outcome).toEqual({
       ok: true,
@@ -1412,10 +1404,7 @@ describe('a hub spreadsheet table', () => {
     await waitFor(() =>
       expect(handlers().getPendingEdits()).toMatchObject({ edits: 2 })
     );
-    let outcome: any;
-    await act(async () => {
-      outcome = await handlers().saveEdits();
-    });
+    const outcome = await hostSave();
 
     expect(outcome).toEqual({
       ok: true,
@@ -1426,6 +1415,192 @@ describe('a hub spreadsheet table', () => {
         { rowIndex: 1, message: 'Validation is unavailable' }
       ]
     });
+  });
+
+  // A Hub whose writes stay unanswered until the test answers them
+  const heldHub = (rows: () => Promise<unknown>) => {
+    const held: Array<{
+      options: any;
+      resolve: (answer: unknown) => void;
+      reject: (error: unknown) => void;
+    }> = [];
+    const dataHubAction = jest.fn((options: any) =>
+      options.operation === 'get'
+        ? rows()
+        : new Promise((resolve, reject) =>
+            held.push({ options, resolve, reject })
+          )
+    );
+    return { dataHubAction, held };
+  };
+  const clickSave = () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+  it('waits behind a write the person’s own save still has out, and reports neither its new row nor its error', async () => {
+    const { dataHubAction, held } = heldHub(stagedRows);
+    await renderHubTable({ hub_verification: 'unverified' }, { dataHubAction });
+
+    let newRow = -1;
+    act(() => {
+      newRow = handlers().addRow();
+    });
+    act(() => {
+      handlers().editCells([
+        { rowIndex: newRow, fieldKey: 'name', value: 'Cara' },
+        { rowIndex: 0, fieldKey: 'email', value: 'taken@test.com' }
+      ]);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toMatchObject({ edits: 2 })
+    );
+    clickSave();
+    await waitFor(() => expect(held).toHaveLength(1));
+
+    act(() => {
+      handlers().editCells([
+        { rowIndex: 1, fieldKey: 'name', value: 'Robert' }
+      ]);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 })
+    );
+    const saving = handlers().saveEdits();
+
+    expect(held[0].options.operation).toBe('create');
+    held[0].resolve({ id: 'entry3', data: {} });
+    await waitFor(() => expect(held).toHaveLength(2));
+    expect(held[1].options.where).toEqual([{ entryId: 'entry1' }]);
+    held[1].reject({ response: { data: { error: 'Email is taken' } } });
+    await waitFor(() => expect(held).toHaveLength(3));
+    expect(held[2].options).toMatchObject({
+      operation: 'update',
+      where: [{ entryId: 'entry2' }],
+      data: { name: 'Robert' }
+    });
+    held[2].resolve({ updated: 1 });
+
+    expect(await settle(saving)).toEqual({
+      ok: true,
+      saved: 1,
+      created: [],
+      rowErrors: []
+    });
+  });
+
+  it('answers blocked when the write it waited behind leaves a validated row refused', async () => {
+    const { dataHubAction, held } = heldHub(() =>
+      Promise.resolve([
+        { id: 'entry1', data: { name: 'Alice', email: 'alice@test.com' } },
+        { id: 'entry2', data: { name: 'Bob', email: 'bob@test.com' } }
+      ])
+    );
+    await renderHubTable({}, { dataHubAction });
+
+    act(() => {
+      handlers().editCells([
+        { rowIndex: 0, fieldKey: 'email', value: 'taken@test.com' }
+      ]);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 })
+    );
+    clickSave();
+    await waitFor(() => expect(held).toHaveLength(1));
+
+    act(() => {
+      handlers().editCells([
+        { rowIndex: 1, fieldKey: 'name', value: 'Robert' }
+      ]);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 })
+    );
+    const saving = handlers().saveEdits();
+    held[0].reject({ response: { data: { error: 'Email is taken' } } });
+
+    expect(await settle(saving)).toMatchObject({
+      ok: false,
+      reason: 'blocked'
+    });
+    expect(held).toHaveLength(1);
+    expect(handlers().getPendingEdits()).toEqual({
+      edits: 1,
+      deletions: 0,
+      newRows: 0,
+      blocked: true
+    });
+  });
+
+  it('saves an edit buffered just before it, before the table has rendered that edit', async () => {
+    const dataHubAction = jest.fn(({ operation }: any) =>
+      operation === 'get' ? stagedRows() : Promise.resolve({ updated: 1 })
+    );
+    await renderHubTable({ hub_verification: 'unverified' }, { dataHubAction });
+
+    // Outside an `act` scope React renders on its own schedule, as it does
+    // for two bridge calls run back to back
+    const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    reactGlobal.IS_REACT_ACT_ENVIRONMENT = false;
+    let saving: Promise<unknown>;
+    try {
+      handlers().editCells([
+        { rowIndex: 1, fieldKey: 'email', value: 'bob@new.com' }
+      ]);
+      saving = handlers().saveEdits();
+    } finally {
+      reactGlobal.IS_REACT_ACT_ENVIRONMENT = true;
+    }
+
+    expect(await settle(saving)).toEqual({
+      ok: true,
+      saved: 1,
+      created: [],
+      rowErrors: []
+    });
+    expect(hubWrites(dataHubAction)).toEqual([
+      [
+        expect.objectContaining({
+          operation: 'update',
+          where: [{ entryId: 'entry2' }],
+          data: { email: 'bob@new.com' }
+        })
+      ]
+    ]);
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toMatchObject({ edits: 0 })
+    );
+  });
+
+  it('saves nothing for a table that went away while the save waited', async () => {
+    const { dataHubAction, held } = heldHub(stagedRows);
+    await renderHubTable({ hub_verification: 'unverified' }, { dataHubAction });
+
+    act(() => {
+      handlers().editCells([{ rowIndex: 0, fieldKey: 'name', value: 'Al' }]);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 })
+    );
+    clickSave();
+    await waitFor(() => expect(held).toHaveLength(1));
+    act(() => {
+      handlers().editCells([
+        { rowIndex: 1, fieldKey: 'name', value: 'Robert' }
+      ]);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 })
+    );
+    const saving = handlers().saveEdits();
+
+    cleanup();
+    held[0].resolve({ updated: 1 });
+
+    expect(await settle(saving)).toMatchObject({
+      ok: false,
+      reason: 'nothing_to_save'
+    });
+    expect(held).toHaveLength(1);
   });
 
   it('answers only once the Hub has answered a relation link saved with the edits', async () => {
@@ -1454,10 +1629,7 @@ describe('a hub spreadsheet table', () => {
     await waitFor(() =>
       expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 })
     );
-    let outcome: any;
-    await act(async () => {
-      outcome = await handlers().saveEdits();
-    });
+    const outcome = await hostSave();
 
     expect(hubWrites(dataHubAction)).toEqual([
       [

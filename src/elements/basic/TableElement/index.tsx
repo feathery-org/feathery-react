@@ -39,6 +39,7 @@ import { getNextEditableCell } from './utils';
 import { DeleteConfirm } from './DeleteConfirm';
 import { useTableData } from './useTableData';
 import { useTableMutations } from './useTableMutations';
+import { useNextCommit } from './useNextCommit';
 import {
   entryIdsShifted,
   hubFilterFieldValues,
@@ -136,6 +137,12 @@ function preventEnterSubmit(event: React.KeyboardEvent<HTMLElement>) {
     event.preventDefault();
   }
 }
+
+const NOTHING_TO_SAVE: TableSaveOutcome = {
+  ok: false,
+  reason: 'nothing_to_save',
+  message: 'This table has no unsaved changes.'
+};
 
 // Warns before a step transition, a browser back/forward, or a page exit
 // throws buffered spreadsheet edits away.
@@ -800,8 +807,6 @@ function TableElement({
       isSaveBlocked
     ]
   );
-  // Runs the save the person's button runs, and answers once the Hub has
-  // answered every write it queued
   // Read at call time: field values change outside React state
   const getHubScope = useCallback(
     () =>
@@ -810,22 +815,11 @@ function TableElement({
         : null,
     [isHub, element.properties]
   );
-  const saveEdits = useCallback(async (): Promise<TableSaveOutcome> => {
-    if (!buffersEdits) {
-      return {
-        ok: false,
-        reason: 'not_buffered',
-        message: 'This table saves each edit as it is made.'
-      };
-    }
+  // Runs the save the person's button runs on what this render's buffer
+  // holds, and answers once the Hub has answered every write it queued
+  const saveBufferedEdits = useCallback(async (): Promise<TableSaveOutcome> => {
     const saved = pendingEdits.count;
-    if (!saved) {
-      return {
-        ok: false,
-        reason: 'nothing_to_save',
-        message: 'This table has no unsaved changes.'
-      };
-    }
+    if (!saved) return NOTHING_TO_SAVE;
     if (isSaveBlocked) {
       return {
         ok: false,
@@ -868,7 +862,6 @@ function TableElement({
       })
     };
   }, [
-    buffersEdits,
     pendingEdits.count,
     isSaveBlocked,
     isHub,
@@ -876,6 +869,28 @@ function TableElement({
     hub.saveSnapshot,
     hub.settled
   ]);
+  const saveBufferedEditsRef = useRef(saveBufferedEdits);
+  saveBufferedEditsRef.current = saveBufferedEdits;
+  const nextCommit = useNextCommit();
+  // The host's save takes its turn as the bar's Save does, which is disabled
+  // while a write is out. It waits for the writes already queued, so what they
+  // created or were refused is not reported as its own. It then waits for the
+  // render that follows, since the buffer, the errors those writes left and an
+  // edit the host made just before this call reach the save only through one.
+  const saveEdits = useCallback(async (): Promise<TableSaveOutcome> => {
+    if (!buffersEdits) {
+      return {
+        ok: false,
+        reason: 'not_buffered',
+        message: 'This table saves each edit as it is made.'
+      };
+    }
+    await hub.settled();
+    const isStillMounted = await nextCommit();
+    // The buffer went with the table
+    if (!isStillMounted) return NOTHING_TO_SAVE;
+    return saveBufferedEditsRef.current();
+  }, [buffersEdits, hub.settled, nextCommit]);
 
   // Discarding also drops the undo history: its entries describe edits that
   // no longer exist, and undoing one would re-record the pre-edit value as a

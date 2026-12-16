@@ -345,6 +345,22 @@ describe('hubFilterFieldValues', () => {
     ).toEqual({ 'form-field-1': 'NORDEN', 'form-field-2': 'accounts' });
   });
 
+  it('sends the dynamic hub reference as the trimmed text the table resolves its hub from', () => {
+    const dynamic = {
+      hub_dynamic: true,
+      hub_id_field: 'form-field-2',
+      hub_id_field_key: 'hub_pick'
+    };
+
+    expect(hubFilterFieldValues(dynamic, { hub_pick: ' accounts ' })).toEqual({
+      'form-field-2': 'accounts'
+    });
+    expect(hubFilterFieldValues(dynamic, { hub_pick: 42 })).toEqual({
+      'form-field-2': '42'
+    });
+    expect(hubFilterFieldValues(dynamic, { hub_pick: '  ' })).toEqual({});
+  });
+
   it('leaves out a field with no value and a filter whose field is gone', () => {
     expect(
       hubFilterFieldValues(

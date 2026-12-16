@@ -203,6 +203,12 @@ type UseHubTableSourceReturn = {
 const syntheticKey = (tableId: string, hubFieldKey: string) =>
   `__hub_${tableId}_${hubFieldKey}`;
 
+// The hub a dynamic table's form field names, by key or id: '' when it names none.
+const dynamicHubRef = (
+  fieldKey: string | undefined,
+  values: Record<string, any>
+): string => String((fieldKey && values[fieldKey]) ?? '').trim();
+
 const ROW_GONE_MESSAGE =
   'This row was changed or removed in the Data Hub. Refresh to see the latest data.';
 
@@ -243,7 +249,7 @@ export function useHubTableSource({
   // mutated outside React, and the form re-renders its elements when a field
   // changes, so this is what makes the table follow the field.
   const hubRef: string = hubDynamic
-    ? String((hubFieldKey && fieldValues[hubFieldKey]) ?? '').trim()
+    ? dynamicHubRef(hubFieldKey, fieldValues)
     : '';
   // Dynamic mode: the id the reference resolved to, once the schema answered.
   // Every write goes to this id, never to the raw field value, since that may
@@ -1465,8 +1471,10 @@ export function hubFilterFieldValues(
   (properties.hub_filters ?? []).forEach((filter) =>
     read(filter.field_id, filter.field_key)
   );
-  if (properties.hub_dynamic) {
-    read(properties.hub_id_field, properties.hub_id_field_key);
+  // Sent as the table itself reads it, so another reader resolves the same hub
+  if (properties.hub_dynamic && properties.hub_id_field) {
+    const hubRef = dynamicHubRef(properties.hub_id_field_key, values);
+    if (hubRef) held[properties.hub_id_field] = hubRef;
   }
   return held;
 }
