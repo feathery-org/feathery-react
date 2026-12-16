@@ -1571,18 +1571,60 @@ describe('a hub spreadsheet table', () => {
       }
     ]);
 
-  it.each([false, true])(
-    'reports an unconfirmed update as a row error (relations enabled %s)',
-    async (enabled) => {
+  it.each(['scalar', 'mixed', 'relation'])(
+    'does not verify an unconfirmed %s update',
+    async (mode) => {
       const hub = jest.fn(async ({ operation }: { operation: string }) =>
-        operation === 'get' ? [{ id: 'entry1', data: { name: 'Alice' } }] : {}
+        operation === 'get' ? stagedRows() : {}
       );
       await renderHubTable(
-        {},
+        { hub_verification: 'unverified', hub_auto_verify: true },
         {
           dataHubAction: hub,
-          ...(enabled ? { getHubSchemas: relationSchemas } : {})
+          ...(mode !== 'scalar' ? { getHubSchemas: relationSchemas } : {})
         }
+      );
+      Object.assign(fieldValues, { household_pick: 'h2' });
+      act(() => {
+        handlers().editCells(
+          mode === 'relation'
+            ? [
+                {
+                  rowIndex: 0,
+                  fieldKey: 'household',
+                  relation: { add: ['h2'] }
+                }
+              ]
+            : [{ rowIndex: 0, fieldKey: 'name', value: 'Alicia' }]
+        );
+      });
+      expect(await hostSave()).toMatchObject({
+        rowErrors: [{ rowIndex: 0, message: expect.any(String) }]
+      });
+      expect(hubWrites(hub).map(([options]) => options.operation)).toEqual([
+        'update'
+      ]);
+    }
+  );
+
+  it.each(['missing count', 'zero', 'multiple', 'unknown field'])(
+    'reports an unconfirmed verification with %s',
+    async (reply) => {
+      const hub = async ({ operation }: { operation: string }) => {
+        if (operation === 'get') return stagedRows();
+        if (operation === 'update') return { updated: 1 };
+        if (reply === 'unknown field')
+          throw {
+            response: {
+              data: { errors: [{ field_errors: { other: 'Invalid record' } }] }
+            }
+          };
+        if (reply === 'missing count') return {};
+        return { verified_count: reply === 'zero' ? 0 : 2 };
+      };
+      await renderHubTable(
+        { hub_verification: 'unverified', hub_auto_verify: true },
+        { dataHubAction: hub, getHubSchemas: relationSchemas }
       );
       act(() => {
         handlers().editCells([
@@ -1594,6 +1636,75 @@ describe('a hub spreadsheet table', () => {
       });
     }
   );
+
+  it.each(['present', 'missing'])(
+    'refuses a create without schema when a locked default is %s',
+    async (value) => {
+      if (value === 'present')
+        Object.assign(fieldValues, { household_pick: 'h2' });
+      const hub = jest.fn(dataHubAction);
+      await renderHubTable(
+        {
+          hidden_hub_fields: ['hf3'],
+          row_defaults: [
+            {
+              hub_field_id: 'hf3',
+              hub_field_key: 'household',
+              source: 'field',
+              field_key: 'household_pick'
+            }
+          ]
+        },
+        {
+          dataHubAction: hub,
+          getHubSchemas: async () => {
+            throw new Error('Schema unavailable');
+          }
+        }
+      );
+      act(() => {
+        handlers().addRow();
+      });
+      act(() => {
+        handlers().editCells([
+          { rowIndex: 2, fieldKey: 'name', value: 'Cara' }
+        ]);
+      });
+      expect(await hostSave()).toMatchObject({
+        created: [],
+        rowErrors: [{ rowIndex: 2, message: expect.stringMatching(/schema/i) }]
+      });
+      expect(hubWrites(hub)).toHaveLength(0);
+    }
+  );
+
+  it('ignores a late load from an unmounted table without losing the newer records across tabs', async () => {
+    let finish!: (rows: unknown[]) => void;
+    const loading = new Promise<unknown[]>((resolve) => {
+      finish = resolve;
+    });
+    const old = render(
+      <TableElement
+        element={makeElement({
+          data_source: 'hub',
+          hub_id: 'hub1',
+          columns: HUB_COLUMNS
+        })}
+        formId={FORM}
+        responsiveStyles={mockStyles()}
+        client={{ dataHubAction: () => loading }}
+      />
+    );
+    old.unmount();
+    await renderHubTable();
+    cleanup();
+    expect(isShownRecord(FORM, 'hub1', 'entry1')).toBe(true);
+    await act(async () => {
+      finish([{ id: 'unseen', data: { name: 'Old' } }]);
+    });
+    expect(isShownRecord(FORM, 'hub1', 'unseen')).toBe(false);
+    expect(isShownRecord(FORM, 'hub1', 'entry1')).toBe(true);
+  });
 
   it('reports an unconfirmed deletion even after its row left the grid', async () => {
     await renderHubTable();
@@ -1945,6 +2056,36 @@ describe('a hub spreadsheet table', () => {
   };
   const clickSave = () =>
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+  it.each([false, true])(
+    'does not publish a create settling after unmount (relations enabled %s)',
+    async (enabled) => {
+      const { dataHubAction, held } = heldHub(stagedRows);
+      await renderHubTable(
+        {},
+        {
+          dataHubAction,
+          ...(enabled ? { getHubSchemas: relationSchemas } : {})
+        }
+      );
+      act(() => {
+        handlers().addRow();
+      });
+      act(() => {
+        handlers().editCells([
+          { rowIndex: 2, fieldKey: 'name', value: 'Cara' }
+        ]);
+      });
+      clickSave();
+      await waitFor(() => expect(held).toHaveLength(1));
+      cleanup();
+      await act(async () =>
+        held[0].resolve({ id: 'unseen', data: { name: 'Cara' } })
+      );
+      expect(isShownRecord(FORM, 'hub1', 'unseen')).toBe(false);
+      expect(isShownRecord(FORM, 'hub1', 'entry1')).toBe(true);
+    }
+  );
 
   it('waits behind a write the person’s own save still has out, and reports neither its new row nor its error', async () => {
     const { dataHubAction, held } = heldHub(stagedRows);

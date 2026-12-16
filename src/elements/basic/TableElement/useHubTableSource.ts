@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react';
 import { featheryWindow } from '../../../utils/browser';
 import { fieldValues } from '../../../utils/init';
 import { HubFieldSchema, HubSchema } from '../../components/dataMapping/types';
@@ -61,7 +68,7 @@ type HubRow = {
   entryId: string | null;
   data: Record<string, any>;
   relations?: Record<string, RelationCell>;
-  missingRelationDefault?: boolean;
+  defaultError?: string;
   // Each submission overlays the last confirmed row until its own response.
   inFlight?: Changes[];
   // Only meaningful when a verification filter was sent: the Hub labels each
@@ -663,12 +670,22 @@ export function useHubTableSource({
   // Bumped by every load, so a slower, older one (e.g. for the hub the hidden
   // field named before) cannot land on top of the current one.
   const loadSeq = useRef(0);
+  // Keep records seen on other tabs, but an unmounted grid cannot show
+  // records from a load or create that finishes after the person left.
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = enabled;
+    return () => {
+      mounted.current = false;
+      loadSeq.current++;
+    };
+  }, [enabled, formId, tableId]);
 
   // The rows the Hub holds count as shown on this form, labelled the way the
   // Hub labels its records; a record with no label is named by its id.
   const publishRows = useCallback(
     (hubId: string, loaded: HubRow[]) => {
-      if (!formId) return;
+      if (!formId || !mounted.current) return;
       const schema = loadedSchemaRef.current;
       const labelKey = schema?.fields.find(
         (field) => field.id === schema.labelFieldId
@@ -982,10 +999,16 @@ export function useHubTableSource({
           operation: 'verify',
           where: [{ entryId }]
         });
-        if (result?.verified_count) {
-          settledVerified.current.set(localId, true);
-          updateRow(localId, (r) => ({ ...r, verified: true, errors: {} }));
-        }
+        if (
+          result?.verified_count !== 1 ||
+          result.error ||
+          result.errors?.length
+        )
+          throw new Error(
+            'The Data Hub did not confirm verification of this row.'
+          );
+        settledVerified.current.set(localId, true);
+        updateRow(localId, (r) => ({ ...r, verified: true, errors: {} }));
       } catch (error) {
         const fieldErrors = errorPayload(error)?.errors?.[0]?.field_errors;
         if (!fieldErrors || typeof fieldErrors !== 'object' || !schemaFields) {
@@ -1006,9 +1029,11 @@ export function useHubTableSource({
           if (key && typeof message === 'string') flagged[key] = { message };
         });
         const flaggedMessage = Object.values(flagged)[0]?.message;
-        if (flaggedMessage) {
-          writeErrors.current.push({ localId, message: flaggedMessage });
-        }
+        writeErrors.current.push({
+          localId,
+          message:
+            flaggedMessage || 'The Data Hub refused verification of this row.'
+        });
         updateRow(localId, (r) => ({
           ...r,
           errors: { ...r.errors, ...flagged }
@@ -1115,7 +1140,11 @@ export function useHubTableSource({
                     )
                   }
                 }));
-              } else if (!hubVerified(row) && autoVerify) {
+              } else if (
+                result?.updated === 1 &&
+                !hubVerified(row) &&
+                autoVerify
+              ) {
                 await autoVerifyRow(localId, row.entryId);
               }
               return;
@@ -1361,7 +1390,7 @@ export function useHubTableSource({
               data: { ...current.data, ...data },
               inFlight
             };
-            if (!hubVerified(row) && autoVerify)
+            if (result?.updated === 1 && !hubVerified(row) && autoVerify)
               await autoVerifyRow(localId, row.entryId);
             return;
           }
@@ -1473,7 +1502,12 @@ export function useHubTableSource({
           }));
           if (!row.entryId && entryId) publishRows(hubId, rowsRef.current);
           if (failure) setErrors(failure);
-          else if (!message && !hubVerified(row) && autoVerify)
+          else if (
+            !message &&
+            (!row.entryId || result?.updated === 1) &&
+            !hubVerified(row) &&
+            autoVerify
+          )
             await autoVerifyRow(localId, entryId);
         });
       });
@@ -1514,11 +1548,25 @@ export function useHubTableSource({
       // Defaults run after the blanks so they can also set a hidden column,
       // which has no grid column of its own. Field values are read now, so a
       // row keeps what the form said when it was added.
-      const defaults = hubRowDefaults(rowDefaults, schemaFields, fieldValues);
+      // A stored column key does not distinguish scalar data from a link.
+      // Keep reading fallback columns, but never create from untyped defaults.
+      const unclassified = rowDefaults?.some(
+        (entry) =>
+          entry.hub_field_id &&
+          !schemaFields?.some(
+            (field) =>
+              field.id === entry.hub_field_id && field.type && field.key
+          )
+      );
+      let defaultError = unclassified
+        ? 'The Data Hub schema could not resolve the row defaults. Refresh and add this row again.'
+        : undefined;
+      const defaults = unclassified
+        ? {}
+        : hubRowDefaults(rowDefaults, schemaFields, fieldValues);
       // Seed the provisional row's links, never a cell edit. This also works
       // for hidden and read-only columns without granting permission to edit.
       const relations: Record<string, RelationCell> = Object.create(null);
-      let missingRelationDefault = false;
       for (const field of schemaFields ?? []) {
         if (field.type !== HUB_RELATION_TYPE) continue;
         const id: unknown = defaults[field.key];
@@ -1542,7 +1590,8 @@ export function useHubTableSource({
             (hiddenHubFields?.includes(field.id) ||
               readonlyHubFields?.includes(field.id))
           ) {
-            missingRelationDefault = true;
+            defaultError ??=
+              'Select a linked record, then discard this row and add it again.';
           }
           continue;
         }
@@ -1570,7 +1619,7 @@ export function useHubTableSource({
           entryId: null,
           data,
           relations,
-          missingRelationDefault,
+          defaultError,
           // A row added to a table of staged data joins the staged set; only
           // a table reading verified rows creates verified ones.
           verified: verification === 'verified'
@@ -1787,10 +1836,7 @@ function creationLinks(
   row: HubRow,
   relations: HubRow['relations']
 ): HubRelationWrites {
-  if (row.missingRelationDefault)
-    throw new Error(
-      'Select a linked record, then discard this row and add it again.'
-    );
+  if (row.defaultError) throw new Error(row.defaultError);
   const links: HubRelationWrites = Object.create(null);
   for (const [key, cell] of Object.entries(relations ?? {})) {
     if (cell.items.length) links[key] = cell.items.map(({ id }) => id);

@@ -121,7 +121,24 @@ describe('useHubTableSource row defaults', () => {
         row_defaults: rowDefaults
       }
     };
-    const client = { dataHubAction } as any;
+    const client = {
+      dataHubAction,
+      getHubSchemas: async () => ({
+        hubs: [
+          {
+            id: 'hub1',
+            key: 'contacts',
+            fields: ['name', 'account', 'owner'].map((key, index) => ({
+              id: 'hf' + (index + 1),
+              key,
+              type: 'text',
+              required: false,
+              unique: false
+            }))
+          }
+        ]
+      })
+    };
     const hook = renderHook(() =>
       useHubTableSource({ element, client, enabled: true })
     );
