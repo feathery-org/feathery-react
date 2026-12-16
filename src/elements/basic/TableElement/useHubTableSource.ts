@@ -453,10 +453,17 @@ export function useHubTableSource({
     const seq = ++loadSeq.current;
     const isStale = () => seq !== loadSeq.current;
     loadedKey.current = loadKey;
+    // A table left with no hub shows nothing, so the rows its last hub loaded
+    // stop counting as shown. Reads the hub id that is about to be cleared.
+    const forgetShownRows = () => {
+      const lastHubId = resolvedHubIdRef.current;
+      if (lastHubId) publishRows(lastHubId, []);
+    };
     if (hubDynamic) {
       // An empty or unknown reference is a table with no hub: clear rather
       // than keep showing the previous hub's rows.
       if (!hubRef) {
+        forgetShownRows();
         resolvedHubIdRef.current = null;
         setResolvedHubId(null);
         setSchemaFields(null);
@@ -507,6 +514,7 @@ export function useHubTableSource({
           schemas?.hubs?.find((h) => h.id === hubRef) ??
           schemas?.hubs?.find((h) => h.key === hubRef);
         if (!match) {
+          forgetShownRows();
           resolvedHubIdRef.current = null;
           setResolvedHubId(null);
           setSchemaFields(null);

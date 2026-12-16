@@ -1,5 +1,9 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { fieldValues } from '../../../../utils/init';
+import {
+  _clearShownHubRecords,
+  isShownRecord
+} from '../../../../utils/shownHubRecords';
 import { useHubTableSource } from '../useHubTableSource';
 
 const HUBS = [
@@ -34,6 +38,7 @@ const entriesFor = (hubId: string) => [
 describe('useHubTableSource - hub chosen by hidden field', () => {
   afterEach(() => {
     delete (fieldValues as any).which_hub;
+    _clearShownHubRecords();
   });
 
   test('a slower load for the previous hub does not replace the current one', async () => {
@@ -95,5 +100,28 @@ describe('useHubTableSource - hub chosen by hidden field', () => {
     // Saved: catch up with the hub the field now names.
     rerender({ blockRefetch: false });
     await waitFor(() => expect(result.current.entryIds).toEqual(['e-people']));
+  });
+
+  test('clearing the hub field stops the old rows counting as shown', async () => {
+    (fieldValues as any).which_hub = 'orgs';
+    const client = {
+      dataHubAction: jest.fn(({ hubId }: any) =>
+        Promise.resolve(entriesFor(hubId))
+      ),
+      getHubSchemas: jest.fn((ids: string[]) =>
+        Promise.resolve(schemaFor(ids[0]))
+      )
+    };
+    const { result, rerender } = renderHook(() =>
+      useHubTableSource({ element, client, formId: 'form', enabled: true })
+    );
+    await waitFor(() => expect(result.current.entryIds).toEqual(['e-orgs']));
+    expect(isShownRecord('form', 'hub-orgs', 'e-orgs')).toBe(true);
+
+    (fieldValues as any).which_hub = '';
+    rerender();
+    await waitFor(() => expect(result.current.entryIds).toEqual([]));
+
+    expect(isShownRecord('form', 'hub-orgs', 'e-orgs')).toBe(false);
   });
 });
