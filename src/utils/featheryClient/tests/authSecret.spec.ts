@@ -16,8 +16,8 @@ jest.mock('../../init', () => ({
     fieldValuesInitialized: false,
     linkToken: '',
     linkSecret: '',
-    embedSecret: '',
-    formEmbedSecrets: {},
+    auth_secret: '',
+    formAuthSecrets: {},
     remountCallbacks: {}
   },
   fieldValues: {},
@@ -35,7 +35,7 @@ jest.mock('../../init', () => ({
 const mockedApiFetch = apiFetch as jest.Mock;
 const mockedInitInfo = initInfo as jest.Mock;
 
-describe('FeatheryClient embed secret handling', () => {
+describe('FeatheryClient auth_secret handling', () => {
   beforeEach(() => {
     mockedApiFetch.mockReset();
     mockedApiFetch.mockResolvedValue({
@@ -47,32 +47,34 @@ describe('FeatheryClient embed secret handling', () => {
       language: '',
       theme: ''
     });
-    initState.embedSecret = '';
-    initState.formEmbedSecrets = {};
+    initState.auth_secret = '';
+    initState.formAuthSecrets = {};
   });
 
-  it('uses CDN_URL without an embed secret and switches to API_URL with X-Feathery-Embed-Secret when set', async () => {
+  it('uses CDN_URL without an auth_secret and switches to API_URL with X-Feathery-Embed-Auth-Secret when set', async () => {
     const publicClient = new FeatheryClient('form-a');
     await publicClient.fetchCacheForm();
     expect(mockedApiFetch).toHaveBeenCalledTimes(1);
     expect(mockedApiFetch.mock.calls[0][1]).toContain(`${CDN_URL}panel/v20/`);
     expect(
-      mockedApiFetch.mock.calls[0][2]?.headers?.['X-Feathery-Embed-Secret']
+      mockedApiFetch.mock.calls[0][2]?.headers?.[
+        'X-Feathery-Embed-Auth-Secret'
+      ]
     ).toBeUndefined();
 
     mockedApiFetch.mockClear();
-    initState.formEmbedSecrets = { 'form-a': 'fthr_emb_form_a' };
+    initState.formAuthSecrets = { 'form-a': 'fthr_emb_form_a' };
     await publicClient.fetchCacheForm();
 
     expect(mockedApiFetch).toHaveBeenCalledTimes(1);
     expect(mockedApiFetch.mock.calls[0][1]).toContain(`${API_URL}panel/v20/`);
     expect(mockedApiFetch.mock.calls[0][2]?.headers).toMatchObject({
-      'X-Feathery-Embed-Secret': 'fthr_emb_form_a'
+      'X-Feathery-Embed-Auth-Secret': 'fthr_emb_form_a'
     });
   });
 
   it('sends distinct per-form secrets for multiple forms on the same page', async () => {
-    initState.formEmbedSecrets = {
+    initState.formAuthSecrets = {
       'form-a': 'fthr_emb_a',
       'form-b': 'fthr_emb_b'
     };
@@ -83,10 +85,25 @@ describe('FeatheryClient embed secret handling', () => {
     await clientB.fetchCacheForm();
 
     expect(mockedApiFetch.mock.calls[0][2]?.headers).toMatchObject({
-      'X-Feathery-Embed-Secret': 'fthr_emb_a'
+      'X-Feathery-Embed-Auth-Secret': 'fthr_emb_a'
     });
     expect(mockedApiFetch.mock.calls[1][2]?.headers).toMatchObject({
-      'X-Feathery-Embed-Secret': 'fthr_emb_b'
+      'X-Feathery-Embed-Auth-Secret': 'fthr_emb_b'
     });
+  });
+
+  it('keeps a public form on CDN_URL without sending another form’s secret', async () => {
+    initState.formAuthSecrets = { 'form-a': 'fthr_emb_a' };
+    const publicClient = new FeatheryClient('form-b');
+
+    await publicClient.fetchCacheForm();
+
+    expect(mockedApiFetch).toHaveBeenCalledTimes(1);
+    expect(mockedApiFetch.mock.calls[0][1]).toContain(`${CDN_URL}panel/v20/`);
+    expect(
+      mockedApiFetch.mock.calls[0][2]?.headers?.[
+        'X-Feathery-Embed-Auth-Secret'
+      ]
+    ).toBeUndefined();
   });
 });

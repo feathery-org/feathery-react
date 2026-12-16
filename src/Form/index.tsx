@@ -87,10 +87,11 @@ import {
   adoptLinkRedemption,
   FieldValues,
   fieldValues,
+  clearFormAuthSecret,
   fileRetryStatus,
   initInfo,
   initState,
-  setFormEmbedSecret,
+  setFormAuthSecret,
   updateUserId
 } from '../utils/init';
 import { isEmptyArray, justInsert, justRemove, toList } from '../utils/array';
@@ -374,8 +375,8 @@ export interface Props {
   _draft?: boolean;
   readOnly?: boolean;
   hashNavigation?: boolean;
-  // Per-form embed secret for rendering login-protected forms in trusted embeds.
-  embedSecret?: string;
+  // Per-form embed auth secret for rendering login-protected forms in trusted embeds.
+  auth_secret?: string;
   // Registers feathery_get_step/fill_step/next_step on document.modelContext
   // when present
   enableFormTools?: boolean;
@@ -490,12 +491,19 @@ function Form({
   children,
   readOnly = false,
   hashNavigation,
-  embedSecret,
+  auth_secret,
   enableFormTools = false
 }: InternalProps & Props) {
   const [formName, setFormName] = useState('');
   const [formId, setFormId] = useState(formIdProp);
-  if (embedSecret) setFormEmbedSecret(formId, embedSecret);
+  useEffect(() => {
+    const trimmed = auth_secret?.trim() ?? '';
+    if (!trimmed) return;
+    setFormAuthSecret(formId, trimmed);
+    return () => {
+      clearFormAuthSecret(formId, trimmed);
+    };
+  }, [formId, auth_secret]);
   const clientRef = useRef<any>(undefined);
   const client = clientRef.current;
   const navigate = useNavigate();
@@ -2135,7 +2143,7 @@ function Form({
       .then(({ steps, form_name: formNameResult, ...res }: any) => {
         setFormName(formNameResult);
         if (res.new_form_id) {
-          if (embedSecret) setFormEmbedSecret(res.new_form_id, embedSecret);
+          if (auth_secret) setFormAuthSecret(res.new_form_id, auth_secret);
           setFormId(res.new_form_id);
         }
         steps = steps.reduce((result: any, step: any) => {

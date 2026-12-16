@@ -37,21 +37,25 @@ const isLinkGatedRequest = (url: any): url is string => {
 const COLLABORATOR_HEADER = 'X-Feathery-Collaborator';
 // Review mode reopens a completed role; the backend refuses its writes without it
 const COLLABORATOR_REVIEW_HEADER = 'X-Feathery-Collaborator-Review';
-// Per-form embed secret for trusted embeds of login-protected forms
-const EMBED_SECRET_HEADER = 'X-Feathery-Embed-Secret';
+// Per-form embed auth secret for trusted embeds of login-protected forms
+const EMBED_AUTH_SECRET_HEADER = 'X-Feathery-Embed-Auth-Secret';
 
 const extractFormKeyFromUrl = (url: string): string | undefined => {
   try {
-    return new URL(url).searchParams.get('form_key') || undefined;
+    const params = new URL(url).searchParams;
+    return params.get('form_key') || params.get('panel_key') || undefined;
   } catch (e) {
     return undefined;
   }
 };
 
-export const resolveEmbedSecret = (formKey?: string): string => {
-  const formSecrets = initState.formEmbedSecrets;
-  if (formKey && formSecrets?.[formKey]) return formSecrets[formKey];
-  if (initState.embedSecret) return initState.embedSecret;
+export const resolveAuthSecret = (formKey?: string): string => {
+  const formSecrets = initState.formAuthSecrets;
+  if (formKey) {
+    if (formSecrets?.[formKey]) return formSecrets[formKey];
+    return initState.auth_secret || '';
+  }
+  if (initState.auth_secret) return initState.auth_secret;
   if (formSecrets) {
     const registered = Object.values(formSecrets);
     if (registered.length === 1) return registered[0];
@@ -88,8 +92,8 @@ export const linkHeadersForUrl = (
     headers[COLLABORATOR_HEADER] = initState.collaboratorId;
   if (initState.collaboratorReview) headers[COLLABORATOR_REVIEW_HEADER] = '1';
 
-  const embedSecret = resolveEmbedSecret(formKey ?? extractFormKeyFromUrl(url));
-  if (embedSecret) headers[EMBED_SECRET_HEADER] = embedSecret;
+  const authSecret = resolveAuthSecret(formKey ?? extractFormKeyFromUrl(url));
+  if (authSecret) headers[EMBED_AUTH_SECRET_HEADER] = authSecret;
 
   return Object.keys(headers).length ? headers : undefined;
 };
