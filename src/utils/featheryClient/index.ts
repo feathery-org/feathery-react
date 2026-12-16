@@ -82,7 +82,7 @@ import {
   setRequestHeaderProvider,
   URL_ENUM
 } from '@feathery/client-utils';
-import { linkHeadersForUrl } from '../accessLinkRequest';
+import { linkHeadersForUrl, resolveEmbedSecret } from '../accessLinkRequest';
 import {
   FEATHERY_INTERACTION_EVENT,
   isInteractionDetected,
@@ -710,7 +710,10 @@ export default class FeatheryClient extends IntegrationClient {
       draft: this.draft,
       theme
     });
-    const baseURL = this.bypassCDN ? API_URL : CDN_URL;
+    // Embed secrets travel in X-Feathery-Embed-Secret; route directly to the
+    // API origin so the CDN neither strips the header nor caches auth responses.
+    const hasEmbedSecret = Boolean(resolveEmbedSecret(this.formKey));
+    const baseURL = this.bypassCDN || hasEmbedSecret ? API_URL : CDN_URL;
     const url = `${baseURL}panel/v20/?${params}`;
     const options: Record<string, any> = {
       importance: 'high',

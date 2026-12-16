@@ -90,6 +90,7 @@ import {
   fileRetryStatus,
   initInfo,
   initState,
+  setFormEmbedSecret,
   updateUserId
 } from '../utils/init';
 import { isEmptyArray, justInsert, justRemove, toList } from '../utils/array';
@@ -373,6 +374,8 @@ export interface Props {
   _draft?: boolean;
   readOnly?: boolean;
   hashNavigation?: boolean;
+  // Per-form embed secret for rendering login-protected forms in trusted embeds.
+  embedSecret?: string;
   // Registers feathery_get_step/fill_step/next_step on document.modelContext
   // when present
   enableFormTools?: boolean;
@@ -487,10 +490,12 @@ function Form({
   children,
   readOnly = false,
   hashNavigation,
+  embedSecret,
   enableFormTools = false
 }: InternalProps & Props) {
   const [formName, setFormName] = useState('');
   const [formId, setFormId] = useState(formIdProp);
+  if (embedSecret) setFormEmbedSecret(formId, embedSecret);
   const clientRef = useRef<any>(undefined);
   const client = clientRef.current;
   const navigate = useNavigate();
@@ -2130,6 +2135,7 @@ function Form({
       .then(({ steps, form_name: formNameResult, ...res }: any) => {
         setFormName(formNameResult);
         if (res.new_form_id) {
+          if (embedSecret) setFormEmbedSecret(res.new_form_id, embedSecret);
           setFormId(res.new_form_id);
         }
         steps = steps.reduce((result: any, step: any) => {

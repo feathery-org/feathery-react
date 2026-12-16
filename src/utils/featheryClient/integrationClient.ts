@@ -292,7 +292,7 @@ export default class IntegrationClient {
     if (initState.authenticationError) {
       return Promise.resolve(undefined);
     }
-    const requestOptions = withLinkRequestHeaders(url, options);
+    const requestOptions = withLinkRequestHeaders(url, options, this.formKey);
     return apiFetch(sdkKey, url, requestOptions, parseResponse).catch((e) => {
       if (e instanceof FormConflictError) {
         handleFormConflict();

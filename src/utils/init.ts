@@ -66,6 +66,8 @@ type InitOptions = {
   // Token from a one-time or expiring access link. Read from the `_lt` URL
   // param when not passed.
   linkToken?: string;
+  // Per-form embed secret for rendering login-protected forms in trusted embeds.
+  embedSecret?: string;
   // Content-Security-Policy nonce of the host page. Added to every script and
   // style tag the SDK injects, including those inside custom component
   // iframes, so forms render under a strict CSP without 'unsafe-inline'.
@@ -95,6 +97,7 @@ type InitState = {
   // until the link's Continue screen is confirmed, and for expiring links,
   // which are not single use and so never need redeeming.
   linkSecret: string;
+  formEmbedSecrets: Record<string, string>;
   // Step keys the user has completed (i.e. submitted), loaded lazily when a
   // stepper renders and updated as the user advances. Used to render stepper
   // completion so a step skipped over (navigated past without submitting)
@@ -127,6 +130,8 @@ const initState: InitState = {
   overrideUserId: false,
   linkToken: '',
   linkSecret: '',
+  embedSecret: '',
+  formEmbedSecrets: {},
   language: '',
   formSchemas: {},
   formSessions: {},
@@ -191,6 +196,7 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
   if (options.theme) initState.theme = options.theme;
   if (options.collaboratorId) initState.collaboratorId = options.collaboratorId;
   if (options.linkToken) initState.linkToken = options.linkToken;
+  if (options.embedSecret) initState.embedSecret = options.embedSecret.trim();
   if (options.collaboratorReview)
     initState.collaboratorReview = options.collaboratorReview;
   if (options.cspNonce) setCspNonce(options.cspNonce);
@@ -542,6 +548,28 @@ function logFeatheryBadge() {
   );
 }
 
+function setFormEmbedSecret(formId: string, secret?: string) {
+  if (!formId) return;
+  const trimmed = secret?.trim() ?? '';
+  if (trimmed) {
+    initState.formEmbedSecrets[formId] = trimmed;
+  } else {
+    delete initState.formEmbedSecrets[formId];
+  }
+}
+
+function getEmbedSecretForForm(formId?: string): string {
+  if (formId && initState.formEmbedSecrets[formId]) {
+    return initState.formEmbedSecrets[formId];
+  }
+  if (initState.embedSecret) return initState.embedSecret;
+  // Single-form embeds that pass embedSecret only to renderAt/<Form> still need
+  // the header on client-utils requests that don't name a form in their URL.
+  const registered = Object.values(initState.formEmbedSecrets);
+  if (registered.length === 1) return registered[0];
+  return '';
+}
+
 export {
   init,
   initInfo,
@@ -556,6 +584,8 @@ export {
   markStepCompleted,
   loadCompletedSteps,
   adoptLinkRedemption,
+  setFormEmbedSecret,
+  getEmbedSecretForForm,
   initState,
   initFormsPromise,
   fieldValues,

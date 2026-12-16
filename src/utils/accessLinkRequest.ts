@@ -37,6 +37,27 @@ const isLinkGatedRequest = (url: any): url is string => {
 const COLLABORATOR_HEADER = 'X-Feathery-Collaborator';
 // Review mode reopens a completed role; the backend refuses its writes without it
 const COLLABORATOR_REVIEW_HEADER = 'X-Feathery-Collaborator-Review';
+// Per-form embed secret for trusted embeds of login-protected forms
+const EMBED_SECRET_HEADER = 'X-Feathery-Embed-Secret';
+
+const extractFormKeyFromUrl = (url: string): string | undefined => {
+  try {
+    return new URL(url).searchParams.get('form_key') || undefined;
+  } catch (e) {
+    return undefined;
+  }
+};
+
+export const resolveEmbedSecret = (formKey?: string): string => {
+  const formSecrets = initState.formEmbedSecrets;
+  if (formKey && formSecrets?.[formKey]) return formSecrets[formKey];
+  if (initState.embedSecret) return initState.embedSecret;
+  if (formSecrets) {
+    const registered = Object.values(formSecrets);
+    if (registered.length === 1) return registered[0];
+  }
+  return '';
+};
 
 /**
  * The credentials a request to `url` should carry so the backend can resolve a
@@ -55,7 +76,8 @@ const COLLABORATOR_REVIEW_HEADER = 'X-Feathery-Collaborator-Review';
  * collaborator id, so every request after that has to send what it learned.
  */
 export const linkHeadersForUrl = (
-  url: any
+  url: any,
+  formKey?: string
 ): Record<string, string> | undefined => {
   if (!isLinkGatedRequest(url)) return undefined;
 
@@ -65,6 +87,9 @@ export const linkHeadersForUrl = (
   if (initState.collaboratorId)
     headers[COLLABORATOR_HEADER] = initState.collaboratorId;
   if (initState.collaboratorReview) headers[COLLABORATOR_REVIEW_HEADER] = '1';
+
+  const embedSecret = resolveEmbedSecret(formKey ?? extractFormKeyFromUrl(url));
+  if (embedSecret) headers[EMBED_SECRET_HEADER] = embedSecret;
 
   return Object.keys(headers).length ? headers : undefined;
 };
@@ -80,8 +105,12 @@ export const linkHeadersForUrl = (
  * client through integrationClient leaves `FeatheryClient extends
  * IntegrationClient` holding a half-built class.
  */
-export const withLinkRequestHeaders = (url: any, options: any) => {
-  const linkHeaders = linkHeadersForUrl(url);
+export const withLinkRequestHeaders = (
+  url: any,
+  options: any,
+  formKey?: string
+) => {
+  const linkHeaders = linkHeadersForUrl(url, formKey);
   if (!linkHeaders) return options;
 
   // `fetch` takes a Headers instance as readily as a plain object, and the
