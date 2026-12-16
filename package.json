@@ -38,7 +38,7 @@
     "stats": "npx webpack --mode production --config webpack.umd.js --profile --json > stats.json",
     "prepublishOnly": "yarn build",
     "test": "jest",
-    "test:ci": "jest --silent --maxWorkers=100% --ci",
+    "test:ci": "jest --silent --ci",
     "test:headless": "jest -c jest.headless.config.js",
     "test:pptx-fonts": "jest -c jest.pptx-fonts.config.js",
     "test:debug": "npm-run-all -p test:watch jest-preview",
