@@ -93,6 +93,8 @@ type DataHubAction = (options: {
   operation: 'get' | 'create' | 'update' | 'delete' | 'verify' | 'unverify';
   entryId?: string;
   data?: Record<string, any>;
+  // Link changes by relation field key: a list replaces, add/remove changes.
+  relations?: Record<string, string[] | { add: string[]; remove: string[] }>;
   fields?: string[];
   where?: HubWhereCondition[];
   verification?: HubVerification;
@@ -175,6 +177,14 @@ type UseHubTableSourceReturn = {
   // Storage keys of columns the form user cannot write: the status column and
   // any hub field the builder marked read-only.
   readOnlyKeys: Set<string>;
+  // Storage keys the form's host cannot write: the status column and builder
+  // read-only fields.
+  hostReadOnlyKeys: Set<string>;
+  // By storage key, each relation column's target hub and side.
+  relationFields: Record<string, { hubId: string; many: boolean }>;
+  // Records the targets a host write chose for one relation cell and returns
+  // the text the cell shows.
+  stageLinks: (rowIndex: number, fieldKey: string, links: HubLink[]) => string;
 };
 
 const syntheticKey = (tableId: string, hubFieldKey: string) =>
@@ -334,31 +344,63 @@ export function useHubTableSource({
   }, [resolvedColumns, tableId, statusKey]);
 
   // Relation links are written apart from `data`, which the grid can't do.
-  const relationKeys = useMemo(
+  const relationSchemaFields = useMemo(
     () =>
-      new Set(
-        (schemaFields ?? [])
-          .filter((field) => field.type === HUB_RELATION_TYPE)
-          .map((field) => field.key)
-      ),
+      (schemaFields ?? []).filter((field) => field.type === HUB_RELATION_TYPE),
     [schemaFields]
   );
+  const relationKeys = useMemo(
+    () => new Set(relationSchemaFields.map((field) => field.key)),
+    [relationSchemaFields]
+  );
+  const manyRelationKeys = useMemo(
+    () =>
+      new Set(
+        relationSchemaFields
+          .filter((field) => field.relation_many)
+          .map((field) => field.key)
+      ),
+    [relationSchemaFields]
+  );
+  // Each relation column's target hub and side, by the column's storage key.
+  const relationFields = useMemo(() => {
+    const byStorageKey: Record<string, { hubId: string; many: boolean }> = {};
+    relationSchemaFields.forEach((field) => {
+      if (!field.relation_target_hub) return;
+      byStorageKey[syntheticKey(tableId, field.key)] = {
+        hubId: field.relation_target_hub,
+        many: !!field.relation_many
+      };
+    });
+    return byStorageKey;
+  }, [relationSchemaFields, tableId]);
 
-  // Read-only columns are a builder setting (the Hub has no such flag), plus
-  // the status column, which reports a state rather than storing a value.
-  const readOnlyKeys = useMemo(() => {
+  // What the form's host cannot write: read-only is a builder setting (the Hub
+  // has no such flag), plus the status column, which reports a state.
+  const hostReadOnlyKeys = useMemo(() => {
     const readonly = new Set(readonlyHubFields ?? []);
     return new Set(
       hubColumns
         .filter(
           (col) =>
             col.hub_field_id === STATUS_HUB_FIELD_ID ||
-            relationKeys.has(col.hub_field_key ?? '') ||
             (col.hub_field_id ? readonly.has(col.hub_field_id) : false)
         )
         .map((col) => col.field_key)
     );
-  }, [hubColumns, readonlyHubFields, relationKeys]);
+  }, [hubColumns, readonlyHubFields]);
+  // The person's grid also cannot edit a relation cell: it has no way to pick
+  // the records to link.
+  const readOnlyKeys = useMemo(
+    () =>
+      new Set([
+        ...hostReadOnlyKeys,
+        ...hubColumns
+          .filter((col) => relationKeys.has(col.hub_field_key ?? ''))
+          .map((col) => col.field_key)
+      ]),
+    [hostReadOnlyKeys, hubColumns, relationKeys]
+  );
 
   const [rows, setRows] = useState<HubRow[]>([]);
   const [loading, setLoading] = useState(false);
@@ -751,6 +793,25 @@ export function useHubTableSource({
     [hubId, client, updateRow, schemaFields]
   );
 
+  // The targets a host write chose for a relation cell, by row then hub field
+  // key. The grid carries only the text the cell shows, so the write that
+  // follows reads its targets here.
+  const stagedLinks = useRef(new Map<string, Record<string, HubLink[]>>());
+  const stageLinks = useCallback(
+    (rowIndex: number, fieldKey: string, links: HubLink[]): string => {
+      const hubFieldKey = syntheticToHubKey[fieldKey];
+      const row = rowsRef.current[rowIndex];
+      if (hubFieldKey && row) {
+        stagedLinks.current.set(row.localId, {
+          ...stagedLinks.current.get(row.localId),
+          [hubFieldKey]: links
+        });
+      }
+      return linkLabels(links);
+    },
+    [syntheticToHubKey]
+  );
+
   /**
    * Commit any number of cells. Writes are grouped by row so a pasted or
    * drag-filled block costs one request per touched row instead of one per
@@ -763,11 +824,31 @@ export function useHubTableSource({
       // Row index -> the hub-field changes destined for that row.
       const changesByLocalId = new Map<string, Record<string, any>>();
       const previousByLocalId = new Map<string, Record<string, any>>();
+      // Row -> the relation targets destined for it, and the links it had.
+      const linksByLocalId = new Map<string, Record<string, HubLink[]>>();
+      const previousLinksByLocalId = new Map<
+        string,
+        Record<string, HubLink[]>
+      >();
 
       writes.forEach(({ fieldKey, rowIndex, value }) => {
         const hubFieldKey = syntheticToHubKey[fieldKey];
         const target = rowsRef.current[rowIndex];
-        if (!hubFieldKey || !target || relationKeys.has(hubFieldKey)) return;
+        if (!hubFieldKey || !target) return;
+        if (relationKeys.has(hubFieldKey)) {
+          // Only a host write stages targets, and they count only while the
+          // cell still shows them: an undo puts the old text back.
+          const staged = stagedLinks.current.get(target.localId)?.[hubFieldKey];
+          if (!staged || linkLabels(staged) !== value) return;
+          linksByLocalId.set(target.localId, {
+            ...linksByLocalId.get(target.localId),
+            [hubFieldKey]: staged
+          });
+          if (!previousLinksByLocalId.has(target.localId)) {
+            previousLinksByLocalId.set(target.localId, target.links ?? {});
+          }
+          return;
+        }
 
         const changes = changesByLocalId.get(target.localId) ?? {};
         changes[hubFieldKey] = value;
@@ -782,24 +863,36 @@ export function useHubTableSource({
         previousByLocalId.set(target.localId, previous);
       });
 
-      if (!changesByLocalId.size) return;
+      if (!changesByLocalId.size && !linksByLocalId.size) return;
 
       // One commit for the whole batch, so a large paste is a single render.
       commitRows(
         rowsRef.current.map((row) => {
           const changes = changesByLocalId.get(row.localId);
-          if (!changes) return row;
+          const links = linksByLocalId.get(row.localId);
+          if (!changes && !links) return row;
           return {
             ...row,
             data: { ...row.data, ...changes },
+            links: { ...row.links, ...links },
+            relationLabels: {
+              ...row.relationLabels,
+              ...Object.fromEntries(
+                Object.entries(links ?? {}).map(([key, targets]) => [
+                  key,
+                  linkLabels(targets)
+                ])
+              )
+            },
             errors: Object.fromEntries(
               Object.entries(row.errors ?? {}).filter(
                 ([key, error]) =>
-                  !(key in changes) &&
+                  !(key in (changes ?? {})) &&
+                  !(key in (links ?? {})) &&
                   !isChangedConstraintError(
                     error.constraint,
                     cellRules,
-                    (fieldKey) => syntheticToHubKey[fieldKey] in changes
+                    (fieldKey) => syntheticToHubKey[fieldKey] in (changes ?? {})
                   )
               )
             )
@@ -808,12 +901,34 @@ export function useHubTableSource({
       );
       setErrors([]);
 
-      changesByLocalId.forEach((changes, localId) => {
+      const touched = new Set([
+        ...changesByLocalId.keys(),
+        ...linksByLocalId.keys()
+      ]);
+      touched.forEach((localId) => {
+        const changes = changesByLocalId.get(localId) ?? {};
+        const links = linksByLocalId.get(localId);
+        const loadedLinks = previousLinksByLocalId.get(localId) ?? {};
         enqueue(async () => {
           if (!hubId || !client?.dataHubAction) return;
           const row = rowsRef.current.find((r) => r.localId === localId);
           if (!row) return;
-          const changedKeys = Object.keys(changes);
+          const changedKeys = [
+            ...Object.keys(changes),
+            ...Object.keys(links ?? {})
+          ];
+          const dataKeys = Object.keys(changes);
+          // A single side takes its one record; a many side changes by what is
+          // added and removed, so links the Hub did not list are kept.
+          const relationChange = (key: string, targets: HubLink[]) => {
+            const ids = targets.map((target) => target.id);
+            if (!manyRelationKeys.has(key)) return ids;
+            const before = (loadedLinks[key] ?? []).map((link) => link.id);
+            return {
+              add: ids.filter((id) => !before.includes(id)),
+              remove: before.filter((id) => !ids.includes(id))
+            };
+          };
           try {
             if (row.entryId) {
               const result = await client.dataHubAction({
@@ -824,8 +939,18 @@ export function useHubTableSource({
                 ...(hubVerified(row) ? {} : { verification: 'unverified' }),
                 where: [{ entryId: row.entryId }],
                 data: Object.fromEntries(
-                  changedKeys.map((key) => [key, row.data[key]])
-                )
+                  dataKeys.map((key) => [key, row.data[key]])
+                ),
+                ...(links
+                  ? {
+                      relations: Object.fromEntries(
+                        Object.entries(links).map(([key, targets]) => [
+                          key,
+                          relationChange(key, targets)
+                        ])
+                      )
+                    }
+                  : {})
               });
               // The Hub answers 200 with a count, so a row that matched
               // nothing — deleted or verified elsewhere since it was loaded —
@@ -861,13 +986,24 @@ export function useHubTableSource({
             // fields).
             // A single row with `verification: unverified` is appended to
             // the staged set (the list form would replace it).
+            // A new record takes its links as plain lists, with its data.
             const created:
               | (HubEntry & { error?: string; constraint?: unknown })
               | null = await client.dataHubAction({
               hubId,
               operation: 'create',
               ...(row.verified ? {} : { verification: 'unverified' }),
-              data: row.data
+              data: row.data,
+              ...(links
+                ? {
+                    relations: Object.fromEntries(
+                      Object.entries(links).map(([key, targets]) => [
+                        key,
+                        targets.map((target) => target.id)
+                      ])
+                    )
+                  }
+                : {})
             });
             if (!created?.id) {
               throw new Error('Data Hub did not return a row ID');
@@ -907,6 +1043,20 @@ export function useHubTableSource({
               // A failed create keeps the typed values so the user can fix and
               // retry; a failed update has stored values to fall back to.
               data: r.entryId ? { ...r.data, ...previous } : r.data,
+              ...(links && r.entryId
+                ? {
+                    links: { ...r.links, ...loadedLinks },
+                    relationLabels: {
+                      ...r.relationLabels,
+                      ...Object.fromEntries(
+                        Object.keys(links).map((key) => [
+                          key,
+                          linkLabels(loadedLinks[key] ?? [])
+                        ])
+                      )
+                    }
+                  }
+                : {}),
               errors: {
                 ...r.errors,
                 ...Object.fromEntries(
@@ -915,6 +1065,9 @@ export function useHubTableSource({
               }
             }));
             setErrors(messages);
+          } finally {
+            // The write has run, so its targets are no longer waiting.
+            if (links) stagedLinks.current.delete(localId);
           }
         });
       });
@@ -931,7 +1084,8 @@ export function useHubTableSource({
       autoVerify,
       autoVerifyRow,
       hubVerified,
-      relationKeys
+      relationKeys,
+      manyRelationKeys
     ]
   );
 
@@ -991,6 +1145,8 @@ export function useHubTableSource({
   // should take back, it also holds off every background refetch (see
   // `refetch`), so leaving one behind would keep the table stale for good.
   const discardNewRows = useCallback(() => {
+    // Targets staged for cells whose edits are being thrown away.
+    stagedLinks.current.clear();
     const kept = rowsRef.current.filter((row) => row.entryId != null);
     if (kept.length !== rowsRef.current.length) commitRows(kept);
   }, [commitRows]);
@@ -1104,7 +1260,10 @@ export function useHubTableSource({
     discardNewRows,
     canUnverify,
     handleUnverifyRows,
-    readOnlyKeys
+    readOnlyKeys,
+    hostReadOnlyKeys,
+    relationFields,
+    stageLinks
   };
 }
 
@@ -1149,6 +1308,10 @@ function entryLinks(
     Object.entries(relations).map(([key, { items }]) => [key, items])
   );
 }
+
+/** The text a relation cell shows for its links: a hidden target's id stands in for its label. */
+const linkLabels = (links: HubLink[]): string =>
+  links.map((link) => link.label ?? link.id).join(', ');
 
 /** Each relation's linked entry labels as one display string. */
 function relationLabels(
