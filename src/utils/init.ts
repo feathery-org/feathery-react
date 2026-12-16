@@ -66,6 +66,11 @@ type InitOptions = {
   // Token from a one-time or expiring access link. Read from the `_lt` URL
   // param when not passed.
   linkToken?: string;
+  // Per-form secret for rendering login-protected forms in trusted embeds.
+  // Note: until @feathery/client-utils forwards request options to its header
+  // provider, mount at most one secured form per page when using body-keyed
+  // client-utils actions (connectors, AI extraction, invites, document generation).
+  secret?: string;
   // Content-Security-Policy nonce of the host page. Added to every script and
   // style tag the SDK injects, including those inside custom component
   // iframes, so forms render under a strict CSP without 'unsafe-inline'.
@@ -95,6 +100,7 @@ type InitState = {
   // until the link's Continue screen is confirmed, and for expiring links,
   // which are not single use and so never need redeeming.
   linkSecret: string;
+  formSecrets: Record<string, string>;
   // Step keys the user has completed (i.e. submitted), loaded lazily when a
   // stepper renders and updated as the user advances. Used to render stepper
   // completion so a step skipped over (navigated past without submitting)
@@ -127,6 +133,8 @@ const initState: InitState = {
   overrideUserId: false,
   linkToken: '',
   linkSecret: '',
+  secret: '',
+  formSecrets: {},
   language: '',
   formSchemas: {},
   formSessions: {},
@@ -191,6 +199,7 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
   if (options.theme) initState.theme = options.theme;
   if (options.collaboratorId) initState.collaboratorId = options.collaboratorId;
   if (options.linkToken) initState.linkToken = options.linkToken;
+  if (options.secret) initState.secret = options.secret.trim();
   if (options.collaboratorReview)
     initState.collaboratorReview = options.collaboratorReview;
   if (options.cspNonce) setCspNonce(options.cspNonce);
@@ -252,10 +261,13 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
 function _fetchFormData(formIds: string[]) {
   formIds.forEach((key) => {
     const formClient = new FeatheryClient(key);
-    formClient.fetchCacheForm().then((stepsResponse: any) => {
-      initState.formSchemas[key] = stepsResponse;
-      registerTextVariableFields(stepsResponse);
-    });
+    formClient
+      .fetchCacheForm(undefined, { suppressAuthError: true })
+      .then((stepsResponse: any) => {
+        if (!stepsResponse?.steps) return;
+        initState.formSchemas[key] = stepsResponse;
+        registerTextVariableFields(stepsResponse);
+      });
   });
 }
 
@@ -542,6 +554,81 @@ function logFeatheryBadge() {
   );
 }
 
+// Tracks concurrent mounts per formId so unmounting one instance doesn't wipe
+// the secret still needed by another mounted instance of the same form.
+// Passing a per-mount `owner` symbol makes repeated registrations from the same
+// instance (e.g., eager registration on A/B `new_form_id` followed by effect)
+// idempotent so unmount never leaves a leaked entry behind.
+type FormSecretEntry = { secret: string; owner?: symbol };
+const formSecretRefs = new Map<string, FormSecretEntry[]>();
+
+function setFormSecret(formId: string, secret?: string, owner?: symbol) {
+  if (!formId) return;
+  const trimmed = secret?.trim() ?? '';
+  if (trimmed) {
+    const stack = formSecretRefs.get(formId) ?? [];
+    if (owner) {
+      const existingIdx = stack.findIndex((entry) => entry.owner === owner);
+      if (existingIdx !== -1) stack.splice(existingIdx, 1);
+    }
+    stack.push({ secret: trimmed, owner });
+    formSecretRefs.set(formId, stack);
+    initState.formSecrets[formId] = trimmed;
+  } else if (owner) {
+    clearFormSecret(formId, undefined, owner);
+  } else {
+    formSecretRefs.delete(formId);
+    delete initState.formSecrets[formId];
+  }
+}
+
+function clearFormSecret(formId: string, secret?: string, owner?: symbol) {
+  if (!formId) return;
+  const trimmed = secret?.trim() ?? '';
+  if (!trimmed && !owner) {
+    formSecretRefs.delete(formId);
+    delete initState.formSecrets[formId];
+    return;
+  }
+  const stack = formSecretRefs.get(formId);
+  if (stack) {
+    let idx = -1;
+    if (owner) {
+      idx = stack.findIndex((entry) => entry.owner === owner);
+    } else {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].secret === trimmed) {
+          idx = i;
+          break;
+        }
+      }
+    }
+    if (idx !== -1) stack.splice(idx, 1);
+    if (stack.length > 0) {
+      initState.formSecrets[formId] = stack[stack.length - 1].secret;
+      return;
+    }
+    formSecretRefs.delete(formId);
+  }
+  if (owner || initState.formSecrets[formId] === trimmed) {
+    delete initState.formSecrets[formId];
+  }
+}
+
+function clearOwnerFormSecrets(owner: symbol) {
+  for (const [formId, stack] of Array.from(formSecretRefs.entries())) {
+    const remaining = stack.filter((entry) => entry.owner !== owner);
+    if (remaining.length === stack.length) continue;
+    if (remaining.length > 0) {
+      formSecretRefs.set(formId, remaining);
+      initState.formSecrets[formId] = remaining[remaining.length - 1].secret;
+    } else {
+      formSecretRefs.delete(formId);
+      delete initState.formSecrets[formId];
+    }
+  }
+}
+
 export {
   init,
   initInfo,
@@ -556,6 +643,9 @@ export {
   markStepCompleted,
   loadCompletedSteps,
   adoptLinkRedemption,
+  setFormSecret,
+  clearFormSecret,
+  clearOwnerFormSecrets,
   initState,
   initFormsPromise,
   fieldValues,

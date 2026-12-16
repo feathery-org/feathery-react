@@ -1092,7 +1092,10 @@ export class OfflineRequestHandler {
         // before _fetch attached the header, and a replay can outlive the
         // page that queued them. The link this device holds now is the
         // one the submission is open under, so it wins over the snapshot.
-        response = await fetch(url, withLinkRequestHeaders(url, fetchOptions));
+        response = await fetch(
+          url,
+          withLinkRequestHeaders(url, fetchOptions, this.formKey)
+        );
         await checkResponseSuccess(response);
       } catch (error: any) {
         if (error instanceof FormConflictError) {
