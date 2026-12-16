@@ -32,6 +32,8 @@ function formContext(overrides: Record<string, unknown> = {}) {
     getTableRows: jest.fn(() => ({ ok: true })),
     deleteTableRow: jest.fn(() => ({ ok: true })),
     triggerTableAction: jest.fn(async () => ({ ok: true })),
+    getTablePendingEdits: jest.fn(() => ({ ok: true })),
+    saveTableEdits: jest.fn(async () => ({ ok: true })),
     liveDocument: liveDocument().accessor,
     ...overrides
   } as unknown as FormContext;
@@ -66,6 +68,7 @@ describe('the action map', () => {
       'trigger_table_action',
       'set_table_findings',
       'focus_table_cell',
+      'save_table_edits',
       'document_write',
       'document_resolve'
     ]);
@@ -105,6 +108,8 @@ describe('form actions', () => {
       actionLabel: 'Approve',
       rowIndex: 0
     });
+    await actions.get_table_pending_edits.run({ tableId: 'table-1' });
+    await actions.save_table_edits.run({ tableId: 'table-1' });
 
     expect(context.fillFields).toHaveBeenCalledWith(fields);
     expect(context.clickElement).toHaveBeenCalledWith('button-1', 2);
@@ -116,6 +121,8 @@ describe('form actions', () => {
       { rowIndex: 0 },
       'Approve'
     );
+    expect(context.getTablePendingEdits).toHaveBeenCalledWith('table-1');
+    expect(context.saveTableEdits).toHaveBeenCalledWith('table-1');
   });
 });
 

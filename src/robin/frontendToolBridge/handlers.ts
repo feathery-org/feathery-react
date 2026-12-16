@@ -192,6 +192,12 @@ function createFormToolHandlers({
           query as TableRowTarget & { scope: 'table' | 'row' }
         )
       ),
+    get_table_pending_edits: (payload: Record<string, unknown>) =>
+      withForm((context) =>
+        context.getTablePendingEdits(payload.tableId as string)
+      ),
+    save_table_edits: (payload: Record<string, unknown>) =>
+      withForm((context) => context.saveTableEdits(payload.tableId as string)),
     document_outline: documentHandler('outline'),
     document_read: documentHandler('read'),
     document_find: documentHandler('find'),
@@ -214,6 +220,7 @@ const RENDER_ACTIONS: ReadonlySet<string> = new Set<FormToolActionName>([
   'trigger_table_action',
   'set_table_findings',
   'focus_table_cell',
+  'save_table_edits',
   'document_write',
   'document_resolve'
 ]);

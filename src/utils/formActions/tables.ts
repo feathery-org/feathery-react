@@ -119,6 +119,28 @@ export type TableCellOutcome =
       message: string;
     };
 
+// What a spreadsheet table holds in its save bar
+export type TablePendingEdits = {
+  edits: number;
+  deletions: number;
+  newRows: number;
+  // Errors on validated rows hold the table's own Save back
+  blocked: boolean;
+};
+
+export type TableSaveOutcome =
+  | {
+      ok: true;
+      saved: number;
+      created: Array<{ rowIndex: number; entryId: string }>;
+      rowErrors: Array<{ rowIndex: number; message: string }>;
+    }
+  | {
+      ok: false;
+      reason: 'not_buffered' | 'nothing_to_save' | 'blocked';
+      message: string;
+    };
+
 // Registered by the mounted grid, the only path by which the form's host reads or writes a table
 export type TableHandlers = {
   getLiveState: () => TableLiveState;
@@ -134,6 +156,9 @@ export type TableHandlers = {
   setFindings: (findings: TableFinding[]) => TableFindingOutcome[];
   focusCell: (rowIndex: number, fieldKey?: string) => TableFocusOutcome;
   getIssues: (rowIndex?: number) => TableCellIssue[];
+  // Null when the table writes each edit through and holds nothing to save
+  getPendingEdits: () => TablePendingEdits | null;
+  saveEdits: () => Promise<TableSaveOutcome>;
 };
 
 type TableRejectReason =
@@ -148,7 +173,10 @@ type TableRejectReason =
   | 'action_failed'
   | 'table_not_shown'
   | 'row_hidden'
-  | 'unknown_column';
+  | 'unknown_column'
+  | 'not_buffered'
+  | 'nothing_to_save'
+  | 'blocked';
 
 export type TableActionFailure = {
   ok: false;
@@ -704,4 +732,35 @@ export function getTableIssues(
     total: cells.length,
     groups: [...groups.values()].sort((a, b) => b.count - a.count)
   };
+}
+
+export type GetTablePendingEditsResult =
+  | ({ ok: true } & TablePendingEdits)
+  | TableActionFailure;
+
+const notBuffered = (tableId: string): TableActionFailure => ({
+  ok: false,
+  reason: 'not_buffered',
+  message: `Table '${tableId}' saves each edit as it is made, so it has nothing waiting.`
+});
+
+export function getTablePendingEdits(
+  formUuid: string,
+  tableId: string
+): GetTablePendingEditsResult {
+  const found = findTable(formUuid, tableId);
+  if (!found.ok) return found;
+  const pending = found.handlers.getPendingEdits();
+  return pending ? { ok: true, ...pending } : notBuffered(tableId);
+}
+
+// Saves what the table's save bar holds, as the person's own Save button does
+export async function saveTableEdits(
+  formUuid: string,
+  tableId: string
+): Promise<TableSaveOutcome | TableActionFailure> {
+  const found = findTable(formUuid, tableId);
+  if (!found.ok) return found;
+  markInteraction();
+  return found.handlers.saveEdits();
 }

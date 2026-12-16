@@ -142,6 +142,14 @@ type UseHubTableSourceProps = {
   blockRefetch?: boolean;
 };
 
+// Where a save stands, read before and after one to tell what it came to.
+type HubSaveSnapshot = {
+  // Each row's entry, in row order.
+  rows: Array<{ localId: string; entryId: string | null }>;
+  // Every error the Hub has answered a row's write with so far, oldest first.
+  writeErrors: Array<{ localId: string; message: string }>;
+};
+
 type UseHubTableSourceReturn = {
   hubId?: string;
   hubColumns: Column[];
@@ -185,6 +193,9 @@ type UseHubTableSourceReturn = {
   // Records the targets a host write chose for one relation cell and returns
   // the text the cell shows.
   stageLinks: (rowIndex: number, fieldKey: string, links: HubLink[]) => string;
+  // Resolves once every write queued so far has run.
+  settled: () => Promise<void>;
+  saveSnapshot: () => HubSaveSnapshot;
 };
 
 const syntheticKey = (tableId: string, hubFieldKey: string) =>
@@ -460,6 +471,25 @@ export function useHubTableSource({
         setPending(pendingRef.current);
       });
   }, []);
+  // For a caller that has to report what a save came to.
+  const settled = useCallback(() => queueRef.current, []);
+
+  // Every error the Hub has answered a row's write with, by the row's local
+  // id: a cell write, the validation that follows it, or a delete. The row's
+  // own `errors` cannot tell an error this save drew from one an earlier write
+  // left, and a refused delete leaves none there. An unverify is never part of
+  // a save, so its refusal is not kept.
+  const writeErrors = useRef<HubSaveSnapshot['writeErrors']>([]);
+  const saveSnapshot = useCallback(
+    (): HubSaveSnapshot => ({
+      rows: rowsRef.current.map(({ localId, entryId }) => ({
+        localId,
+        entryId
+      })),
+      writeErrors: [...writeErrors.current]
+    }),
+    []
+  );
 
   // The hub reference and filters the loaded rows reflect, so a change that a
   // write or an unsaved edit held back is caught up once they clear (see the
@@ -783,6 +813,7 @@ export function useHubTableSource({
           // Not the gate turning the row down (a network or server error), so
           // there are no cells to flag; the banner says why it stayed staged.
           const messages = errorMessages(error);
+          writeErrors.current.push({ localId, message: messages[0] });
           setErrors((prev) => [
             ...prev,
             ...messages.filter((message) => !prev.includes(message))
@@ -795,6 +826,10 @@ export function useHubTableSource({
           const key = keyById.get(fieldId);
           if (key && typeof message === 'string') flagged[key] = { message };
         });
+        const flaggedMessage = Object.values(flagged)[0]?.message;
+        if (flaggedMessage) {
+          writeErrors.current.push({ localId, message: flaggedMessage });
+        }
         updateRow(localId, (r) => ({
           ...r,
           errors: { ...r.errors, ...flagged }
@@ -978,6 +1013,7 @@ export function useHubTableSource({
               // it on the cells so the grid can flag them; the row is
               // unverified, so the table treats it as a warning.
               if (result?.error) {
+                writeErrors.current.push({ localId, message: result.error });
                 updateRow(localId, (r) => ({
                   ...r,
                   errors: {
@@ -1033,6 +1069,9 @@ export function useHubTableSource({
             // A staged row is stored even when it breaks a field rule; the
             // Hub reports the rule so the grid can flag it as a warning.
             const createdError = created.error;
+            if (createdError) {
+              writeErrors.current.push({ localId, message: createdError });
+            }
             const createdErrors: HubRow['errors'] = createdError
               ? Object.fromEntries(
                   changedKeys.map((key) => [
@@ -1060,6 +1099,7 @@ export function useHubTableSource({
             const payload = errorPayload(error);
             const constraint = constraintIdentity(payload?.constraint);
             const previous = previousByLocalId.get(localId) ?? {};
+            writeErrors.current.push({ localId, message });
             updateRow(localId, (r) => {
               // The relation cells still showing this write's targets. A cell
               // edited since has its own write queued, which answers for it.
@@ -1223,7 +1263,12 @@ export function useHubTableSource({
           const restored = [...rowsRef.current];
           restored.splice(rowIndex, 0, { ...target, verified });
           commitRows(restored);
-          setErrors(errorMessages(error));
+          const messages = errorMessages(error);
+          writeErrors.current.push({
+            localId: target.localId,
+            message: messages[0]
+          });
+          setErrors(messages);
         }
       });
     },
@@ -1308,7 +1353,9 @@ export function useHubTableSource({
     readOnlyKeys,
     hostReadOnlyKeys,
     relationFields,
-    stageLinks
+    stageLinks,
+    settled,
+    saveSnapshot
   };
 }
 

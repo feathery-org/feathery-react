@@ -4,7 +4,9 @@ import {
   deleteTableRow,
   focusTableCell,
   getTableIssues,
+  getTablePendingEdits,
   getTableRows,
+  saveTableEdits,
   setTableCells,
   setTableFindings,
   TableCellIssue,
@@ -61,6 +63,12 @@ describe('table form actions', () => {
     setFindings: jest.fn(() => []),
     focusCell: jest.fn(() => ({ ok: true as const })),
     getIssues: jest.fn(() => []),
+    getPendingEdits: () => null,
+    saveEdits: jest.fn(async () => ({
+      ok: false as const,
+      reason: 'not_buffered' as const,
+      message: ''
+    })),
     ...over
   });
 
@@ -681,6 +689,55 @@ describe('table form actions', () => {
       expect(
         getTableIssues(formUuid, TABLE, { scope: 'row', rowIndex: 99 })
       ).toMatchObject({ ok: false, reason: 'unknown_row' });
+    });
+  });
+
+  describe('saving a table', () => {
+    const waiting = { edits: 2, deletions: 0, newRows: 1, blocked: false };
+
+    it('reads what the save bar holds and saves it through the grid', async () => {
+      const saveEdits = jest.fn(async () => ({
+        ok: true as const,
+        saved: 2,
+        created: [{ rowIndex: 2, entryId: 'entry3' }],
+        rowErrors: []
+      }));
+      makeState(
+        makeHandlers(liveState(), { getPendingEdits: () => waiting, saveEdits })
+      );
+
+      expect(getTablePendingEdits(formUuid, TABLE)).toEqual({
+        ok: true,
+        ...waiting
+      });
+      await expect(saveTableEdits(formUuid, TABLE)).resolves.toMatchObject({
+        ok: true,
+        saved: 2,
+        created: [{ rowIndex: 2, entryId: 'entry3' }]
+      });
+      expect(markInteraction).toHaveBeenCalledTimes(1);
+    });
+
+    it('says a table that saves each edit has nothing waiting', () => {
+      makeState(makeHandlers());
+      expect(getTablePendingEdits(formUuid, TABLE)).toMatchObject({
+        ok: false,
+        reason: 'not_buffered'
+      });
+    });
+
+    it('saves nothing in a table the person cannot see', async () => {
+      const saveEdits = jest.fn();
+      makeState(makeHandlers(liveState(), { saveEdits }), {
+        visiblePositions: { '0': [false] }
+      });
+
+      await expect(saveTableEdits(formUuid, TABLE)).resolves.toMatchObject({
+        ok: false,
+        reason: 'hidden'
+      });
+      expect(saveEdits).not.toHaveBeenCalled();
+      expect(markInteraction).not.toHaveBeenCalled();
     });
   });
 });

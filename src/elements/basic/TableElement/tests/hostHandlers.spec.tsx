@@ -293,6 +293,40 @@ describe('a field-backed classic table', () => {
     });
   });
 
+  it('has no save of its own, since a classic table writes each edit through', async () => {
+    renderTable();
+    expect(handlers().getPendingEdits()).toBeNull();
+    await expect(handlers().saveEdits()).resolves.toMatchObject({
+      ok: false,
+      reason: 'not_buffered'
+    });
+  });
+
+  it('saves a spreadsheet display’s buffered edits into the form’s fields', async () => {
+    const { updateFieldValues } = renderTable({ display_mode: 'spreadsheet' });
+
+    act(() => {
+      handlers().editCells([{ rowIndex: 1, fieldKey: 'age_key', value: '41' }]);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toEqual({
+        edits: 1,
+        deletions: 0,
+        newRows: 0,
+        blocked: false
+      })
+    );
+    expect(updateFieldValues).not.toHaveBeenCalled();
+
+    let outcome: any;
+    await act(async () => {
+      outcome = await handlers().saveEdits();
+    });
+
+    expect(outcome).toEqual({ ok: true, saved: 1, created: [], rowErrors: [] });
+    expect(updateFieldValues).toHaveBeenCalledWith({ age_key: [30, 41] });
+  });
+
   it('registers nothing in the builder and unregisters on unmount', () => {
     const { unmount } = render(
       <TableElement
@@ -1033,6 +1067,412 @@ describe('a hub spreadsheet table', () => {
     expect(outcomes).toEqual([
       { ok: false, reason: 'read_only', message: expect.any(String) }
     ]);
+  });
+
+  const hubWrites = (hub: jest.Mock) =>
+    hub.mock.calls.filter(([options]: any) => options.operation !== 'get');
+  const refusal = (message: string) =>
+    Promise.reject({ response: { data: { error: message } } });
+  const stagedRows = () =>
+    Promise.resolve([
+      {
+        id: 'entry1',
+        data: { name: 'Alice', email: 'alice@test.com' },
+        verified: false
+      },
+      {
+        id: 'entry2',
+        data: { name: 'Bob', email: 'bob@test.com' },
+        verified: false
+      }
+    ]);
+
+  it('reports what is waiting to be saved', async () => {
+    await renderHubTable();
+    expect(handlers().getPendingEdits()).toEqual({
+      edits: 0,
+      deletions: 0,
+      newRows: 0,
+      blocked: false
+    });
+
+    act(() => {
+      handlers().editCells([
+        { rowIndex: 1, fieldKey: 'email', value: 'b@x.com' }
+      ]);
+      handlers().addRow();
+    });
+
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toEqual({
+        edits: 1,
+        deletions: 0,
+        newRows: 1,
+        blocked: false
+      })
+    );
+  });
+
+  it('saves the buffered edits and reports the row it created', async () => {
+    const dataHubAction = jest.fn(({ operation }: any) =>
+      Promise.resolve(
+        operation === 'get'
+          ? [
+              {
+                id: 'entry1',
+                data: { name: 'Alice', email: 'alice@test.com' }
+              },
+              { id: 'entry2', data: { name: 'Bob', email: 'bob@test.com' } }
+            ]
+          : operation === 'create'
+          ? { id: 'entry3', data: { name: 'Cara' } }
+          : { updated: 1 }
+      )
+    );
+    await renderHubTable({}, { dataHubAction });
+
+    let newRow = -1;
+    act(() => {
+      newRow = handlers().addRow();
+    });
+    act(() => {
+      handlers().editCells([
+        { rowIndex: newRow, fieldKey: 'name', value: 'Cara' },
+        { rowIndex: 1, fieldKey: 'email', value: 'bob@new.com' }
+      ]);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toMatchObject({ edits: 2 })
+    );
+
+    let outcome: any;
+    await act(async () => {
+      outcome = await handlers().saveEdits();
+    });
+
+    expect(outcome).toEqual({
+      ok: true,
+      saved: 2,
+      created: [{ rowIndex: newRow, entryId: 'entry3' }],
+      rowErrors: []
+    });
+    expect(hubWrites(dataHubAction)).toHaveLength(2);
+    expect(handlers().getPendingEdits()).toEqual({
+      edits: 0,
+      deletions: 0,
+      newRows: 0,
+      blocked: false
+    });
+  });
+
+  it('refuses a save with nothing waiting, and reports a row the Hub rejected', async () => {
+    const dataHubAction = jest.fn(({ operation }: any) =>
+      operation === 'get'
+        ? Promise.resolve([
+            { id: 'entry1', data: { name: 'Alice', email: 'a@x.com' } }
+          ])
+        : refusal('Email is taken')
+    );
+    await renderHubTable({}, { dataHubAction });
+
+    let outcome: any;
+    await act(async () => {
+      outcome = await handlers().saveEdits();
+    });
+    expect(outcome).toMatchObject({ ok: false, reason: 'nothing_to_save' });
+
+    act(() => {
+      handlers().editCells([
+        { rowIndex: 0, fieldKey: 'email', value: 'b@x.com' }
+      ]);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 })
+    );
+    await act(async () => {
+      outcome = await handlers().saveEdits();
+    });
+    expect(outcome).toMatchObject({
+      ok: true,
+      rowErrors: [{ rowIndex: 0, message: 'Email is taken' }]
+    });
+  });
+
+  it('holds a save back while a validated row breaks a rule, as the table’s own Save is', async () => {
+    const dataHubAction = jest.fn(({ operation }: any) =>
+      Promise.resolve(
+        operation === 'get'
+          ? [{ id: 'entry1', data: { name: 'Alice', email: 'not a number' } }]
+          : { updated: 1 }
+      )
+    );
+    const getHubSchemas = () =>
+      Promise.resolve({
+        hubs: [
+          {
+            id: 'hub1',
+            fields: [
+              { id: 'hf1', key: 'name', type: 'text' },
+              { id: 'hf2', key: 'email', type: 'number' }
+            ]
+          }
+        ]
+      });
+    await renderHubTable({}, { dataHubAction, getHubSchemas });
+
+    act(() => {
+      handlers().editCells([{ rowIndex: 0, fieldKey: 'name', value: 'Al' }]);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toEqual({
+        edits: 1,
+        deletions: 0,
+        newRows: 0,
+        blocked: true
+      })
+    );
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    let outcome: any;
+    await act(async () => {
+      outcome = await handlers().saveEdits();
+    });
+
+    expect(outcome).toMatchObject({ ok: false, reason: 'blocked' });
+    expect(hubWrites(dataHubAction)).toHaveLength(0);
+    expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 });
+  });
+
+  it('reports only the rows the Hub refused in this save, not an error an earlier save left', async () => {
+    const dataHubAction = jest.fn(({ operation, where }: any) =>
+      operation === 'get'
+        ? stagedRows()
+        : where[0].entryId === 'entry1'
+        ? refusal('Email is taken')
+        : Promise.resolve({ updated: 1 })
+    );
+    await renderHubTable({ hub_verification: 'unverified' }, { dataHubAction });
+
+    act(() => {
+      handlers().editCells([
+        { rowIndex: 0, fieldKey: 'email', value: 'taken@test.com' }
+      ]);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 })
+    );
+    let outcome: any;
+    await act(async () => {
+      outcome = await handlers().saveEdits();
+    });
+    expect(outcome).toMatchObject({
+      rowErrors: [{ rowIndex: 0, message: 'Email is taken' }]
+    });
+    await waitFor(() =>
+      expect(handlers().getIssues(0)).toEqual([
+        expect.objectContaining({
+          fieldKey: 'email',
+          message: 'Email is taken'
+        })
+      ])
+    );
+
+    act(() => {
+      handlers().editCells([
+        { rowIndex: 1, fieldKey: 'name', value: 'Robert' }
+      ]);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toMatchObject({
+        edits: 1,
+        blocked: false
+      })
+    );
+    await act(async () => {
+      outcome = await handlers().saveEdits();
+    });
+
+    expect(outcome).toEqual({ ok: true, saved: 1, created: [], rowErrors: [] });
+  });
+
+  it('reports a row the Hub would not delete, back where the table restored it', async () => {
+    const dataHubAction = jest.fn(({ operation }: any) =>
+      operation === 'get'
+        ? stagedRows()
+        : operation === 'delete'
+        ? refusal('Entry is locked')
+        : Promise.resolve({ updated: 1 })
+    );
+    await renderHubTable({ hub_verification: 'unverified' }, { dataHubAction });
+
+    act(() => {
+      handlers().deleteRow(1);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toEqual({
+        edits: 0,
+        deletions: 1,
+        newRows: 0,
+        blocked: false
+      })
+    );
+    let outcome: any;
+    await act(async () => {
+      outcome = await handlers().saveEdits();
+    });
+
+    expect(outcome).toEqual({
+      ok: true,
+      saved: 1,
+      created: [],
+      rowErrors: [{ rowIndex: 1, message: 'Entry is locked' }]
+    });
+    expect(handlers().getRow(1)).toMatchObject({ name: 'Bob' });
+  });
+
+  it('reports a staged row the Hub stored with a rule error, a new one beside the entry it got', async () => {
+    const dataHubAction = jest.fn(({ operation }: any) =>
+      operation === 'get'
+        ? stagedRows()
+        : Promise.resolve(
+            operation === 'create'
+              ? { id: 'entry3', data: {}, error: 'Name must be unique' }
+              : { updated: 1, error: 'Email looks wrong' }
+          )
+    );
+    await renderHubTable({ hub_verification: 'unverified' }, { dataHubAction });
+
+    let newRow = -1;
+    act(() => {
+      newRow = handlers().addRow();
+    });
+    act(() => {
+      handlers().editCells([
+        { rowIndex: 0, fieldKey: 'email', value: 'alice' },
+        { rowIndex: newRow, fieldKey: 'name', value: 'Alice' }
+      ]);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toMatchObject({ edits: 2 })
+    );
+    let outcome: any;
+    await act(async () => {
+      outcome = await handlers().saveEdits();
+    });
+
+    expect(outcome).toEqual({
+      ok: true,
+      saved: 2,
+      created: [{ rowIndex: newRow, entryId: 'entry3' }],
+      rowErrors: [
+        { rowIndex: 0, message: 'Email looks wrong' },
+        { rowIndex: newRow, message: 'Name must be unique' }
+      ]
+    });
+  });
+
+  it('reports a saved row the Hub then would not validate', async () => {
+    const dataHubAction = jest.fn(({ operation, where }: any) =>
+      operation === 'get'
+        ? stagedRows()
+        : operation !== 'verify'
+        ? Promise.resolve({ updated: 1 })
+        : where[0].entryId === 'entry1'
+        ? Promise.reject({
+            response: {
+              data: { errors: [{ field_errors: { hf2: 'Email is required' } }] }
+            }
+          })
+        : refusal('Validation is unavailable')
+    );
+    const getHubSchemas = () =>
+      Promise.resolve({
+        hubs: [
+          {
+            id: 'hub1',
+            unverified_enabled: true,
+            fields: [
+              { id: 'hf1', key: 'name', type: 'text' },
+              { id: 'hf2', key: 'email', type: 'text' }
+            ]
+          }
+        ]
+      });
+    await renderHubTable(
+      { hub_verification: 'unverified', hub_auto_verify: true },
+      { dataHubAction, getHubSchemas }
+    );
+
+    act(() => {
+      handlers().editCells([
+        { rowIndex: 0, fieldKey: 'name', value: 'Al' },
+        { rowIndex: 1, fieldKey: 'name', value: 'Rob' }
+      ]);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toMatchObject({ edits: 2 })
+    );
+    let outcome: any;
+    await act(async () => {
+      outcome = await handlers().saveEdits();
+    });
+
+    expect(outcome).toEqual({
+      ok: true,
+      saved: 2,
+      created: [],
+      rowErrors: [
+        { rowIndex: 0, message: 'Email is required' },
+        { rowIndex: 1, message: 'Validation is unavailable' }
+      ]
+    });
+  });
+
+  it('answers only once the Hub has answered a relation link saved with the edits', async () => {
+    publishShownRecords(FORM, 'households-table', 'hub-households', [
+      { id: 'h2', label: 'Jones' }
+    ]);
+    const dataHubAction = jest.fn((options: any) =>
+      options.operation === 'get'
+        ? relationRows(options)
+        : refusal('Household is closed')
+    );
+    await renderHubTable({}, { dataHubAction, getHubSchemas: relationSchemas });
+    await waitFor(() =>
+      expect(
+        handlers()
+          .getLiveState()
+          .columns.some((column) => column.fieldKey === 'household')
+      ).toBe(true)
+    );
+
+    act(() => {
+      handlers().editCells([
+        { rowIndex: 0, fieldKey: 'household', value: 'h2' }
+      ]);
+    });
+    await waitFor(() =>
+      expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 })
+    );
+    let outcome: any;
+    await act(async () => {
+      outcome = await handlers().saveEdits();
+    });
+
+    expect(hubWrites(dataHubAction)).toEqual([
+      [
+        expect.objectContaining({
+          operation: 'update',
+          relations: { household: ['h2'] }
+        })
+      ]
+    ]);
+    expect(outcome).toEqual({
+      ok: true,
+      saved: 1,
+      created: [],
+      rowErrors: [{ rowIndex: 0, message: 'Household is closed' }]
+    });
   });
 });
 

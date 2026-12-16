@@ -25,7 +25,9 @@ import type {
   TableFocusOutcome,
   TableHandlers,
   TableLiveState,
-  TableRowRead
+  TablePendingEdits,
+  TableRowRead,
+  TableSaveOutcome
 } from '../../../utils/formActions/tables';
 import { Search } from './Search';
 import { SortHeader, SortIcon } from './Sort';
@@ -47,6 +49,7 @@ import { editorKindFor, parseCellInput } from './spreadsheet/fieldEditors';
 import {
   buildCellIssues,
   CellIssues,
+  countIssues,
   ResolveIssuesContext,
   resolveTableIssues,
   TableIssue,
@@ -770,6 +773,98 @@ function TableElement({
     setPendingAddRows(new Set());
   }, [pendingEdits, handleCellsEdit, handleDeleteRow, bumpRowIdentity]);
 
+  // What disables the bar's Save button: a rule error on a validated row
+  const isSaveBlocked = useMemo(
+    () => countIssues(cellIssues).blocking > 0,
+    [cellIssues]
+  );
+  const getPendingEdits = useCallback(
+    (): TablePendingEdits | null =>
+      buffersEdits
+        ? {
+            edits: pendingEdits.writes.length,
+            deletions: pendingEdits.deletedRows.length,
+            newRows: pendingAddRows.size,
+            blocked: isSaveBlocked
+          }
+        : null,
+    [
+      buffersEdits,
+      pendingEdits.writes,
+      pendingEdits.deletedRows,
+      pendingAddRows,
+      isSaveBlocked
+    ]
+  );
+  // Runs the save the person's button runs, and answers once the Hub has
+  // answered every write it queued
+  const saveEdits = useCallback(async (): Promise<TableSaveOutcome> => {
+    if (!buffersEdits) {
+      return {
+        ok: false,
+        reason: 'not_buffered',
+        message: 'This table saves each edit as it is made.'
+      };
+    }
+    const saved = pendingEdits.count;
+    if (!saved) {
+      return {
+        ok: false,
+        reason: 'nothing_to_save',
+        message: 'This table has no unsaved changes.'
+      };
+    }
+    if (isSaveBlocked) {
+      return {
+        ok: false,
+        reason: 'blocked',
+        message: 'Errors on validated rows must be fixed before saving.'
+      };
+    }
+    if (!isHub) {
+      handleSaveEdits();
+      return { ok: true, saved, created: [], rowErrors: [] };
+    }
+
+    const before = hub.saveSnapshot();
+    handleSaveEdits();
+    await hub.settled();
+    const after = hub.saveSnapshot();
+
+    const entryBefore = new Map(
+      before.rows.map((row) => [row.localId, row.entryId])
+    );
+    // The first error the Hub answered each row with since the save began
+    const errorByLocalId = new Map<string, string>();
+    after.writeErrors
+      .slice(before.writeErrors.length)
+      .forEach(({ localId, message }) => {
+        if (!errorByLocalId.has(localId)) errorByLocalId.set(localId, message);
+      });
+    return {
+      ok: true,
+      saved,
+      // A row with no entry before the save and one after it is new
+      created: after.rows.flatMap((row, rowIndex) =>
+        row.entryId && entryBefore.get(row.localId) === null
+          ? [{ rowIndex, entryId: row.entryId }]
+          : []
+      ),
+      rowErrors: after.rows.flatMap((row, rowIndex) => {
+        const message = errorByLocalId.get(row.localId);
+        return message === undefined ? [] : [{ rowIndex, message }];
+      })
+    };
+  }, [
+    buffersEdits,
+    pendingEdits.count,
+    isSaveBlocked,
+    isHub,
+    handleSaveEdits,
+    hub.saveSnapshot,
+    hub.settled
+  ]);
+
   // Discarding also drops the undo history: its entries describe edits that
   // no longer exist, and undoing one would re-record the pre-edit value as a
   // fresh "unsaved change" over a cell that already shows it.
@@ -1280,7 +1375,9 @@ function TableElement({
       runAction,
       setFindings,
       focusCell,
-      getIssues
+      getIssues,
+      getPendingEdits,
+      saveEdits
     };
     tables.set(tableId, handlers);
     return () => {
@@ -1299,7 +1396,9 @@ function TableElement({
     runAction,
     setFindings,
     focusCell,
-    getIssues
+    getIssues,
+    getPendingEdits,
+    saveEdits
   ]);
 
   const showEmptyState =
