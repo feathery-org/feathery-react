@@ -197,7 +197,12 @@ function createFormToolHandlers({
         context.getTablePendingEdits(payload.tableId as string)
       ),
     save_table_edits: (payload: Record<string, unknown>) =>
-      withForm((context) => context.saveTableEdits(payload.tableId as string)),
+      withForm((context) =>
+        context.saveTableEdits(
+          payload.tableId as string,
+          payload.expectedRevision as string
+        )
+      ),
     get_hub_table_scopes: () =>
       withForm((context) => context.getHubTableScopes()),
     document_outline: documentHandler('outline'),

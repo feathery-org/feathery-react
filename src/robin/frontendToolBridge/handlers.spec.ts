@@ -78,6 +78,22 @@ describe('the action map', () => {
 });
 
 describe('form actions', () => {
+  test('routes mixed cell writes together without exposing an unscoped option search', async () => {
+    const setTableCells = jest.fn(() => ({
+      ok: true,
+      applied: [],
+      rejected: []
+    }));
+    const actions = actionsFor(formContext({ setTableCells }));
+    expect(actions.search_table_relation_options).toBeUndefined();
+    const cells = [
+      { rowIndex: 0, fieldKey: 'name', value: 'Alice' },
+      { rowIndex: 0, fieldKey: 'house', relation: { add: ['house'] } }
+    ];
+    await actions.set_table_cells.run({ tableId: 't', cells });
+    expect(setTableCells).toHaveBeenCalledWith('t', cells);
+  });
+
   test('answers that the form has not loaded before it has', async () => {
     const actions = actionsFor(null);
     await expect(actions.get_form_state.run({})).resolves.toEqual({
@@ -109,7 +125,10 @@ describe('form actions', () => {
       rowIndex: 0
     });
     await actions.get_table_pending_edits.run({ tableId: 'table-1' });
-    await actions.save_table_edits.run({ tableId: 'table-1' });
+    await actions.save_table_edits.run({
+      tableId: 'table-1',
+      expectedRevision: 'rev-1'
+    });
 
     expect(context.fillFields).toHaveBeenCalledWith(fields);
     expect(context.clickElement).toHaveBeenCalledWith('button-1', 2);
@@ -122,7 +141,7 @@ describe('form actions', () => {
       'Approve'
     );
     expect(context.getTablePendingEdits).toHaveBeenCalledWith('table-1');
-    expect(context.saveTableEdits).toHaveBeenCalledWith('table-1');
+    expect(context.saveTableEdits).toHaveBeenCalledWith('table-1', 'rev-1');
   });
 });
 

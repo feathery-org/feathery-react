@@ -74,6 +74,66 @@ describe('useHubTableSource - hub chosen by hidden field', () => {
     );
   });
 
+  test('keeps rendered spreadsheet rows while loading a different scalar hub', async () => {
+    (fieldValues as any).which_hub = 'orgs';
+    const held = deferred<ReturnType<typeof entriesFor>>();
+    const client = {
+      getHubSchemas: async ([ref]: string[]) => schemaFor(ref),
+      dataHubAction: ({ hubId }: { hubId: string }) =>
+        hubId === 'hub-people'
+          ? held.promise
+          : Promise.resolve(entriesFor(hubId))
+    };
+    const table = {
+      ...element,
+      properties: { ...element.properties, display_mode: 'spreadsheet' }
+    };
+    const { result, rerender } = renderHook(() =>
+      useHubTableSource({ element: table, client, enabled: true })
+    );
+    await waitFor(() => expect(result.current.entryIds).toEqual(['e-orgs']));
+    (fieldValues as any).which_hub = 'people';
+    rerender();
+    await waitFor(() => expect(result.current.hubId).toBe('hub-people'));
+    expect(result.current.loading).toBe(true);
+    expect(result.current.entryIds).toEqual(['e-orgs']);
+    await act(async () => held.resolve(entriesFor('hub-people')));
+    expect(result.current.entryIds).toEqual(['e-people']);
+  });
+
+  test('a failed hub switch keeps the old rows locked through retries until the new rows load', async () => {
+    (fieldValues as any).which_hub = 'orgs';
+    const client = {
+      getHubSchemas: async ([ref]: string[]) => schemaFor(ref),
+      dataHubAction: jest
+        .fn()
+        .mockResolvedValueOnce(entriesFor('hub-orgs'))
+        .mockRejectedValueOnce(new Error('Read failed'))
+        .mockRejectedValueOnce(new Error('Still offline'))
+        .mockResolvedValueOnce(entriesFor('hub-people'))
+    };
+    const { result, rerender } = renderHook(() =>
+      useHubTableSource({ element, client, enabled: true })
+    );
+    await waitFor(() => expect(result.current.entryIds).toEqual(['e-orgs']));
+    (fieldValues as any).which_hub = 'people';
+    rerender();
+    await waitFor(() => expect(result.current.errors).toEqual(['Read failed']));
+    expect(result.current).toMatchObject({
+      entryIds: ['e-orgs'],
+      loading: false,
+      rowsStale: true
+    });
+    act(() => result.current.refetch());
+    await waitFor(() =>
+      expect(result.current.errors).toEqual(['Still offline'])
+    );
+    expect(result.current.rowsStale).toBe(true);
+    act(() => result.current.refetch());
+    await waitFor(() => expect(result.current.entryIds).toEqual(['e-people']));
+    expect(result.current.rowsStale).toBe(false);
+  });
+
   test('a hub change held back by pending edits is applied once they clear', async () => {
     (fieldValues as any).which_hub = 'orgs';
     const getHubSchemas = jest.fn((ids: string[]) =>

@@ -19,7 +19,13 @@ import {
   publishShownRecords,
   shownLabel
 } from '../../../../utils/shownHubRecords';
-import type { TableHandlers } from '../../../../utils/formActions/tables';
+import * as formActionUtils from '../../../../utils/formActions/utils';
+import {
+  TableHandlers,
+  getTableRows,
+  setTableCells,
+  SetTableCellsInput
+} from '../../../../utils/formActions/tables';
 import {
   SpreadsheetTable,
   SpreadsheetTableHandle
@@ -130,7 +136,9 @@ const settle = async (saving: Promise<unknown>): Promise<any> => {
   await waitFor(() => expect(outcome).toBeDefined());
   return outcome;
 };
-const hostSave = () => settle(handlers().saveEdits());
+const confirmedSave = () =>
+  handlers().saveEdits(handlers().getPendingEdits()?.revision ?? '');
+const hostSave = () => settle(confirmedSave());
 
 beforeEach(() => {
   (internalState as any)[FORM] = {};
@@ -142,10 +150,11 @@ afterEach(() => {
   delete (fieldValues as any).name_key;
   delete (fieldValues as any).age_key;
   delete (fieldValues as any).household_pick;
+  delete (fieldValues as any).constructor;
   sessionStorage.clear();
 });
 
-describe('a field-backed classic table', () => {
+describe('a field-backed table', () => {
   const renderTable = (propsOverride: Record<string, any> = {}) => {
     Object.assign(fieldValues, {
       name_key: ['Alice', 'Bob'],
@@ -261,6 +270,29 @@ describe('a field-backed classic table', () => {
     expect(isHostWrittenValue(FORM, 'entry-9')).toBe(true);
     expect(isHostWrittenValue(FORM, 'Bob')).toBe(false);
   });
+  it('keeps a scalar named constructor editable in a field-backed spreadsheet', () => {
+    Object.assign(fieldValues, { constructor: ['Alice'] });
+    const { updateFieldValues } = renderTable({
+      display_mode: 'spreadsheet',
+      columns: [{ ...FIELD_COLUMNS[0], field_key: 'constructor' }]
+    });
+
+    expect(handlers().getLiveState().columns).toEqual([
+      { name: 'Name', fieldKey: 'constructor' }
+    ]);
+    act(() => {
+      expect(
+        handlers().editCells([
+          { rowIndex: 0, fieldKey: 'constructor', value: 'Al' }
+        ])
+      ).toEqual([{ ok: true, value: 'Al' }]);
+    });
+    expect(handlers().getRows({ offset: 0, limit: 1 }).rows).toEqual([
+      { rowIndex: 0, values: { constructor: 'Al' }, pending: true }
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(updateFieldValues).toHaveBeenCalledWith({ constructor: ['Al'] });
+  });
 
   it('adds a row at the top, where the classic add-row button puts one', () => {
     const { updateFieldValues } = renderTable();
@@ -309,7 +341,7 @@ describe('a field-backed classic table', () => {
   it('has no save of its own, since a classic table writes each edit through', async () => {
     renderTable();
     expect(handlers().getPendingEdits()).toBeNull();
-    await expect(handlers().saveEdits()).resolves.toMatchObject({
+    await expect(confirmedSave()).resolves.toMatchObject({
       ok: false,
       reason: 'not_buffered'
     });
@@ -323,6 +355,7 @@ describe('a field-backed classic table', () => {
     });
     await waitFor(() =>
       expect(handlers().getPendingEdits()).toEqual({
+        revision: expect.any(String),
         edits: 1,
         deletions: 0,
         newRows: 0,
@@ -378,7 +411,11 @@ describe('a hub spreadsheet table', () => {
         })}
         formId={FORM}
         responsiveStyles={mockStyles()}
-        client={{ dataHubAction, ...clientOverride }}
+        client={{
+          dataHubAction,
+          searchHubRelationOptions: async () => ({ results: [] }),
+          ...clientOverride
+        }}
       />
     );
     await screen.findByText('Alice');
@@ -390,6 +427,313 @@ describe('a hub spreadsheet table', () => {
 
   afterEach(() => {
     restoreLayout?.();
+    jest.restoreAllMocks();
+  });
+
+  const renderRelations = async (props: Record<string, unknown> = {}) => {
+    jest.spyOn(formActionUtils, 'markInteraction').mockImplementation(() => {});
+    (internalState as any)[FORM].currentStep = {
+      tables: [{ id: TABLE, position: [0] }]
+    };
+    const fields = [
+      { id: 'n', key: 'name', type: 'text' },
+      ...['home', 'friends', 'neighbors'].map((key) => ({
+        id: key,
+        key,
+        type: 'relation',
+        relation_many: key !== 'home',
+        relation_target_hub: 'house'
+      }))
+    ];
+    const first = { id: 'h1', label: 'Smith', data: { private: 'hidden' } };
+    const next = { id: 'h2', label: 'Brown' };
+    const other = { id: 'h3', label: 'Lee' };
+    const friends = { items: [first], count: 3 };
+    const searchHubRelationOptions = jest.fn(async () => ({
+      results: [
+        { ...next, linked: false },
+        { ...other, linked: true }
+      ]
+    }));
+    const request = jest.fn(async ({ operation }: any) => {
+      if (operation === 'get')
+        return [
+          {
+            id: 'entry1',
+            data: { name: 'Alice' },
+            relations: {
+              home: { items: [first], count: 1 },
+              friends,
+              neighbors: friends
+            }
+          }
+        ];
+      if (operation === 'create')
+        return {
+          id: 'entry2',
+          data: { name: 'Bob' },
+          relations: { home: { items: [next], count: 1 } }
+        };
+      return {
+        updated: 1,
+        relations: {
+          home: { items: [next], count: 1 },
+          friends: { items: [first], count: 4 }
+        }
+      };
+    });
+    await renderHubTable(props, {
+      getHubSchemas: async () => ({ hubs: [{ id: 'hub1', fields }] }),
+      dataHubAction: request,
+      searchHubRelationOptions
+    });
+    // Alice is also visible with the fallback columns, before the host
+    // handlers have registered the live Hub schema.
+    await waitFor(() =>
+      expect(handlers().getLiveState().columns[1]?.fieldKey).toBe('home')
+    );
+    request.mockClear();
+    return { request, searchHubRelationOptions };
+  };
+  const write = (cells: SetTableCellsInput[]) => {
+    let result;
+    act(() => {
+      result = setTableCells(FORM, TABLE, cells);
+    });
+    return result;
+  };
+  const link = (fieldKey: string) => ({
+    rowIndex: 0,
+    fieldKey,
+    relation: { add: ['h2'] }
+  });
+
+  it('replaces a single link and exposes its pending ids and scalar display', async () => {
+    const { request } = await renderRelations();
+    expect(handlers().getLiveState().columns[1]).toMatchObject({
+      relation: { many: false },
+      readOnly: false
+    });
+    publishShownRecords(FORM, 'houses', 'house', [
+      { id: 'h2', label: 'Brown' }
+    ]);
+    expect(write([link('home')])).toMatchObject({ ok: true, rejected: [] });
+    expect(getTableRows(FORM, TABLE)).toMatchObject({
+      rows: [
+        {
+          values: { home: 'Brown' },
+          pending: true,
+          relations: {
+            home: { items: [{ id: 'h2', label: 'Brown' }], count: 1 }
+          }
+        }
+      ]
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: 'update',
+          relations: { home: { add: ['h2'], remove: ['h1'] } }
+        })
+      )
+    );
+  });
+
+  it('applies a static relation default only to the new row without authorizing other links', async () => {
+    const { request } = await renderRelations({
+      readonly_hub_fields: ['home'],
+      row_defaults: [{ hub_field_id: 'home', source: 'static', value: 'h2' }]
+    });
+    act(() => {
+      handlers().addRow();
+    });
+    write([{ rowIndex: 1, fieldKey: 'name', value: 'Bob' }]);
+    clickSave();
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    expect(request).toHaveBeenCalledWith({
+      hubId: 'hub1',
+      operation: 'create',
+      data: { name: 'Bob' },
+      relations: { home: ['h2'] }
+    });
+    expect(write([link('friends')])).toMatchObject({
+      applied: [],
+      rejected: [{ reason: 'not_shown' }]
+    });
+  });
+
+  it('accepts mixed writes in one create and refuses mismatched values', async () => {
+    const { request } = await renderRelations();
+    expect(
+      write([{ rowIndex: 0, fieldKey: 'home', value: 'Smith' }, link('name')])
+    ).toMatchObject({
+      applied: [],
+      rejected: [{ reason: 'invalid_value' }, { reason: 'invalid_value' }]
+    });
+    expect(
+      setTableCells(FORM, TABLE, [
+        { rowIndex: 0, fieldKey: 'home', value: 'Smith' }
+      ])
+    ).toMatchObject({ rejected: [{ reason: 'invalid_value' }] });
+    act(() => {
+      handlers().addRow();
+    });
+    publishShownRecords(FORM, 'houses', 'house', [
+      { id: 'h2', label: 'Brown' }
+    ]);
+    write([
+      { rowIndex: 1, fieldKey: 'name', value: 'Bob' },
+      { ...link('home'), rowIndex: 1 }
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    expect(request).toHaveBeenCalledWith({
+      operation: 'create',
+      hubId: 'hub1',
+      data: { name: 'Bob' },
+      relations: { home: ['h2'] }
+    });
+  });
+
+  it('preserves unlisted links and refuses an unproven addition on truncated cells', async () => {
+    const { request } = await renderRelations();
+    publishShownRecords(FORM, 'other', 'different-hub', [
+      { id: 'h2', label: 'Brown' }
+    ]);
+    expect(write([link('friends')])).toMatchObject({
+      rejected: [{ reason: 'not_shown' }]
+    });
+    expect(
+      write([
+        { rowIndex: 0, fieldKey: 'friends', relation: { clear: true } },
+        { rowIndex: 0, fieldKey: 'friends', relation: { remove: ['h3'] } },
+        { rowIndex: 0, fieldKey: 'friends', value: null }
+      ])
+    ).toMatchObject({
+      applied: [],
+      rejected: Array(3).fill({ reason: 'invalid_value' })
+    });
+    expect(
+      write([
+        { entryId: 'entry1', fieldKey: 'friends', relation: { remove: ['h1'] } }
+      ])
+    ).toMatchObject({ rejected: [] });
+    expect(getTableRows(FORM, TABLE)).toMatchObject({
+      rows: [{ relations: { friends: { items: [], count: 2 } } }]
+    });
+    await hostSave();
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        relations: { friends: { add: [], remove: ['h1'] } }
+      })
+    );
+  });
+
+  it('exposes just identity and label, keeping duplicate names distinct', async () => {
+    await renderRelations();
+    publishShownRecords(FORM, 'houses', 'house', [
+      { id: 'h2', label: 'Smith' }
+    ]);
+    expect(write([link('friends')])).toMatchObject({ rejected: [] });
+    expect(
+      handlers().getRows({ offset: 0, limit: 1 }).rows[0].relations?.friends
+    ).toEqual({
+      items: [
+        { id: 'h1', label: 'Smith' },
+        { id: 'h2', label: 'Smith' }
+      ],
+      count: 4
+    });
+  });
+
+  it('refuses ambiguous cell and relation tags without changing the buffer', async () => {
+    await renderRelations();
+    publishShownRecords(FORM, 'houses', 'house', [
+      { id: 'h2', label: 'Brown' }
+    ]);
+    expect(
+      write([
+        { ...link('home'), value: 'Alice' },
+        { ...link('home'), entryLabel: 'Smith' } as SetTableCellsInput,
+        { ...link('home'), relation: { add: ['h2'], remove: [] } },
+        { ...link('home'), relation: { add: ['h2'], remove: ['h2'] } },
+        { rowIndex: 0, fieldKey: 'name' } as SetTableCellsInput,
+        { ...link('home'), relation: { clear: true, add: ['h2'] } },
+        {
+          ...link('home'),
+          relation: { add: ['h2'], replace: true } as { add: string[] }
+        }
+      ])
+    ).toMatchObject({
+      applied: [],
+      rejected: Array(7).fill({ reason: 'invalid_value' })
+    });
+    expect(handlers().getPendingEdits()).toMatchObject({ edits: 0 });
+  });
+
+  it('composes separate host calls made before the spreadsheet rerenders', async () => {
+    const { request } = await renderRelations();
+    publishShownRecords(FORM, 'houses', 'house', [
+      { id: 'h2', label: 'Brown' }
+    ]);
+    act(() => {
+      setTableCells(FORM, TABLE, [link('friends')]);
+      setTableCells(FORM, TABLE, [
+        { rowIndex: 0, fieldKey: 'friends', relation: { remove: ['h1'] } }
+      ]);
+    });
+    expect(getTableRows(FORM, TABLE)).toMatchObject({
+      rows: [
+        {
+          pending: true,
+          values: { friends: 'Brown, +2 more' },
+          relations: {
+            friends: { items: [{ id: 'h2', label: 'Brown' }], count: 3 }
+          }
+        }
+      ]
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: 'update',
+          relations: { friends: { add: ['h2'], remove: ['h1'] } }
+        })
+      )
+    );
+  });
+
+  it.each(['classic', 'spreadsheet'])(
+    'refuses locked links in %s while keeping scalar edits available',
+    async (mode) => {
+      const { searchHubRelationOptions } = await renderRelations(
+        mode === 'classic'
+          ? { display_mode: undefined }
+          : { readonly_hub_fields: ['home', 'friends', 'neighbors'] }
+      );
+      expect(handlers().getLiveState().columns[1]).toMatchObject({
+        readOnly: true
+      });
+      expect(
+        write([
+          link('home'),
+          { rowIndex: 0, fieldKey: 'name', value: 'Changed' }
+        ])
+      ).toMatchObject({
+        applied: [{ value: 'Changed' }],
+        rejected: [{ reason: 'read_only' }]
+      });
+      expect(searchHubRelationOptions).not.toHaveBeenCalled();
+    }
+  );
+  it('refuses relation edits when cell editing is disabled', async () => {
+    await renderRelations({ enable_editing: false });
+    expect(write([link('home')])).toMatchObject({
+      ok: false,
+      reason: 'not_allowed'
+    });
   });
 
   const relationSchemas = () =>
@@ -828,7 +1172,7 @@ describe('a hub spreadsheet table', () => {
       expect(
         handlers()
           .getLiveState()
-          .columns.find((column) => column.fieldKey === 'household')?.links
+          .columns.find((column) => column.fieldKey === 'household')?.relation
       ).toEqual({ hubId: 'hub-households', many: false })
     );
   };
@@ -839,10 +1183,12 @@ describe('a hub spreadsheet table', () => {
     const household = handlers()
       .getLiveState()
       .columns.find((column) => column.fieldKey === 'household');
-    expect(household).not.toHaveProperty('readOnly');
-    expect(handlers().getRows({ offset: 0, limit: 10 }).rows[0].links).toEqual({
-      household: [{ id: 'h1', label: 'Smith' }],
-      advisors: [{ id: 'a1', label: 'Ann' }]
+    expect(household?.readOnly).toBe(false);
+    expect(
+      handlers().getRows({ offset: 0, limit: 10 }).rows[0].relations
+    ).toEqual({
+      household: { items: [{ id: 'h1', label: 'Smith' }], count: 1 },
+      advisors: { items: [{ id: 'a1', label: 'Ann' }], count: 1 }
     });
   });
 
@@ -855,11 +1201,11 @@ describe('a hub spreadsheet table', () => {
     let outcomes: any;
     act(() => {
       outcomes = handlers().editCells([
-        { rowIndex: 0, fieldKey: 'advisors', value: ['a1', 'a2'] }
+        { rowIndex: 0, fieldKey: 'advisors', relation: { add: ['a1', 'a2'] } }
       ]);
     });
 
-    expect(outcomes).toEqual([{ ok: true, value: ['a1', 'a2'] }]);
+    expect(outcomes).toEqual([{ ok: true, value: 'Ann, Ben' }]);
     await waitFor(() =>
       expect(handlers().getRow(0)).toMatchObject({ advisors: 'Ann, Ben' })
     );
@@ -871,7 +1217,11 @@ describe('a hub spreadsheet table', () => {
     let outcomes: any;
     act(() => {
       outcomes = handlers().editCells([
-        { rowIndex: 0, fieldKey: 'advisors', value: ['a1', 'a-unseen'] }
+        {
+          rowIndex: 0,
+          fieldKey: 'advisors',
+          relation: { add: ['a1', 'a-unseen'] }
+        }
       ]);
     });
 
@@ -894,11 +1244,11 @@ describe('a hub spreadsheet table', () => {
     let outcomes: any;
     act(() => {
       outcomes = handlers().editCells([
-        { rowIndex: 0, fieldKey: 'household', value: ['h2', 'h2'] }
+        { rowIndex: 0, fieldKey: 'household', relation: { add: ['h2', 'h2'] } }
       ]);
     });
 
-    expect(outcomes).toEqual([{ ok: true, value: ['h2'] }]);
+    expect(outcomes).toEqual([{ ok: true, value: 'Jones' }]);
   });
 
   it('refuses a list for a column that is not a relation', async () => {
@@ -907,6 +1257,7 @@ describe('a hub spreadsheet table', () => {
     let outcomes: any;
     act(() => {
       outcomes = handlers().editCells([
+        // @ts-expect-error Runtime callers may pass a list instead of a scalar.
         { rowIndex: 0, fieldKey: 'email', value: ['a@test.com', 'b@test.com'] }
       ]);
     });
@@ -915,7 +1266,7 @@ describe('a hub spreadsheet table', () => {
       {
         ok: false,
         reason: 'invalid_value',
-        message: expect.stringContaining('not a list')
+        message: expect.any(String)
       }
     ]);
     expect(handlers().getRow(0)).toMatchObject({ email: 'alice@test.com' });
@@ -942,30 +1293,33 @@ describe('a hub spreadsheet table', () => {
     let outcomes: any;
     act(() => {
       outcomes = handlers().editCells([
-        { rowIndex: 0, fieldKey: 'household', value: 'h2' }
+        { rowIndex: 0, fieldKey: 'household', relation: { add: ['h2'] } }
       ]);
     });
 
-    expect(outcomes).toEqual([{ ok: true, value: ['h2'] }]);
+    expect(outcomes).toEqual([{ ok: true, value: 'Jones' }]);
     await waitFor(() =>
       expect(handlers().getRow(0)).toMatchObject({ household: 'Jones' })
     );
   });
 
-  it('links a record a form field holds as its value', async () => {
-    Object.assign(fieldValues, { household_pick: 'h9' });
-    await renderRelationTable();
+  it.each([{ held: 'h9' }, { held: ['h1', 'h9'] }])(
+    'links a record independently held by a field ($held)',
+    async ({ held }) => {
+      Object.assign(fieldValues, { household_pick: held });
+      await renderRelationTable();
 
-    let outcomes: any;
-    act(() => {
-      outcomes = handlers().editCells([
-        { rowIndex: 0, fieldKey: 'household', value: 'h9' }
-      ]);
-    });
+      let outcomes: any;
+      act(() => {
+        outcomes = handlers().editCells([
+          { rowIndex: 0, fieldKey: 'household', relation: { add: ['h9'] } }
+        ]);
+      });
 
-    expect(outcomes).toEqual([{ ok: true, value: ['h9'] }]);
-    delete (fieldValues as any).household_pick;
-  });
+      expect(outcomes).toEqual([{ ok: true, value: 'h9' }]);
+      delete (fieldValues as any).household_pick;
+    }
+  );
 
   it('refuses a record the host itself wrote into a form field, until a table shows it', async () => {
     Object.assign(fieldValues, { household_pick: 'h9' });
@@ -975,7 +1329,7 @@ describe('a hub spreadsheet table', () => {
       let outcomes: any;
       act(() => {
         outcomes = handlers().editCells([
-          { rowIndex: 0, fieldKey: 'household', value: 'h9' }
+          { rowIndex: 0, fieldKey: 'household', relation: { add: ['h9'] } }
         ]);
       });
       return outcomes;
@@ -992,7 +1346,7 @@ describe('a hub spreadsheet table', () => {
     publishShownRecords(FORM, 'households-table', 'hub-households', [
       { id: 'h9', label: 'Nine' }
     ]);
-    expect(linkHostWrittenRecord()).toEqual([{ ok: true, value: ['h9'] }]);
+    expect(linkHostWrittenRecord()).toEqual([{ ok: true, value: 'Nine' }]);
   });
 
   it('refuses a record the form has not shown, and two records on a single side', async () => {
@@ -1005,8 +1359,8 @@ describe('a hub spreadsheet table', () => {
     let outcomes: any;
     act(() => {
       outcomes = handlers().editCells([
-        { rowIndex: 0, fieldKey: 'household', value: 'h-unseen' },
-        { rowIndex: 0, fieldKey: 'household', value: ['h2', 'h3'] }
+        { rowIndex: 0, fieldKey: 'household', relation: { add: ['h-unseen'] } },
+        { rowIndex: 0, fieldKey: 'household', relation: { add: ['h2', 'h3'] } }
       ]);
     });
 
@@ -1024,17 +1378,17 @@ describe('a hub spreadsheet table', () => {
     ]);
   });
 
-  it('clears a relation cell with a blank value', async () => {
+  it('clears a complete relation cell explicitly', async () => {
     await renderRelationTable();
 
     let outcomes: any;
     act(() => {
       outcomes = handlers().editCells([
-        { rowIndex: 0, fieldKey: 'household', value: null }
+        { rowIndex: 0, fieldKey: 'household', relation: { clear: true } }
       ]);
     });
 
-    expect(outcomes).toEqual([{ ok: true, value: [] }]);
+    expect(outcomes).toEqual([{ ok: true, value: '' }]);
     await waitFor(() =>
       expect(handlers().getRow(0)).toMatchObject({ household: '' })
     );
@@ -1054,7 +1408,7 @@ describe('a hub spreadsheet table', () => {
       {
         ok: false,
         reason: 'invalid_value',
-        message: expect.stringContaining('entry id')
+        message: expect.any(String)
       }
     ]);
     expect(handlers().getRow(0)).toMatchObject({ household: 'Smith' });
@@ -1070,7 +1424,7 @@ describe('a hub spreadsheet table', () => {
     let outcomes: any;
     act(() => {
       outcomes = handlers().editCells([
-        { rowIndex: 0, fieldKey: 'household', value: 'h1' }
+        { rowIndex: 0, fieldKey: 'household', relation: { add: ['h1'] } }
       ]);
     });
 
@@ -1179,12 +1533,17 @@ describe('a hub spreadsheet table', () => {
       expect(created.data).not.toHaveProperty('household');
       const row = handlers().getRows({ offset: rowIndex, limit: 1 }).rows[0];
       if (setting === 'hidden_hub_fields') {
-        expect(row.links?.household).toBeUndefined();
+        expect(row.relations?.household).toBeUndefined();
       } else {
-        expect(row.links?.household).toEqual([{ id: 'h2', label: null }]);
+        expect(row.relations?.household).toEqual({
+          items: [{ id: 'h2', label: null }],
+          count: 1
+        });
       }
       expect(
-        handlers().editCells([{ rowIndex, fieldKey: 'household', value: 'h3' }])
+        handlers().editCells([
+          { rowIndex, fieldKey: 'household', relation: { add: ['h3'] } }
+        ])
       ).toMatchObject([{ ok: false, reason }]);
       act(() => {
         handlers().editCells([{ rowIndex, fieldKey: 'name', value: 'Carla' }]);
@@ -1212,9 +1571,41 @@ describe('a hub spreadsheet table', () => {
       }
     ]);
 
+  it.each([false, true])(
+    'reports an unconfirmed update as a row error (relations enabled %s)',
+    async (enabled) => {
+      const hub = jest.fn(async ({ operation }: { operation: string }) =>
+        operation === 'get' ? [{ id: 'entry1', data: { name: 'Alice' } }] : {}
+      );
+      await renderHubTable(
+        {},
+        {
+          dataHubAction: hub,
+          ...(enabled ? { getHubSchemas: relationSchemas } : {})
+        }
+      );
+      act(() => {
+        handlers().editCells([
+          { rowIndex: 0, fieldKey: 'name', value: 'Alicia' }
+        ]);
+      });
+      expect(await hostSave()).toMatchObject({
+        rowErrors: [{ rowIndex: 0, message: expect.any(String) }]
+      });
+    }
+  );
+
+  it('reports an unconfirmed deletion even after its row left the grid', async () => {
+    await renderHubTable();
+    act(() => handlers().deleteRow(1));
+    expect(await hostSave()).toMatchObject({
+      rowErrors: [{ rowIndex: 1, message: expect.any(String) }]
+    });
+  });
   it('reports what is waiting to be saved', async () => {
     await renderHubTable();
     expect(handlers().getPendingEdits()).toEqual({
+      revision: expect.any(String),
       edits: 0,
       deletions: 0,
       newRows: 0,
@@ -1230,6 +1621,7 @@ describe('a hub spreadsheet table', () => {
 
     await waitFor(() =>
       expect(handlers().getPendingEdits()).toEqual({
+        revision: expect.any(String),
         edits: 1,
         deletions: 0,
         newRows: 1,
@@ -1281,6 +1673,7 @@ describe('a hub spreadsheet table', () => {
     expect(hubWrites(dataHubAction)).toHaveLength(2);
     await waitFor(() =>
       expect(handlers().getPendingEdits()).toEqual({
+        revision: expect.any(String),
         edits: 0,
         deletions: 0,
         newRows: 0,
@@ -1344,6 +1737,7 @@ describe('a hub spreadsheet table', () => {
     });
     await waitFor(() =>
       expect(handlers().getPendingEdits()).toEqual({
+        revision: expect.any(String),
         edits: 1,
         deletions: 0,
         newRows: 0,
@@ -1421,6 +1815,7 @@ describe('a hub spreadsheet table', () => {
     });
     await waitFor(() =>
       expect(handlers().getPendingEdits()).toEqual({
+        revision: expect.any(String),
         edits: 0,
         deletions: 1,
         newRows: 0,
@@ -1579,7 +1974,7 @@ describe('a hub spreadsheet table', () => {
     await waitFor(() =>
       expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 })
     );
-    const saving = handlers().saveEdits();
+    const saving = confirmedSave();
 
     expect(held[0].options.operation).toBe('create');
     held[0].resolve({ id: 'entry3', data: {} });
@@ -1630,7 +2025,7 @@ describe('a hub spreadsheet table', () => {
     await waitFor(() =>
       expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 })
     );
-    const saving = handlers().saveEdits();
+    const saving = confirmedSave();
     held[0].reject({ response: { data: { error: 'Email is taken' } } });
 
     expect(await settle(saving)).toMatchObject({
@@ -1639,6 +2034,7 @@ describe('a hub spreadsheet table', () => {
     });
     expect(held).toHaveLength(1);
     expect(handlers().getPendingEdits()).toEqual({
+      revision: expect.any(String),
       edits: 1,
       deletions: 0,
       newRows: 0,
@@ -1646,44 +2042,29 @@ describe('a hub spreadsheet table', () => {
     });
   });
 
-  it('saves an edit buffered just before it, before the table has rendered that edit', async () => {
-    const dataHubAction = jest.fn(({ operation }: any) =>
-      operation === 'get' ? stagedRows() : Promise.resolve({ updated: 1 })
-    );
-    await renderHubTable({ hub_verification: 'unverified' }, { dataHubAction });
-
-    // Outside an `act` scope React renders on its own schedule, as it does
-    // for two bridge calls run back to back
-    const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    reactGlobal.IS_REACT_ACT_ENVIRONMENT = false;
-    let saving: Promise<unknown>;
-    try {
-      handlers().editCells([
-        { rowIndex: 1, fieldKey: 'email', value: 'bob@new.com' }
-      ]);
-      saving = handlers().saveEdits();
-    } finally {
-      reactGlobal.IS_REACT_ACT_ENVIRONMENT = true;
-    }
-
-    expect(await settle(saving)).toEqual({
-      ok: true,
-      saved: 1,
-      created: [],
-      rowErrors: []
+  it('rejects a changed value with the same edit count even when changed after save was requested', async () => {
+    const hub = jest.fn(dataHubAction);
+    await renderHubTable({}, { dataHubAction: hub });
+    act(() => {
+      handlers().editCells([{ rowIndex: 0, fieldKey: 'name', value: 'Al' }]);
     });
-    expect(hubWrites(dataHubAction)).toEqual([
-      [
-        expect.objectContaining({
-          operation: 'update',
-          where: [{ entryId: 'entry2' }],
-          data: { email: 'bob@new.com' }
-        })
-      ]
-    ]);
-    await waitFor(() =>
-      expect(handlers().getPendingEdits()).toMatchObject({ edits: 0 })
-    );
+    const pending = handlers().getPendingEdits();
+    let saving!: Promise<unknown>;
+    act(() => {
+      saving = confirmedSave();
+      handlers().editCells([
+        { rowIndex: 0, fieldKey: 'name', value: 'Alicia' }
+      ]);
+    });
+    expect(await settle(saving)).toMatchObject({
+      ok: false,
+      reason: 'stale_revision'
+    });
+    expect(handlers().getPendingEdits()?.revision).not.toBe(pending?.revision);
+    expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 });
+    expect(hubWrites(hub)).toHaveLength(0);
+    expect(await hostSave()).toMatchObject({ ok: true, saved: 1 });
+    expect(hubWrites(hub)[0][0]).toMatchObject({ data: { name: 'Alicia' } });
   });
 
   it('saves nothing for a table that went away while the save waited', async () => {
@@ -1706,7 +2087,7 @@ describe('a hub spreadsheet table', () => {
     await waitFor(() =>
       expect(handlers().getPendingEdits()).toMatchObject({ edits: 1 })
     );
-    const saving = handlers().saveEdits();
+    const saving = confirmedSave();
 
     cleanup();
     held[0].resolve({ updated: 1 });
@@ -1732,7 +2113,7 @@ describe('a hub spreadsheet table', () => {
 
     let saving: Promise<unknown> = Promise.resolve();
     await act(async () => {
-      saving = handlers().saveEdits();
+      saving = confirmedSave();
       // The scope holds the render back, so the save is left waiting for it
       await new Promise((resolve) => setTimeout(resolve, 0));
       cleanup();
@@ -1769,8 +2150,8 @@ describe('a hub spreadsheet table', () => {
         deletions: 1
       })
     );
-    const first = handlers().saveEdits();
-    const second = handlers().saveEdits();
+    const first = confirmedSave();
+    const second = confirmedSave();
 
     held[0].resolve({ updated: 1 });
     await waitFor(() => expect(held).toHaveLength(2));
@@ -1821,7 +2202,7 @@ describe('a hub spreadsheet table', () => {
 
     act(() => {
       handlers().editCells([
-        { rowIndex: 0, fieldKey: 'household', value: 'h2' }
+        { rowIndex: 0, fieldKey: 'household', relation: { add: ['h2'] } }
       ]);
     });
     await waitFor(() =>
@@ -1833,7 +2214,7 @@ describe('a hub spreadsheet table', () => {
       [
         expect.objectContaining({
           operation: 'update',
-          relations: { household: ['h2'] }
+          relations: { household: { add: ['h2'], remove: ['h1'] } }
         })
       ]
     ]);

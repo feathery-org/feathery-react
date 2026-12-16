@@ -56,7 +56,10 @@ describe('table form actions', () => {
       }))
     })),
     editCells: jest.fn((writes) =>
-      writes.map((write) => ({ ok: true as const, value: write.value }))
+      writes.map((write) => ({
+        ok: true as const,
+        value: 'value' in write ? write.value : write.relation
+      }))
     ),
     addRow: jest.fn(() => 0),
     deleteRow: jest.fn(),
@@ -224,7 +227,10 @@ describe('table form actions', () => {
                   reason: 'read_only' as const,
                   message: 'Read only.'
                 }
-              : { ok: true as const, value: write.value }
+              : {
+                  ok: true as const,
+                  value: 'value' in write ? write.value : write.relation
+                }
           )
         )
       });
@@ -295,7 +301,7 @@ describe('table form actions', () => {
       });
     });
 
-    it('passes a list of entry ids to a relation cell and reports a record the form has not shown', () => {
+    it('passes a relation delta to a relation cell and reports a record the form has not shown', () => {
       const editCells = jest.fn(() => [
         { ok: true as const, value: ['h1', 'h2'] },
         {
@@ -307,13 +313,13 @@ describe('table form actions', () => {
       makeState(makeHandlers(liveState(), { editCells }));
 
       const result = setTableCells(formUuid, TABLE, [
-        { rowIndex: 0, fieldKey: 'name', value: ['h1', 'h2'] },
-        { rowIndex: 1, fieldKey: 'name', value: 'h9' }
+        { rowIndex: 0, fieldKey: 'name', relation: { add: ['h1', 'h2'] } },
+        { rowIndex: 1, fieldKey: 'name', relation: { add: ['h9'] } }
       ]);
 
       expect(editCells).toHaveBeenCalledWith([
-        { rowIndex: 0, fieldKey: 'name', value: ['h1', 'h2'] },
-        { rowIndex: 1, fieldKey: 'name', value: 'h9' }
+        { rowIndex: 0, fieldKey: 'name', relation: { add: ['h1', 'h2'] } },
+        { rowIndex: 1, fieldKey: 'name', relation: { add: ['h9'] } }
       ]);
       expect(result).toMatchObject({
         ok: true,
@@ -712,7 +718,13 @@ describe('table form actions', () => {
   });
 
   describe('saving a table', () => {
-    const waiting = { edits: 2, deletions: 0, newRows: 1, blocked: false };
+    const waiting = {
+      revision: 'rev-1',
+      edits: 2,
+      deletions: 0,
+      newRows: 1,
+      blocked: false
+    };
 
     it('reads what the save bar holds and saves it through the grid', async () => {
       const saveEdits = jest.fn(async () => ({
@@ -729,7 +741,9 @@ describe('table form actions', () => {
         ok: true,
         ...waiting
       });
-      await expect(saveTableEdits(formUuid, TABLE)).resolves.toMatchObject({
+      await expect(
+        saveTableEdits(formUuid, TABLE, waiting.revision)
+      ).resolves.toMatchObject({
         ok: true,
         saved: 2,
         created: [{ rowIndex: 2, entryId: 'entry3' }]
@@ -751,7 +765,9 @@ describe('table form actions', () => {
         visiblePositions: { '0': [false] }
       });
 
-      await expect(saveTableEdits(formUuid, TABLE)).resolves.toMatchObject({
+      await expect(
+        saveTableEdits(formUuid, TABLE, waiting.revision)
+      ).resolves.toMatchObject({
         ok: false,
         reason: 'hidden'
       });

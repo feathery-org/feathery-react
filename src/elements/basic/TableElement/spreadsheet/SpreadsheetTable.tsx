@@ -12,6 +12,7 @@ import { createColumnHelper, useTable } from '@tanstack/react-table';
 import type { CellSelectionState } from '@tanstack/react-table';
 import type { ScrollToOptions } from '@tanstack/react-virtual';
 import { AddColumnHandler, CellWrite, Column, GetCellShading } from '../types';
+import type { TableRelations } from './relationEdits';
 import { CellValue } from './model';
 import {
   choicesFor,
@@ -85,6 +86,7 @@ type SpreadsheetTableProps = {
    * invalidates the index-keyed undo history.
    */
   rowIdentityVersion?: number;
+  localRowIds?: readonly string[];
   /**
    * Unsaved-work state for the bar above the grid. Omitted when the table
    * writes through on every edit, which leaves nothing to save or discard.
@@ -104,6 +106,7 @@ type SpreadsheetTableProps = {
    * Columns the user cannot write to, on top of what the column's own rule
    * says (a file column is never typed into). Paste, fill and clear skip them.
    */
+  relations?: TableRelations;
   readOnlyFieldKeys?: Set<string>;
   /** Column sort, offered from each header's right-click menu. */
   sort?: SpreadsheetSort;
@@ -146,9 +149,11 @@ export const SpreadsheetTable = forwardRef<
     getCellShading,
     cellRules,
     rowIdentityVersion = 0,
+    localRowIds,
     pending,
     cellIssues,
     readOnlyFieldKeys,
+    relations,
     sort
   },
   ref
@@ -299,15 +304,15 @@ export const SpreadsheetTable = forwardRef<
     })
   );
 
-  const history = useSpreadsheetHistory(onCellsEdit);
+  const history = useSpreadsheetHistory(onCellsEdit, relations);
 
-  // Adding or deleting a row renumbers every row below it, so index-keyed
-  // patches from before the change can no longer be replayed safely.
+  // Patches target a row index and field key. A refreshed Hub schema can
+  // reuse a key for a different field even when the rows stay the same.
   const historyResetRef = useRef(history.reset);
   historyResetRef.current = history.reset;
   useEffect(() => {
     historyResetRef.current();
-  }, [rowIdentityVersion]);
+  }, [rowIdentityVersion, relations?.fieldIdentity]);
 
   const gridRef = useRef<SpreadsheetGridHandle>(null);
   const scrollToCell = useCallback(
@@ -379,7 +384,9 @@ export const SpreadsheetTable = forwardRef<
   const interactions = useGridInteractions({
     table,
     rowIndexById,
+    localRowIds,
     getValue,
+    relations,
     execute: history.execute,
     undo: history.undo,
     redo: history.redo,
@@ -508,7 +515,8 @@ export const SpreadsheetTable = forwardRef<
   );
 
   const counts = useMemo(() => countIssues(cellIssues ?? {}), [cellIssues]);
-  const issueCount = counts.blocking + counts.errors + counts.warnings;
+  const issueCount =
+    counts.blocking + counts.errors + counts.rollbacks + counts.warnings;
   // The bar also stays up while a save is in flight, so the write has somewhere
   // to report from after the buffer it came from is already empty.
   const showBar = Boolean(
@@ -574,6 +582,7 @@ export const SpreadsheetTable = forwardRef<
             pendingCount={pending.count}
             blockingCount={counts.blocking}
             errorCount={counts.errors}
+            rollbackCount={counts.rollbacks}
             warningCount={counts.warnings}
             saving={pending.saving}
             onSave={pending.onSave}

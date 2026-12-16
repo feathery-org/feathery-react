@@ -235,7 +235,8 @@ export const getFormContext = (formUuid: string) => {
     // Reads and saves what a spreadsheet table holds in its save bar
     getTablePendingEdits: (tableId: string) =>
       getTablePendingEdits(formUuid, tableId),
-    saveTableEdits: (tableId: string) => saveTableEdits(formUuid, tableId),
+    saveTableEdits: (tableId: string, expectedRevision: string) =>
+      saveTableEdits(formUuid, tableId, expectedRevision),
     // The hub tables showing now, so a data hub read can be held to their rows
     getHubTableScopes: () => getHubTableScopes(formUuid),
     isLastStep: () => {

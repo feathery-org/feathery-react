@@ -17,13 +17,12 @@ export interface HubFieldSchema {
   description?: string;
   required: boolean;
   unique: boolean;
+  relation_target_hub?: string | null;
+  relation_inverse?: string | null;
+  relation_many?: boolean;
   metadata?: Record<string, any>;
   constraint_rules?: any[];
   order?: number;
-  // Relation fields only: the hub the field links, and whether one record
-  // links many of that hub's records.
-  relation_target_hub?: string;
-  relation_many?: boolean;
 }
 
 export interface HubSchema {

@@ -15,12 +15,14 @@ import {
   maskFieldValue,
   maskFieldValues
 } from '../sensitiveFieldValues';
-import type { HubLink } from '../shownHubRecords';
+import type {
+  RelationChange,
+  RelationCell
+} from '../../elements/basic/TableElement/spreadsheet/relationEdits';
 
 export const TABLE_ROWS_READ_LIMIT = 50;
 
-// A relation cell takes the entry ids of the records to link: one id, or a list.
-export type TableCellValue = string | number | boolean | null | string[];
+export type TableCellValue = string | number | boolean | null;
 
 // A hub row is named by its entry id, every other row by its index in the source data
 export type TableRowTarget = { rowIndex?: number; entryId?: string };
@@ -45,7 +47,7 @@ export type TableLiveState = {
     // The form's host cannot write this column.
     readOnly?: boolean;
     // A relation column: the hub whose records it links, and whether it links many.
-    links?: { hubId: string; many: boolean };
+    relation?: { hubId?: string; many: boolean };
   }>;
   rowCount: number;
   canEditCells: boolean;
@@ -96,15 +98,12 @@ export type TableRowRead = {
   entryId?: string | null;
   values: Record<string, unknown>;
   // The records each relation column links, by fieldKey, as far as the Hub listed them.
-  links?: Record<string, HubLink[]>;
+  relations?: Record<string, RelationCell>;
   pending?: true;
 };
 
-export type TableCellWrite = {
-  rowIndex: number;
-  fieldKey: string;
-  value: TableCellValue;
-};
+type CellInput = { value: TableCellValue } | { relation: RelationChange };
+export type TableCellWrite = { rowIndex: number; fieldKey: string } & CellInput;
 
 export type TableCellOutcome =
   | { ok: true; value: unknown }
@@ -121,6 +120,7 @@ export type TableCellOutcome =
 
 // What a spreadsheet table holds in its save bar
 export type TablePendingEdits = {
+  revision: string;
   edits: number;
   deletions: number;
   newRows: number;
@@ -137,7 +137,7 @@ export type TableSaveOutcome =
     }
   | {
       ok: false;
-      reason: 'not_buffered' | 'nothing_to_save' | 'blocked';
+      reason: 'not_buffered' | 'nothing_to_save' | 'blocked' | 'stale_revision';
       message: string;
     };
 
@@ -160,7 +160,7 @@ export type TableHandlers = {
   getPendingEdits: () => TablePendingEdits | null;
   // Null for a table no data hub backs
   getHubScope: () => { fieldValues: Record<string, unknown> } | null;
-  saveEdits: () => Promise<TableSaveOutcome>;
+  saveEdits: (expectedRevision: string) => Promise<TableSaveOutcome>;
 };
 
 type TableRejectReason =
@@ -178,7 +178,8 @@ type TableRejectReason =
   | 'unknown_column'
   | 'not_buffered'
   | 'nothing_to_save'
-  | 'blocked';
+  | 'blocked'
+  | 'stale_revision';
 
 export type TableActionFailure = {
   ok: false;
@@ -192,8 +193,7 @@ export type GetTableRowsResult =
 
 export type SetTableCellsInput = TableRowTarget & {
   fieldKey: string;
-  value: TableCellValue;
-};
+} & CellInput;
 
 type ResolvedRow = { rowIndex: number; entryId?: string | null };
 
@@ -430,7 +430,26 @@ export function setTableCells(
       };
       return;
     }
-    if (isMaskedValue(cell.value)) {
+    const hasValue = 'value' in cell;
+    const hasRelation = 'relation' in cell;
+    if (
+      hasValue === hasRelation ||
+      Object.keys(cell).some(
+        (key) =>
+          !['entryId', 'rowIndex', 'fieldKey', 'value', 'relation'].includes(
+            key
+          )
+      )
+    ) {
+      verdicts[index] = {
+        rowIndex: row.rowIndex,
+        fieldKey: cell.fieldKey,
+        reason: 'invalid_value',
+        message: 'Provide either a scalar value or a relationship change.'
+      };
+      return;
+    }
+    if ('value' in cell && isMaskedValue(cell.value)) {
       verdicts[index] = {
         rowIndex: row.rowIndex,
         ...('entryId' in row ? { entryId: row.entryId } : {}),
@@ -454,7 +473,9 @@ export function setTableCells(
     writes.push({
       rowIndex: row.rowIndex,
       fieldKey: cell.fieldKey,
-      value: cell.value
+      ...('relation' in cell
+        ? { relation: cell.relation }
+        : { value: cell.value })
     });
     writeCells.push(index);
   });
@@ -759,12 +780,13 @@ export function getTablePendingEdits(
 // Saves what the table's save bar holds, as the person's own Save button does
 export async function saveTableEdits(
   formUuid: string,
-  tableId: string
+  tableId: string,
+  expectedRevision: string
 ): Promise<TableSaveOutcome | TableActionFailure> {
   const found = findTable(formUuid, tableId);
   if (!found.ok) return found;
   markInteraction();
-  return found.handlers.saveEdits();
+  return found.handlers.saveEdits(expectedRevision);
 }
 
 export type GetHubTableScopesResult =

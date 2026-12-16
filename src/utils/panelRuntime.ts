@@ -20,7 +20,11 @@ import {
 } from './sensitiveFieldValues';
 import { getImageAltText } from './accessibility';
 import { customFileTypeTokens } from '../elements/fields/FileUploadField/validation';
-import type { TableRowRead, TableSelection } from './formActions/tables';
+import type {
+  TableLiveState,
+  TableRowRead,
+  TableSelection
+} from './formActions/tables';
 
 export type PanelRuntimeFieldEntry = {
   key: string;
@@ -116,7 +120,7 @@ export const SNAPSHOT_TABLE_ROWS = 10;
 type PanelRuntimeTableEntry = {
   id: string;
   hubId?: string;
-  columns: Array<{ name: string; fieldKey: string; readOnly?: boolean }>;
+  columns: TableLiveState['columns'];
   rowCount: number;
   rows?: TableRowRead[];
   rowsOmitted?: number;

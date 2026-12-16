@@ -12,11 +12,13 @@ import { CellErrors, cellErrorKey } from './validation';
  *    is still red — the value is wrong — but the save goes through: staged
  *    data exists to be corrected, and a half-fixed row is better stored than
  *    lost.
+ *  - `rollback`: a rejected relationship change. The restored links are
+ *    already saved, so the error stays visible without blocking other edits.
  *  - `assistant`: a custom check run by the Feathery assistant against the
  *    table (a verification rule, a cross-reference, a judgement call). Always
  *    a warning (orange), never blocking — the hub has no rule behind it.
  */
-type IssueSource = 'hub_rule' | 'assistant';
+type IssueSource = 'hub_rule' | 'rollback' | 'assistant';
 type IssueSeverity = 'error' | 'warning';
 
 export type CellIssue = {
@@ -174,6 +176,7 @@ export function resolveTableIssues(
 type BuildCellIssuesOptions = {
   /** Hub field-rule failures (client-side mirror plus server rejections). */
   ruleErrors: CellErrors;
+  rolledBackCells?: ReadonlySet<string>;
   /** Assistant findings, already expanded onto cells. */
   assistantMessages: CellErrors;
   /**
@@ -192,6 +195,7 @@ const rowOfKey = (key: string) => Number(key.slice(0, key.indexOf(':')));
  */
 export function buildCellIssues({
   ruleErrors,
+  rolledBackCells,
   assistantMessages,
   isRowVerified
 }: BuildCellIssuesOptions): CellIssues {
@@ -205,11 +209,12 @@ export function buildCellIssues({
     };
   });
   Object.entries(ruleErrors).forEach(([key, message]) => {
+    const rolledBack = rolledBackCells?.has(key);
     issues[key] = {
       message,
-      source: 'hub_rule',
+      source: rolledBack ? 'rollback' : 'hub_rule',
       severity: 'error',
-      blocking: isRowVerified(rowOfKey(key))
+      blocking: !rolledBack && isRowVerified(rowOfKey(key))
     };
   });
   return issues;
@@ -220,14 +225,21 @@ type IssueCounts = {
   blocking: number;
   /** Hub rule errors on unverified rows: red, but the save still goes through. */
   errors: number;
+  rollbacks: number;
   /** Assistant findings. */
   warnings: number;
 };
 
 export function countIssues(issues: CellIssues): IssueCounts {
-  const counts: IssueCounts = { blocking: 0, errors: 0, warnings: 0 };
+  const counts: IssueCounts = {
+    blocking: 0,
+    errors: 0,
+    rollbacks: 0,
+    warnings: 0
+  };
   Object.values(issues).forEach((issue) => {
     if (issue.blocking) counts.blocking += 1;
+    else if (issue.source === 'rollback') counts.rollbacks += 1;
     else if (issue.severity === 'error') counts.errors += 1;
     else counts.warnings += 1;
   });

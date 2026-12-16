@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  act,
   createEvent,
   fireEvent,
   render,
@@ -8,7 +9,10 @@ import {
   within
 } from '@testing-library/react';
 import TableElement from '../index';
-import { fieldValues } from '../../../../utils/init';
+import { defaultClient, fieldValues } from '../../../../utils/init';
+import internalState, {
+  setFormInternalState
+} from '../../../../utils/internalState';
 import { SpreadsheetTable } from '../spreadsheet/SpreadsheetTable';
 
 const COLUMNS = [
@@ -941,5 +945,294 @@ describe('tab order across rows', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(cell('Boulder')).toBeInTheDocument();
     selected('Bob');
+  });
+});
+
+describe('spreadsheet relationship picker', () => {
+  const formId = 'relationship-picker-form';
+  const field = 'house & family';
+  afterEach(() => {
+    delete internalState[formId];
+  });
+
+  const setup = async (
+    many: boolean,
+    failure?: string,
+    precedingRows: { id: string; data: { name: string } }[] = []
+  ) => {
+    setFormInternalState(formId, {});
+    const request = jest.fn(async (_url: string, _options: RequestInit) => ({
+      ok: !failure,
+      json: async () =>
+        failure
+          ? [failure]
+          : {
+              results: [
+                { id: 'older', label: 'Past the limit', linked: many },
+                { id: 'next', label: 'Jones', linked: false }
+              ]
+            }
+    }));
+    const client = {
+      _fetch: request,
+      formKey: 'form + one',
+      searchHubRelationOptions: defaultClient.searchHubRelationOptions,
+      getHubSchemas: async () => ({
+        hubs: [
+          {
+            id: 'hub1',
+            fields: [
+              { id: 'name', key: 'name', type: 'text' },
+              { id: 'field', key: field, type: 'relation', relation_many: many }
+            ]
+          }
+        ]
+      }),
+      dataHubAction: jest.fn().mockResolvedValue([
+        ...precedingRows,
+        {
+          id: 'entry1',
+          data: { name: 'Alice' },
+          relations: {
+            [field]: {
+              items: [{ id: 'one', label: 'Smith' }],
+              count: many ? 26 : 1
+            }
+          }
+        }
+      ])
+    };
+    render(
+      <TableElement
+        element={makeElement({
+          data_source: 'hub',
+          hub_id: 'hub1',
+          add_delete_rows: true
+        })}
+        formId={formId}
+        client={client}
+        responsiveStyles={mockStyles()}
+      />
+    );
+    const target = (
+      await screen.findByText(many ? 'Smith, +25 more' : 'Smith')
+    ).closest('[role="gridcell"]')!;
+    return { target, request, action: client.dataHubAction };
+  };
+
+  test('typing searches once for the saved row, checks unlisted links and commits on Done', async () => {
+    const { target, request } = await setup(true);
+    fireEvent.mouseDown(target);
+    fireEvent.keyDown(grid(), { key: 'p' });
+    const input = await screen.findByPlaceholderText('Search records');
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('p');
+    fireEvent.change(input, { target: { value: 'pa' } });
+    fireEvent.change(input, { target: { value: 'past & next' } });
+    expect(
+      await screen.findByRole('option', { name: 'Past the limit' })
+    ).toHaveAttribute('aria-selected', 'true');
+    expect(request).toHaveBeenCalledTimes(1);
+    const [url, options] = request.mock.calls[0];
+    expect(url).toContain('hub/hub1/relation_options/?');
+    expect(Object.fromEntries(new URLSearchParams(url.split('?')[1]))).toEqual({
+      field: 'house & family',
+      search: 'past & next',
+      entry_id: 'entry1',
+      form_key: 'form + one'
+    });
+    expect(options.method).toBe('GET');
+    expect(screen.queryByText('Clear all')).toBeNull();
+    fireEvent.click(screen.getByRole('option', { name: 'Jones' }));
+    expect(screen.getByRole('option', { name: 'Jones' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(target).toHaveTextContent('Smith, Jones, +25 more');
+    expect(options.signal?.aborted).toBe(true);
+  });
+
+  test('Space in a multiword search leaves the implicit result alone', async () => {
+    const { target } = await setup(true);
+    fireEvent.doubleClick(target);
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'Past' } });
+    const option = await screen.findByRole('option', {
+      name: 'Past the limit'
+    });
+    expect(input).toHaveAttribute('aria-activedescendant', option.id);
+    expect(fireEvent.keyDown(input, { key: ' ' })).toBe(true);
+    expect(option).toHaveAttribute('aria-selected', 'true');
+    fireEvent.change(input, { target: { value: 'Past the' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  test('the combobox keeps the same active record across repeated Space toggles', async () => {
+    const { target } = await setup(true);
+    fireEvent.doubleClick(target);
+    const input = screen.getByRole('combobox');
+    expect(input).toHaveFocus();
+    expect(input).toHaveAttribute('aria-expanded', 'true');
+    expect(input).toHaveAttribute(
+      'aria-controls',
+      screen.getByRole('listbox').id
+    );
+    const jones = await screen.findByRole('option', { name: 'Jones' });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(input).toHaveAttribute('aria-activedescendant', jones.id);
+    fireEvent.keyDown(input, { key: ' ' });
+    expect(jones).toHaveAttribute('aria-selected', 'true');
+    expect(input).toHaveAttribute('aria-activedescendant', jones.id);
+    fireEvent.keyDown(input, { key: ' ' });
+    expect(jones).toHaveAttribute('aria-selected', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  test('Robin moving focus commits the open picker before changing cells', async () => {
+    const { target } = await setup(true);
+    fireEvent.doubleClick(target);
+    fireEvent.click(screen.getByRole('option', { name: 'Smith' }));
+    act(() => {
+      const table = internalState[formId].tables?.get('table1');
+      expect(table?.focusCell(0, 'name')).toEqual({ ok: true });
+    });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(target).toHaveTextContent('+25 more');
+    expect(target).not.toHaveTextContent('Smith');
+    await waitFor(() =>
+      expect(cell('Alice')).toHaveAttribute('aria-selected', 'true')
+    );
+    fireEvent.keyDown(grid(), { key: 'z', ctrlKey: true });
+    expect(target).toHaveTextContent('Smith, +25 more');
+  });
+
+  test('an open search refreshes after a saved link falls outside the listed items', async () => {
+    const { target, request, action } = await setup(true);
+    fireEvent.doubleClick(target);
+    fireEvent.click(await screen.findByRole('option', { name: 'Jones' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    let resolveSave!: (value: unknown) => void;
+    action.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSave = resolve;
+      })
+    );
+    save();
+    await waitFor(() =>
+      expect(action).toHaveBeenCalledWith(
+        expect.objectContaining({
+          relations: { [field]: { add: ['next'], remove: [] } }
+        })
+      )
+    );
+
+    fireEvent.doubleClick(target);
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'Jo' } });
+    await screen.findByRole('option', { name: 'Past the limit' });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    const jonesId = screen.getByRole('option', { name: 'Jones' }).id;
+    expect(input).toHaveAttribute('aria-activedescendant', jonesId);
+    const [url, options] = request.mock.calls[1];
+    request.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        results: [
+          { id: 'older', label: 'Past the limit', linked: true },
+          { id: 'next', label: 'Jones', linked: true }
+        ]
+      })
+    });
+    await act(async () => {
+      resolveSave({
+        updated: 1,
+        relations: {
+          [field]: { items: [{ id: 'one', label: 'Smith' }], count: 27 }
+        }
+      });
+    });
+    expect(options.signal?.aborted).toBe(true);
+    expect(input).toHaveValue('Jo');
+    const jones = await screen.findByRole('option', { name: 'Jones' });
+    expect(request.mock.calls[2][0]).toBe(url);
+    expect(jones).toHaveAttribute('aria-selected', 'true');
+    expect(input).toHaveAttribute('aria-activedescendant', jonesId);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(target).toHaveTextContent('Smith, +25 more');
+    fireEvent.keyDown(grid(), { key: 'z', ctrlKey: true });
+    expect(target).toHaveTextContent('Smith, +26 more');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  test('undo cannot restore a removed last row’s link onto a newly appended row', async () => {
+    const kept = { id: 'entry0', data: { name: 'Bob' } };
+    const { target, action } = await setup(false, undefined, [kept]);
+    fireEvent.doubleClick(target);
+    fireEvent.click(await screen.findByRole('option', { name: 'Jones' }));
+    action.mockResolvedValueOnce({
+      updated: 1,
+      relations: {
+        [field]: { items: [{ id: 'next', label: 'Jones saved' }], count: 1 }
+      }
+    });
+    save();
+    await screen.findByText('Jones saved');
+    expect(action).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        operation: 'update',
+        where: [{ entryId: 'entry1' }]
+      })
+    );
+
+    action.mockResolvedValue([kept]);
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByText('Alice')).toBeNull());
+    expect(screen.getByText('Bob')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '+ Add row' }));
+    fireEvent.keyDown(grid(), { key: 'z', ctrlKey: true });
+    expect(screen.queryByText('Smith')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  test('shows the API search error in the open picker', async () => {
+    const message = 'That search took too long; type more of the name';
+    const { target } = await setup(false, message);
+    fireEvent.doubleClick(target);
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByPlaceholderText('Search records')).toHaveFocus();
+  });
+
+  test('paste cannot seed a link, single selection commits and Delete clears', async () => {
+    const { target } = await setup(false);
+    fireEvent.mouseDown(target);
+    fireEvent.paste(grid(), { clipboardData: { getData: () => 'not a link' } });
+    expect(target).toHaveTextContent('Smith');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    fireEvent.doubleClick(target);
+    fireEvent.click(await screen.findByRole('option', { name: 'Jones' }));
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(target).toHaveTextContent('Jones');
+    fireEvent.keyDown(grid(), { key: 'Delete' });
+    expect(target).not.toHaveTextContent('Jones');
+  });
+
+  test('many Delete opens the picker, Escape cancels and blur commits', async () => {
+    const { target } = await setup(true);
+    fireEvent.mouseDown(target);
+    fireEvent.keyDown(grid(), { key: 'Delete' });
+    const input = await screen.findByPlaceholderText('Search records');
+    fireEvent.keyDown(input, { key: ' ' });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(target).toHaveTextContent('Smith, +25 more');
+    fireEvent.doubleClick(target);
+    fireEvent.click(screen.getByRole('option', { name: 'Smith' }));
+    fireEvent.blur(screen.getByPlaceholderText('Search records'));
+    expect(target).toHaveTextContent('+25 more');
+    expect(target).not.toHaveTextContent('Smith');
   });
 });
