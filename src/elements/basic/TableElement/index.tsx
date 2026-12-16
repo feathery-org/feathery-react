@@ -161,6 +161,7 @@ function TableElement({
   const hub = useHubTableSource({
     element,
     client,
+    formId,
     enabled: isHub,
     blockRefetch: hasPendingEdits
   });

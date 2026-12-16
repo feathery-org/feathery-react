@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { featheryWindow } from '../../../utils/browser';
 import { fieldValues } from '../../../utils/init';
 import { HubFieldSchema, HubSchema } from '../../components/dataMapping/types';
+import { HubLink, publishShownRecords } from '../../../utils/shownHubRecords';
 import {
   CellRules,
   CellErrorConstraints,
@@ -39,6 +40,9 @@ type HubRow = {
   data: Record<string, any>;
   // Relation field key -> its linked entries' labels, for display only.
   relationLabels?: Record<string, string>;
+  // Relation field key -> the linked entries the Hub listed, for host reads
+  // and for telling a many-side change's additions from its removals.
+  links?: Record<string, HubLink[]>;
   // Only meaningful when a verification filter was sent: the Hub labels each
   // entry then. Writes to an unverified row must say so, since update and
   // delete default to the verified set server-side.
@@ -126,6 +130,8 @@ type UseHubTableSourceProps = {
       }
     | null
     | undefined;
+  // The form the table belongs to, so the rows it loads count as shown on it.
+  formId?: string;
   enabled: boolean;
   /**
    * Holds off background resyncs. A refetch replaces every row, so it would
@@ -151,6 +157,8 @@ type UseHubTableSourceReturn = {
   // Whether each row is verified, in row order. A staged (unverified) row is
   // not held to the hub's field rules until it is verified.
   rowVerified: boolean[];
+  // Each row's linked records by hub field key, in row order.
+  rowLinks: Array<Record<string, HubLink[]>>;
   refetch: () => void;
   handleCellEdit: (fieldKey: string, rowIndex: number, newValue: any) => void;
   handleCellsEdit: (writes: CellWrite[]) => void;
@@ -200,6 +208,7 @@ const errorMessages = (error: any): string[] => {
 export function useHubTableSource({
   element,
   client,
+  formId,
   enabled,
   blockRefetch = false
 }: UseHubTableSourceProps): UseHubTableSourceReturn {
@@ -237,6 +246,7 @@ export function useHubTableSource({
   const loadedSchemaRef = useRef<{
     hubId: string;
     fields: HubFieldSchema[];
+    labelFieldId?: string | null;
   } | null>(null);
   // Static mode keeps its schema across loads, so a new hub must drop it.
   useEffect(() => {
@@ -411,6 +421,33 @@ export function useHubTableSource({
   // field named before) cannot land on top of the current one.
   const loadSeq = useRef(0);
 
+  // The rows the Hub holds count as shown on this form, labelled the way the
+  // Hub labels its records; a record with no label is named by its id.
+  const publishRows = useCallback(
+    (hubId: string, loaded: HubRow[]) => {
+      if (!formId) return;
+      const schema = loadedSchemaRef.current;
+      const labelKey = schema?.fields.find(
+        (field) => field.id === schema.labelFieldId
+      )?.key;
+      publishShownRecords(
+        formId,
+        tableId,
+        hubId,
+        loaded
+          .filter((row) => row.entryId)
+          .map((row) => {
+            const label = labelKey ? row.data[labelKey] : undefined;
+            return {
+              id: row.entryId as string,
+              label: label == null || label === '' ? null : String(label)
+            };
+          })
+      );
+    },
+    [formId, tableId]
+  );
+
   const loadEntries = useCallback(async () => {
     if (!enabled || !client?.dataHubAction) return;
     const seq = ++loadSeq.current;
@@ -518,7 +555,8 @@ export function useHubTableSource({
       if (Array.isArray(hubSchema?.fields)) {
         loadedSchemaRef.current = {
           hubId: targetHubId,
-          fields: hubSchema.fields
+          fields: hubSchema.fields,
+          labelFieldId: hubSchema.label_field_id
         };
         setSchemaFields(hubSchema.fields);
       }
@@ -529,17 +567,20 @@ export function useHubTableSource({
       const list: HubEntry[] = Array.isArray(entries.list) ? entries.list : [];
       // The fresh rows carry the Hub's own verified flags.
       settledVerified.current.clear();
-      commitRows(
-        orderLikeGrid(list, rowsRef.current).map((entry) => ({
+      const loadedRows: HubRow[] = orderLikeGrid(list, rowsRef.current).map(
+        (entry) => ({
           localId: `entry:${entry.id}`,
           entryId: entry.id,
           data: { ...entry.data },
           relationLabels: relationLabels(entry.relations),
+          links: entryLinks(entry.relations),
           // The Hub only labels entries when a verification filter was sent;
           // with the default filter every row it returns is verified.
           verified: entry.verified ?? true
-        }))
+        })
       );
+      commitRows(loadedRows);
+      publishRows(targetHubId, loadedRows);
     } catch (error) {
       if (!isStale()) setErrors(errorMessages(error));
     } finally {
@@ -553,6 +594,7 @@ export function useHubTableSource({
     hubRef,
     client,
     commitRows,
+    publishRows,
     verification,
     where,
     loadKey
@@ -622,6 +664,7 @@ export function useHubTableSource({
   const entryIds = useMemo(() => rows.map((row) => row.entryId), [rows]);
 
   const rowVerified = useMemo(() => rows.map((row) => row.verified), [rows]);
+  const rowLinks = useMemo(() => rows.map((row) => row.links ?? {}), [rows]);
 
   const cellRules = useMemo(
     () =>
@@ -841,6 +884,7 @@ export function useHubTableSource({
               data: { ...r.data, ...created.data },
               errors: { ...r.errors, ...createdErrors }
             }));
+            publishRows(hubId, rowsRef.current);
             if (!createdError && !row.verified && autoVerify) {
               await autoVerifyRow(localId, created.id);
             }
@@ -870,6 +914,7 @@ export function useHubTableSource({
     [
       syntheticToHubKey,
       commitRows,
+      publishRows,
       updateRow,
       enqueue,
       hubId,
@@ -1041,6 +1086,7 @@ export function useHubTableSource({
     cellErrorConstraints,
     cellRules,
     rowVerified,
+    rowLinks,
     refetch,
     handleCellEdit,
     handleCellsEdit,
@@ -1084,6 +1130,16 @@ function fieldsToRead(
 ): string[] | undefined {
   if (!fields?.some((field) => field.type === HUB_RELATION_TYPE)) return;
   return fields.map((field) => field.key);
+}
+
+/** Each relation's listed links, as the Hub returned them. */
+function entryLinks(
+  relations: HubEntry['relations']
+): Record<string, HubLink[]> {
+  if (!relations) return {};
+  return Object.fromEntries(
+    Object.entries(relations).map(([key, { items }]) => [key, items])
+  );
 }
 
 /** Each relation's linked entry labels as one display string. */

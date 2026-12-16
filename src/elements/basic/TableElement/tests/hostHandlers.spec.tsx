@@ -10,6 +10,11 @@ import {
 import TableElement from '../index';
 import internalState from '../../../../utils/internalState';
 import { fieldValues } from '../../../../utils/init';
+import {
+  _clearShownHubRecords,
+  isShownRecord,
+  shownLabel
+} from '../../../../utils/shownHubRecords';
 import type { TableHandlers } from '../../../../utils/formActions/tables';
 import {
   SpreadsheetTable,
@@ -116,6 +121,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  _clearShownHubRecords();
   delete (internalState as any)[FORM];
   delete (fieldValues as any).name_key;
   delete (fieldValues as any).age_key;
@@ -323,6 +329,36 @@ describe('a hub spreadsheet table', () => {
 
   afterEach(() => {
     restoreLayout?.();
+  });
+
+  const relationSchemas = () =>
+    Promise.resolve({
+      hubs: [
+        {
+          id: 'hub1',
+          label_field_id: 'hf1',
+          fields: [
+            { id: 'hf1', key: 'name', type: 'text' },
+            { id: 'hf2', key: 'email', type: 'text' },
+            {
+              id: 'hf3',
+              key: 'household',
+              type: 'relation',
+              relation_target_hub: 'hub-households',
+              relation_many: false
+            }
+          ]
+        }
+      ]
+    });
+
+  it('publishes the rows it loads as records the form has shown, labelled by the hub', async () => {
+    await renderHubTable({}, { getHubSchemas: relationSchemas });
+
+    await waitFor(() =>
+      expect(isShownRecord(FORM, 'hub1', 'entry1')).toBe(true)
+    );
+    expect(shownLabel(FORM, 'hub1', 'entry2')).toBe('Bob');
   });
 
   it('names rows by entry id and columns by hub field key, with the hub in the live state', async () => {
