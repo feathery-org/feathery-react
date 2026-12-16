@@ -102,7 +102,10 @@ describe('useHubTableSource - hub chosen by hidden field', () => {
     await waitFor(() => expect(result.current.entryIds).toEqual(['e-people']));
   });
 
-  test('clearing the hub field stops the old rows counting as shown', async () => {
+  test.each([
+    ['clearing the hub field', ''],
+    ['naming a hub that does not exist', 'no-such-hub']
+  ])('%s stops the old rows counting as shown', async (_change, nextRef) => {
     (fieldValues as any).which_hub = 'orgs';
     const client = {
       dataHubAction: jest.fn(({ hubId }: any) =>
@@ -118,7 +121,7 @@ describe('useHubTableSource - hub chosen by hidden field', () => {
     await waitFor(() => expect(result.current.entryIds).toEqual(['e-orgs']));
     expect(isShownRecord('form', 'hub-orgs', 'e-orgs')).toBe(true);
 
-    (fieldValues as any).which_hub = '';
+    (fieldValues as any).which_hub = nextRef;
     rerender();
     await waitFor(() => expect(result.current.entryIds).toEqual([]));
 

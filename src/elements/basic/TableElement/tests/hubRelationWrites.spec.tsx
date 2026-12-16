@@ -1,4 +1,5 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, fireEvent, renderHook, waitFor } from '@testing-library/react';
+import { featheryWindow } from '../../../../utils/browser';
 import { useHubTableSource } from '../useHubTableSource';
 import { _clearShownHubRecords } from '../../../../utils/shownHubRecords';
 
@@ -213,6 +214,23 @@ describe('relation links through the hub table source', () => {
     expect(writes()[0]).not.toHaveProperty('relations');
   });
 
+  it('writes no link once the cell stops showing the staged targets', async () => {
+    const { hook, writes } = await mountSource();
+    act(() => {
+      hook.result.current.stageLinks(0, HOUSEHOLD, [
+        { id: 'h2', label: 'Jones' }
+      ]);
+      // An undo put the old text back before the save.
+      hook.result.current.handleCellsEdit([
+        { fieldKey: HOUSEHOLD, rowIndex: 0, value: 'Smith' },
+        { fieldKey: NAME, rowIndex: 0, value: 'Alicia' }
+      ]);
+    });
+
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]).not.toHaveProperty('relations');
+  });
+
   it('puts the old links back when the Hub refuses the write', async () => {
     const { hook, dataHubAction } = await mountSource();
     dataHubAction.mockImplementationOnce(() =>
@@ -261,6 +279,19 @@ describe('relation links through the hub table source', () => {
     expect(hook.result.current.hubFieldValues[ADVISORS]).toEqual(['Cy, Di']);
   });
 
+  it('does not flag a refused write on a cell a later write saved', async () => {
+    const { hook, dataHubAction } = await mountSource();
+    refuseNextWrite(dataHubAction);
+    act(() => {
+      writeLinks(hook, ADVISORS, [{ id: 'a2', label: 'Ben' }]);
+      writeLinks(hook, ADVISORS, [{ id: 'a3', label: 'Cy' }]);
+    });
+
+    await waitFor(() => expect(hook.result.current.saving).toBe(false));
+    expect(hook.result.current.errors).toEqual(['Link refused']);
+    expect(hook.result.current.cellErrors).toEqual({});
+  });
+
   it('diffs a many-side change against the links an earlier write left', async () => {
     const { hook, writes } = await mountSource();
     act(() => {
@@ -274,6 +305,86 @@ describe('relation links through the hub table source', () => {
     await waitFor(() => expect(writes()).toHaveLength(2));
     expect(writes()[1].relations).toEqual({
       advisors: { add: [], remove: ['a2'] }
+    });
+  });
+
+  it("diffs a new record's many-side change against the links it was created with", async () => {
+    const { hook, writes } = await mountSource();
+    act(() => hook.result.current.handleInsertRow(0));
+    act(() => {
+      const shown = hook.result.current.stageLinks(0, ADVISORS, [
+        { id: 'a1', label: 'Ann' }
+      ]);
+      hook.result.current.handleCellsEdit([
+        { fieldKey: NAME, rowIndex: 0, value: 'Cara' },
+        { fieldKey: ADVISORS, rowIndex: 0, value: shown }
+      ]);
+    });
+    await waitFor(() =>
+      expect(hook.result.current.entryIds[0]).toBe('entry-new')
+    );
+
+    act(() =>
+      writeLinks(hook, ADVISORS, [
+        { id: 'a1', label: 'Ann' },
+        { id: 'a2', label: 'Ben' }
+      ])
+    );
+
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    expect(writes()[1].relations).toEqual({
+      advisors: { add: ['a2'], remove: [] }
+    });
+  });
+
+  it('diffs against the links a load found while an earlier write was in flight', async () => {
+    const { hook, writes, dataHubAction } = await mountSource();
+    let finishLoad!: (list: typeof entries) => void;
+    let finishWrite!: (result: { updated: number }) => void;
+    dataHubAction
+      .mockImplementationOnce(
+        () =>
+          new Promise<typeof entries>((resolve) => {
+            finishLoad = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<{ updated: number }>((resolve) => {
+            finishWrite = resolve;
+          })
+      );
+    // A resync is still reading when the host's write is queued.
+    act(() => {
+      fireEvent(featheryWindow(), new Event('focus'));
+    });
+    act(() => writeLinks(hook, HOUSEHOLD, [{ id: 'h2', label: 'Jones' }]));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+
+    // The resync finds Ben unlinked in the Hub, then the write lands.
+    await act(async () =>
+      finishLoad([
+        {
+          ...entries[0],
+          relations: {
+            ...entries[0].relations,
+            advisors: { items: [{ id: 'a1', label: 'Ann' }], count: 1 }
+          }
+        }
+      ])
+    );
+    await act(async () => finishWrite({ updated: 1 }));
+    await waitFor(() => expect(hook.result.current.saving).toBe(false));
+    act(() =>
+      writeLinks(hook, ADVISORS, [
+        { id: 'a1', label: 'Ann' },
+        { id: 'a3', label: 'Cy' }
+      ])
+    );
+
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    expect(writes()[1].relations).toEqual({
+      advisors: { add: ['a3'], remove: [] }
     });
   });
 
@@ -352,6 +463,30 @@ describe('relation links through the hub table source', () => {
     expect(writes()[1].relations).toEqual({
       advisors: { add: [], remove: ['a2'] }
     });
+  });
+
+  it('forgets the targets of a write whose row was gone when it ran', async () => {
+    const { hook, writes, dataHubAction } = await mountSource();
+    // The delete is refused, so the row comes back after its link write was
+    // dropped.
+    refuseNextWrite(dataHubAction);
+    act(() => {
+      writeLinks(hook, HOUSEHOLD, [{ id: 'h2', label: 'Jones' }]);
+      hook.result.current.handleDeleteRow(0);
+    });
+    await waitFor(() => expect(hook.result.current.saving).toBe(false));
+    expect(hook.result.current.entryIds).toEqual(['entry1']);
+
+    act(() => {
+      hook.result.current.handleCellsEdit([
+        { fieldKey: HOUSEHOLD, rowIndex: 0, value: 'Jones' },
+        { fieldKey: NAME, rowIndex: 0, value: 'Alicia' }
+      ]);
+    });
+
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    expect(writes()[0].operation).toBe('delete');
+    expect(writes()[1]).not.toHaveProperty('relations');
   });
 
   it('drops staged targets when the edit is discarded', async () => {

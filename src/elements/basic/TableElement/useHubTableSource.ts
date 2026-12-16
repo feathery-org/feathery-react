@@ -913,9 +913,7 @@ export function useHubTableSource({
         const changes = changesByLocalId.get(localId) ?? {};
         const links = linksByLocalId.get(localId);
         enqueue(async () => {
-          if (!hubId || !client?.dataHubAction) return;
           const row = rowsRef.current.find((r) => r.localId === localId);
-          if (!row) return;
           const changedKeys = [
             ...Object.keys(changes),
             ...Object.keys(links ?? {})
@@ -924,7 +922,7 @@ export function useHubTableSource({
           // The links this write carries. A new record takes every link its
           // row holds, so a create retried after a refusal still sends the
           // links of the refused attempt.
-          const carriedLinks = (row.entryId ? links : row.links) ?? {};
+          const carriedLinks = (row && !row.entryId ? row.links : links) ?? {};
           // Read now rather than when the cell was edited: the writes queued
           // ahead of this one have run, whether the Hub took them or not.
           const heldLinks = hubLinks.current.get(localId) ?? {};
@@ -940,6 +938,9 @@ export function useHubTableSource({
             };
           };
           try {
+            // Inside the `try`, so a write that cannot run still lets go of
+            // the targets staged for it.
+            if (!hubId || !client?.dataHubAction || !row) return;
             if (row.entryId) {
               const result = await client.dataHubAction({
                 hubId,
@@ -966,7 +967,12 @@ export function useHubTableSource({
               // nothing — deleted or verified elsewhere since it was loaded —
               // is a failure the caller has to notice for itself.
               if (result?.updated === 0) throw new Error(ROW_GONE_MESSAGE);
-              hubLinks.current.set(localId, { ...heldLinks, ...carriedLinks });
+              // Merged into what is held now, not before the request: a load
+              // that was already reading may have landed during it.
+              hubLinks.current.set(localId, {
+                ...hubLinks.current.get(localId),
+                ...carriedLinks
+              });
               // A staged row is stored even when it breaks a field rule, and
               // the Hub reports the rule it broke alongside the success. Keep
               // it on the cells so the grid can flag them; the row is
@@ -1055,14 +1061,18 @@ export function useHubTableSource({
             const constraint = constraintIdentity(payload?.constraint);
             const previous = previousByLocalId.get(localId) ?? {};
             updateRow(localId, (r) => {
-              // A failed update puts back the links the Hub holds, in the
-              // cells still showing this write's targets: a cell edited since
-              // has its own write queued. A failed create keeps its links,
-              // like its typed values.
+              // The relation cells still showing this write's targets. A cell
+              // edited since has its own write queued, which answers for it.
+              const unsupersededLinkKeys = Object.keys(links ?? {}).filter(
+                (key) => r.links?.[key] === links?.[key]
+              );
+              // A failed update puts back the links the Hub holds. A failed
+              // create keeps its links, like its typed values.
               const restoredLinks = Object.fromEntries(
-                Object.entries(r.entryId ? carriedLinks : {})
-                  .filter(([key, targets]) => r.links?.[key] === targets)
-                  .map(([key]) => [key, heldLinks[key] ?? []])
+                (r.entryId ? unsupersededLinkKeys : []).map((key) => [
+                  key,
+                  heldLinks[key] ?? []
+                ])
               );
               return {
                 ...r,
@@ -1083,7 +1093,10 @@ export function useHubTableSource({
                 errors: {
                   ...r.errors,
                   ...Object.fromEntries(
-                    changedKeys.map((key) => [key, { message, constraint }])
+                    [...dataKeys, ...unsupersededLinkKeys].map((key) => [
+                      key,
+                      { message, constraint }
+                    ])
                   )
                 }
               };
