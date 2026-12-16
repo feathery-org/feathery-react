@@ -134,8 +134,7 @@ export const linkHeadersForUrl = (
   const explicitFormKey =
     typeof formKeyOrOptions === 'string'
       ? formKeyOrOptions
-      : extractFormKeyFromBody(formKeyOrOptions?.body) ??
-        activeRequestFormKey;
+      : extractFormKeyFromBody(formKeyOrOptions?.body) ?? activeRequestFormKey;
   const secret = resolveSecret(explicitFormKey ?? extractFormKeyFromUrl(url));
   if (secret) headers[EMBED_SECRET_HEADER] = secret;
 

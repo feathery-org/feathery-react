@@ -501,19 +501,20 @@ function Form({
   const [formName, setFormName] = useState('');
   const [formId, setFormId] = useState(formIdProp);
   const secretOwnerRef = useRef<symbol | undefined>(undefined);
-  if (!secretOwnerRef.current) secretOwnerRef.current = Symbol('form-secret');
   const isMountedRef = useRef(true);
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
-      if (secretOwnerRef.current)
-        clearOwnerFormSecrets(secretOwnerRef.current);
+      if (secretOwnerRef.current) {
+        clearOwnerFormSecrets?.(secretOwnerRef.current);
+      }
     };
   }, []);
   useEffect(() => {
     const trimmed = secret?.trim() ?? '';
     if (!trimmed) return;
+    if (!secretOwnerRef.current) secretOwnerRef.current = Symbol('form-secret');
     const owner = secretOwnerRef.current;
     setFormSecret(formId, trimmed, owner);
     return () => {
@@ -2159,8 +2160,11 @@ function Form({
       .then(({ steps, form_name: formNameResult, ...res }: any) => {
         setFormName(formNameResult);
         if (res.new_form_id) {
-          if (secret && isMountedRef.current)
+          if (secret && isMountedRef.current) {
+            if (!secretOwnerRef.current)
+              secretOwnerRef.current = Symbol('form-secret');
             setFormSecret(res.new_form_id, secret, secretOwnerRef.current);
+          }
           setFormId(res.new_form_id);
         }
         steps = steps.reduce((result: any, step: any) => {
