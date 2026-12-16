@@ -93,6 +93,26 @@ const mountSource = async (properties: Record<string, any> = {}) => {
   return { hook, writes, dataHubAction };
 };
 
+type MountedSource = Awaited<ReturnType<typeof mountSource>>;
+
+// A host write to one relation cell of the first row: its targets are staged,
+// then the text the cell shows is committed.
+const writeLinks = (
+  hook: MountedSource['hook'],
+  fieldKey: string,
+  links: Array<{ id: string; label: string | null }>
+) => {
+  const shown = hook.result.current.stageLinks(0, fieldKey, links);
+  hook.result.current.handleCellsEdit([
+    { fieldKey, rowIndex: 0, value: shown }
+  ]);
+};
+
+const refuseNextWrite = (dataHubAction: MountedSource['dataHubAction']) =>
+  dataHubAction.mockImplementationOnce(() =>
+    Promise.reject(new Error('Link refused'))
+  );
+
 describe('relation links through the hub table source', () => {
   afterEach(() => _clearShownHubRecords());
 
@@ -216,6 +236,122 @@ describe('relation links through the hub table source', () => {
     expect(hook.result.current.rowLinks[0].household).toEqual([
       { id: 'h1', label: 'Smith' }
     ]);
+  });
+
+  it('diffs a many-side change against what the Hub holds after a refused write', async () => {
+    const { hook, writes, dataHubAction } = await mountSource();
+    refuseNextWrite(dataHubAction);
+    act(() => {
+      writeLinks(hook, ADVISORS, [
+        { id: 'a2', label: 'Ben' },
+        { id: 'a3', label: 'Cy' }
+      ]);
+      // Queued behind the write the Hub is about to refuse.
+      writeLinks(hook, ADVISORS, [
+        { id: 'a3', label: 'Cy' },
+        { id: 'a4', label: 'Di' }
+      ]);
+    });
+
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    expect(writes()[1].relations).toEqual({
+      advisors: { add: ['a3', 'a4'], remove: ['a1', 'a2'] }
+    });
+    await waitFor(() => expect(hook.result.current.saving).toBe(false));
+    expect(hook.result.current.hubFieldValues[ADVISORS]).toEqual(['Cy, Di']);
+  });
+
+  it('diffs a many-side change against the links an earlier write left', async () => {
+    const { hook, writes } = await mountSource();
+    act(() => {
+      writeLinks(hook, ADVISORS, [
+        { id: 'a2', label: 'Ben' },
+        { id: 'a3', label: 'Cy' }
+      ]);
+      writeLinks(hook, ADVISORS, [{ id: 'a3', label: 'Cy' }]);
+    });
+
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    expect(writes()[1].relations).toEqual({
+      advisors: { add: [], remove: ['a2'] }
+    });
+  });
+
+  it('leaves another relation cell alone when one refused write is put back', async () => {
+    const { hook, writes, dataHubAction } = await mountSource();
+    refuseNextWrite(dataHubAction);
+    act(() => {
+      writeLinks(hook, HOUSEHOLD, [{ id: 'h2', label: 'Jones' }]);
+      writeLinks(hook, ADVISORS, [{ id: 'a1', label: 'Ann' }]);
+    });
+
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    await waitFor(() => expect(hook.result.current.saving).toBe(false));
+    expect(hook.result.current.rowLinks[0]).toEqual({
+      household: [{ id: 'h1', label: 'Smith' }],
+      advisors: [{ id: 'a1', label: 'Ann' }]
+    });
+  });
+
+  it('creates the record with its links when a refused create is retried', async () => {
+    const { hook, writes, dataHubAction } = await mountSource();
+    act(() => hook.result.current.handleInsertRow(0));
+    refuseNextWrite(dataHubAction);
+    act(() => {
+      const shown = hook.result.current.stageLinks(0, HOUSEHOLD, [
+        { id: 'h1', label: 'Smith' }
+      ]);
+      hook.result.current.handleCellsEdit([
+        { fieldKey: NAME, rowIndex: 0, value: 'Car' },
+        { fieldKey: HOUSEHOLD, rowIndex: 0, value: shown }
+      ]);
+    });
+    await waitFor(() => expect(hook.result.current.saving).toBe(false));
+
+    act(() => {
+      hook.result.current.handleCellsEdit([
+        { fieldKey: NAME, rowIndex: 0, value: 'Cara' }
+      ]);
+    });
+
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    expect(writes()[1]).toMatchObject({
+      operation: 'create',
+      data: { name: 'Cara' },
+      relations: { household: ['h1'] }
+    });
+  });
+
+  it('still writes targets staged for another cell while a write was in flight', async () => {
+    const { hook, writes, dataHubAction } = await mountSource();
+    let finishFirstWrite!: (result: { updated: number }) => void;
+    dataHubAction.mockImplementationOnce(
+      () =>
+        new Promise<{ updated: number }>((resolve) => {
+          finishFirstWrite = resolve;
+        })
+    );
+    act(() => writeLinks(hook, HOUSEHOLD, [{ id: 'h2', label: 'Jones' }]));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+
+    let shownAdvisors = '';
+    act(() => {
+      shownAdvisors = hook.result.current.stageLinks(0, ADVISORS, [
+        { id: 'a1', label: 'Ann' }
+      ]);
+    });
+    await act(async () => finishFirstWrite({ updated: 1 }));
+    await waitFor(() => expect(hook.result.current.saving).toBe(false));
+    act(() => {
+      hook.result.current.handleCellsEdit([
+        { fieldKey: ADVISORS, rowIndex: 0, value: shownAdvisors }
+      ]);
+    });
+
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    expect(writes()[1].relations).toEqual({
+      advisors: { add: [], remove: ['a2'] }
+    });
   });
 
   it('drops staged targets when the edit is discarded', async () => {

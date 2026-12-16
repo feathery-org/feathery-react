@@ -423,6 +423,13 @@ export function useHubTableSource({
     []
   );
 
+  // The links the Hub holds for each row as of the writes that have run, by
+  // local id then relation field key. A row shows a link change before its
+  // write has run, so a queued write reads this instead of the row: a
+  // many-side change is the difference from it, and a refused write puts it
+  // back.
+  const hubLinks = useRef(new Map<string, Record<string, HubLink[]>>());
+
   const commitRows = useCallback((nextRows: HubRow[]) => {
     rowsRef.current = nextRows;
     setRows(nextRows);
@@ -629,6 +636,10 @@ export function useHubTableSource({
           verified: entry.verified ?? true
         })
       );
+      hubLinks.current.clear();
+      loadedRows.forEach((row) =>
+        hubLinks.current.set(row.localId, row.links ?? {})
+      );
       commitRows(loadedRows);
       publishRows(targetHubId, loadedRows);
     } catch (error) {
@@ -824,12 +835,8 @@ export function useHubTableSource({
       // Row index -> the hub-field changes destined for that row.
       const changesByLocalId = new Map<string, Record<string, any>>();
       const previousByLocalId = new Map<string, Record<string, any>>();
-      // Row -> the relation targets destined for it, and the links it had.
+      // Row -> the relation targets destined for it.
       const linksByLocalId = new Map<string, Record<string, HubLink[]>>();
-      const previousLinksByLocalId = new Map<
-        string,
-        Record<string, HubLink[]>
-      >();
 
       writes.forEach(({ fieldKey, rowIndex, value }) => {
         const hubFieldKey = syntheticToHubKey[fieldKey];
@@ -844,9 +851,6 @@ export function useHubTableSource({
             ...linksByLocalId.get(target.localId),
             [hubFieldKey]: staged
           });
-          if (!previousLinksByLocalId.has(target.localId)) {
-            previousLinksByLocalId.set(target.localId, target.links ?? {});
-          }
           return;
         }
 
@@ -908,7 +912,6 @@ export function useHubTableSource({
       touched.forEach((localId) => {
         const changes = changesByLocalId.get(localId) ?? {};
         const links = linksByLocalId.get(localId);
-        const loadedLinks = previousLinksByLocalId.get(localId) ?? {};
         enqueue(async () => {
           if (!hubId || !client?.dataHubAction) return;
           const row = rowsRef.current.find((r) => r.localId === localId);
@@ -918,15 +921,22 @@ export function useHubTableSource({
             ...Object.keys(links ?? {})
           ];
           const dataKeys = Object.keys(changes);
+          // The links this write carries. A new record takes every link its
+          // row holds, so a create retried after a refusal still sends the
+          // links of the refused attempt.
+          const carriedLinks = (row.entryId ? links : row.links) ?? {};
+          // Read now rather than when the cell was edited: the writes queued
+          // ahead of this one have run, whether the Hub took them or not.
+          const heldLinks = hubLinks.current.get(localId) ?? {};
           // A single side takes its one record; a many side changes by what is
           // added and removed, so links the Hub did not list are kept.
           const relationChange = (key: string, targets: HubLink[]) => {
             const ids = targets.map((target) => target.id);
             if (!manyRelationKeys.has(key)) return ids;
-            const before = (loadedLinks[key] ?? []).map((link) => link.id);
+            const held = (heldLinks[key] ?? []).map((link) => link.id);
             return {
-              add: ids.filter((id) => !before.includes(id)),
-              remove: before.filter((id) => !ids.includes(id))
+              add: ids.filter((id) => !held.includes(id)),
+              remove: held.filter((id) => !ids.includes(id))
             };
           };
           try {
@@ -956,6 +966,7 @@ export function useHubTableSource({
               // nothing — deleted or verified elsewhere since it was loaded —
               // is a failure the caller has to notice for itself.
               if (result?.updated === 0) throw new Error(ROW_GONE_MESSAGE);
+              hubLinks.current.set(localId, { ...heldLinks, ...carriedLinks });
               // A staged row is stored even when it breaks a field rule, and
               // the Hub reports the rule it broke alongside the success. Keep
               // it on the cells so the grid can flag them; the row is
@@ -986,7 +997,11 @@ export function useHubTableSource({
             // fields).
             // A single row with `verification: unverified` is appended to
             // the staged set (the list form would replace it).
-            // A new record takes its links as plain lists, with its data.
+            // A new record takes its links as plain lists, with its data. A
+            // relation with no targets is left out, like any other unset one.
+            const newLinks = Object.entries(carriedLinks).filter(
+              ([, targets]) => targets.length
+            );
             const created:
               | (HubEntry & { error?: string; constraint?: unknown })
               | null = await client.dataHubAction({
@@ -994,10 +1009,10 @@ export function useHubTableSource({
               operation: 'create',
               ...(row.verified ? {} : { verification: 'unverified' }),
               data: row.data,
-              ...(links
+              ...(newLinks.length
                 ? {
                     relations: Object.fromEntries(
-                      Object.entries(links).map(([key, targets]) => [
+                      newLinks.map(([key, targets]) => [
                         key,
                         targets.map((target) => target.id)
                       ])
@@ -1008,6 +1023,7 @@ export function useHubTableSource({
             if (!created?.id) {
               throw new Error('Data Hub did not return a row ID');
             }
+            hubLinks.current.set(localId, carriedLinks);
             // A staged row is stored even when it breaks a field rule; the
             // Hub reports the rule so the grid can flag it as a warning.
             const createdError = created.error;
@@ -1038,36 +1054,52 @@ export function useHubTableSource({
             const payload = errorPayload(error);
             const constraint = constraintIdentity(payload?.constraint);
             const previous = previousByLocalId.get(localId) ?? {};
-            updateRow(localId, (r) => ({
-              ...r,
-              // A failed create keeps the typed values so the user can fix and
-              // retry; a failed update has stored values to fall back to.
-              data: r.entryId ? { ...r.data, ...previous } : r.data,
-              ...(links && r.entryId
-                ? {
-                    links: { ...r.links, ...loadedLinks },
-                    relationLabels: {
-                      ...r.relationLabels,
-                      ...Object.fromEntries(
-                        Object.keys(links).map((key) => [
-                          key,
-                          linkLabels(loadedLinks[key] ?? [])
-                        ])
-                      )
-                    }
-                  }
-                : {}),
-              errors: {
-                ...r.errors,
-                ...Object.fromEntries(
-                  changedKeys.map((key) => [key, { message, constraint }])
-                )
-              }
-            }));
+            updateRow(localId, (r) => {
+              // A failed update puts back the links the Hub holds, in the
+              // cells still showing this write's targets: a cell edited since
+              // has its own write queued. A failed create keeps its links,
+              // like its typed values.
+              const restoredLinks = Object.fromEntries(
+                Object.entries(r.entryId ? carriedLinks : {})
+                  .filter(([key, targets]) => r.links?.[key] === targets)
+                  .map(([key]) => [key, heldLinks[key] ?? []])
+              );
+              return {
+                ...r,
+                // A failed create keeps the typed values so the user can fix
+                // and retry; a failed update has stored values to fall back
+                // to.
+                data: r.entryId ? { ...r.data, ...previous } : r.data,
+                links: { ...r.links, ...restoredLinks },
+                relationLabels: {
+                  ...r.relationLabels,
+                  ...Object.fromEntries(
+                    Object.entries(restoredLinks).map(([key, held]) => [
+                      key,
+                      linkLabels(held)
+                    ])
+                  )
+                },
+                errors: {
+                  ...r.errors,
+                  ...Object.fromEntries(
+                    changedKeys.map((key) => [key, { message, constraint }])
+                  )
+                }
+              };
+            });
             setErrors(messages);
           } finally {
-            // The write has run, so its targets are no longer waiting.
-            if (links) stagedLinks.current.delete(localId);
+            // The write has run, so the targets it carried are no longer
+            // waiting. Targets staged since, for any cell of the row, are.
+            const stillStaged = Object.entries(
+              stagedLinks.current.get(localId) ?? {}
+            ).filter(([key, targets]) => carriedLinks[key] !== targets);
+            if (stillStaged.length) {
+              stagedLinks.current.set(localId, Object.fromEntries(stillStaged));
+            } else {
+              stagedLinks.current.delete(localId);
+            }
           }
         });
       });
