@@ -2,7 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { featheryWindow } from '../../../utils/browser';
 import { fieldValues } from '../../../utils/init';
 import { HubFieldSchema, HubSchema } from '../../components/dataMapping/types';
-import { HubLink, publishShownRecords } from '../../../utils/shownHubRecords';
+import {
+  HubLink,
+  isHostWrittenValue,
+  isShownRecord,
+  publishShownRecords,
+  shownLabel
+} from '../../../utils/shownHubRecords';
 import {
   CellRules,
   CellErrorConstraints,
@@ -43,6 +49,7 @@ type HubRow = {
   // Relation field key -> the linked entries the Hub listed, for host reads
   // and for telling a many-side change's additions from its removals.
   links?: Record<string, HubLink[]>;
+  missingRelationDefault?: boolean;
   // Only meaningful when a verification filter was sent: the Hub labels each
   // entry then. Writes to an unverified row must say so, since update and
   // delete default to the verified set server-side.
@@ -1042,6 +1049,11 @@ export function useHubTableSource({
               }
               return;
             }
+            if (row.missingRelationDefault) {
+              throw new Error(
+                'Select a linked record, then discard this row and add it again.'
+              );
+            }
             // Rows stay provisional until their first edit, so the first edit
             // is what creates them (an empty row would just fail required
             // fields).
@@ -1194,6 +1206,41 @@ export function useHubTableSource({
       // Defaults run after the blanks so they can also set a hidden column,
       // which has no grid column of its own. Field values are read now, so a
       // row keeps what the form said when it was added.
+      const defaults = hubRowDefaults(rowDefaults, schemaFields, fieldValues);
+      // Seed the provisional row's links, never a cell edit. This also works
+      // for hidden and read-only columns without granting permission to edit.
+      const links: Record<string, HubLink[]> = {};
+      const labels: Record<string, string> = {};
+      let missingRelationDefault = false;
+      for (const field of relationSchemaFields) {
+        const id: unknown = defaults[field.key];
+        const target = field.relation_target_hub;
+        const fromField = rowDefaults?.some(
+          (entry) => entry.hub_field_id === field.id && entry.source === 'field'
+        );
+        // A host-supplied field value cannot vouch for its own record.
+        if (
+          typeof id !== 'string' ||
+          !id.trim() ||
+          (fromField &&
+            formId &&
+            isHostWrittenValue(formId, id) &&
+            !(target && isShownRecord(formId, target, id)))
+        ) {
+          // No one can repair a missing link in a locked column after creation.
+          if (
+            fromField &&
+            (hiddenHubFields?.includes(field.id) ||
+              readonlyHubFields?.includes(field.id))
+          ) {
+            missingRelationDefault = true;
+          }
+          continue;
+        }
+        const label = formId && target ? shownLabel(formId, target, id) : null;
+        links[field.key] = [{ id, label }];
+        labels[field.key] = label ?? id;
+      }
       // A relation key in `data` fails the create, blank or not.
       const data = Object.fromEntries(
         Object.entries({
@@ -1203,7 +1250,7 @@ export function useHubTableSource({
               ''
             ])
           ),
-          ...hubRowDefaults(rowDefaults, schemaFields, fieldValues)
+          ...defaults
         }).filter(([hubFieldKey]) => !relationKeys.has(hubFieldKey))
       );
       const rows = rowsRef.current;
@@ -1214,6 +1261,9 @@ export function useHubTableSource({
           localId: `new:${nextLocalId.current++}`,
           entryId: null,
           data,
+          links,
+          relationLabels: labels,
+          missingRelationDefault,
           // A row added to a table of staged data joins the staged set; only
           // a table reading verified rows creates verified ones.
           verified: verification === 'verified'
@@ -1228,6 +1278,10 @@ export function useHubTableSource({
       verification,
       rowDefaults,
       schemaFields,
+      formId,
+      hiddenHubFields,
+      readonlyHubFields,
+      relationSchemaFields,
       relationKeys
     ]
   );

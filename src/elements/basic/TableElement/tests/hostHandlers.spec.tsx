@@ -1081,6 +1081,121 @@ describe('a hub spreadsheet table', () => {
 
   const hubWrites = (hub: jest.Mock) =>
     hub.mock.calls.filter(([options]: any) => options.operation !== 'get');
+
+  const renderDefaultRelation = async (setting = 'hidden_hub_fields') => {
+    const hub = jest.fn(({ operation }: { operation: string }) =>
+      operation === 'create'
+        ? Promise.resolve({ id: 'entry3', data: { name: 'Cara' } })
+        : dataHubAction({ operation })
+    );
+    await renderHubTable(
+      {
+        [setting]: ['hf3'],
+        row_defaults: [
+          {
+            hub_field_id: 'hf3',
+            hub_field_key: 'household',
+            source: 'field',
+            field_type: 'hidden',
+            field_key: 'household_pick'
+          }
+        ]
+      },
+      { dataHubAction: hub, getHubSchemas: relationSchemas }
+    );
+    return hub;
+  };
+
+  it('saves the hidden relation default when a person adds a row in the grid', async () => {
+    Object.assign(fieldValues, { household_pick: 'h2' });
+    const hub = await renderDefaultRelation();
+    fireEvent.click(screen.getByRole('button', { name: '+ Add row' }));
+    const names = screen
+      .getAllByRole('gridcell')
+      .filter((cell) => cell.getAttribute('aria-colindex') === '1');
+    fireEvent.doubleClick(names[2]);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'Cara' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    clickSave();
+    await waitFor(() => expect(hubWrites(hub)).toHaveLength(1));
+    expect(hubWrites(hub)[0][0]).toMatchObject({
+      operation: 'create',
+      data: { name: 'Cara' },
+      relations: { household: ['h2'] }
+    });
+  });
+
+  it.each(['missing', 'host-written'])(
+    'blocks an unlinked create when a hidden relation default is %s',
+    async (source) => {
+      if (source === 'host-written') {
+        Object.assign(fieldValues, { household_pick: 'h9' });
+        noteHostWrittenValues(FORM, ['h9']);
+      }
+      const hub = await renderDefaultRelation();
+      let rowIndex = -1;
+      act(() => {
+        rowIndex = handlers().addRow();
+      });
+      act(() => {
+        handlers().editCells([{ rowIndex, fieldKey: 'name', value: 'Cara' }]);
+      });
+      expect(await hostSave()).toMatchObject({
+        created: [],
+        rowErrors: [
+          { rowIndex, message: expect.stringContaining('linked record') }
+        ]
+      });
+      expect(hubWrites(hub)).toHaveLength(0);
+    }
+  );
+
+  it.each([
+    ['hidden_hub_fields', 'unknown_column'],
+    ['readonly_hub_fields', 'read_only']
+  ])(
+    'creates a row with its %s relation default without allowing reassignment',
+    async (setting, reason) => {
+      Object.assign(fieldValues, { household_pick: 'h2' });
+      const hub = await renderDefaultRelation(setting);
+      let rowIndex = -1;
+      act(() => {
+        rowIndex = handlers().addRow();
+      });
+      Object.assign(fieldValues, { household_pick: 'h3' });
+      act(() => {
+        handlers().editCells([{ rowIndex, fieldKey: 'name', value: 'Cara' }]);
+      });
+      expect(hubWrites(hub)).toHaveLength(0);
+      expect(await hostSave()).toMatchObject({
+        created: [{ rowIndex, entryId: 'entry3' }]
+      });
+      const [[created]] = hubWrites(hub);
+      expect(created).toMatchObject({
+        operation: 'create',
+        relations: { household: ['h2'] }
+      });
+      expect(created.data).not.toHaveProperty('household');
+      const row = handlers().getRows({ offset: rowIndex, limit: 1 }).rows[0];
+      if (setting === 'hidden_hub_fields') {
+        expect(row.links?.household).toBeUndefined();
+      } else {
+        expect(row.links?.household).toEqual([{ id: 'h2', label: null }]);
+      }
+      expect(
+        handlers().editCells([{ rowIndex, fieldKey: 'household', value: 'h3' }])
+      ).toMatchObject([{ ok: false, reason }]);
+      act(() => {
+        handlers().editCells([{ rowIndex, fieldKey: 'name', value: 'Carla' }]);
+      });
+      await hostSave();
+      const [, [updated]] = hubWrites(hub);
+      expect(updated.operation).toBe('update');
+      expect(updated).not.toHaveProperty('relations');
+    }
+  );
+
   const refusal = (message: string) =>
     Promise.reject({ response: { data: { error: message } } });
   const stagedRows = () =>
