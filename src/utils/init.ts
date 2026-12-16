@@ -66,8 +66,8 @@ type InitOptions = {
   // Token from a one-time or expiring access link. Read from the `_lt` URL
   // param when not passed.
   linkToken?: string;
-  // Per-form embed auth secret for rendering login-protected forms in trusted embeds.
-  auth_secret?: string;
+  // Per-form secret for rendering login-protected forms in trusted embeds.
+  secret?: string;
   // Content-Security-Policy nonce of the host page. Added to every script and
   // style tag the SDK injects, including those inside custom component
   // iframes, so forms render under a strict CSP without 'unsafe-inline'.
@@ -97,7 +97,7 @@ type InitState = {
   // until the link's Continue screen is confirmed, and for expiring links,
   // which are not single use and so never need redeeming.
   linkSecret: string;
-  formAuthSecrets: Record<string, string>;
+  formSecrets: Record<string, string>;
   // Step keys the user has completed (i.e. submitted), loaded lazily when a
   // stepper renders and updated as the user advances. Used to render stepper
   // completion so a step skipped over (navigated past without submitting)
@@ -130,8 +130,8 @@ const initState: InitState = {
   overrideUserId: false,
   linkToken: '',
   linkSecret: '',
-  auth_secret: '',
-  formAuthSecrets: {},
+  secret: '',
+  formSecrets: {},
   language: '',
   formSchemas: {},
   formSessions: {},
@@ -196,7 +196,7 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
   if (options.theme) initState.theme = options.theme;
   if (options.collaboratorId) initState.collaboratorId = options.collaboratorId;
   if (options.linkToken) initState.linkToken = options.linkToken;
-  if (options.auth_secret) initState.auth_secret = options.auth_secret.trim();
+  if (options.secret) initState.secret = options.secret.trim();
   if (options.collaboratorReview)
     initState.collaboratorReview = options.collaboratorReview;
   if (options.cspNonce) setCspNonce(options.cspNonce);
@@ -550,42 +550,42 @@ function logFeatheryBadge() {
 
 // Tracks concurrent mounts per formId so unmounting one instance doesn't wipe
 // the secret still needed by another mounted instance of the same form.
-const formAuthSecretRefs = new Map<string, string[]>();
+const formSecretRefs = new Map<string, string[]>();
 
-function setFormAuthSecret(formId: string, secret?: string) {
+function setFormSecret(formId: string, secret?: string) {
   if (!formId) return;
   const trimmed = secret?.trim() ?? '';
   if (trimmed) {
-    const stack = formAuthSecretRefs.get(formId) ?? [];
+    const stack = formSecretRefs.get(formId) ?? [];
     stack.push(trimmed);
-    formAuthSecretRefs.set(formId, stack);
-    initState.formAuthSecrets[formId] = trimmed;
+    formSecretRefs.set(formId, stack);
+    initState.formSecrets[formId] = trimmed;
   } else {
-    formAuthSecretRefs.delete(formId);
-    delete initState.formAuthSecrets[formId];
+    formSecretRefs.delete(formId);
+    delete initState.formSecrets[formId];
   }
 }
 
-function clearFormAuthSecret(formId: string, secret?: string) {
+function clearFormSecret(formId: string, secret?: string) {
   if (!formId) return;
   const trimmed = secret?.trim() ?? '';
   if (!trimmed) {
-    formAuthSecretRefs.delete(formId);
-    delete initState.formAuthSecrets[formId];
+    formSecretRefs.delete(formId);
+    delete initState.formSecrets[formId];
     return;
   }
-  const stack = formAuthSecretRefs.get(formId);
+  const stack = formSecretRefs.get(formId);
   if (stack) {
     const idx = stack.lastIndexOf(trimmed);
     if (idx !== -1) stack.splice(idx, 1);
     if (stack.length > 0) {
-      initState.formAuthSecrets[formId] = stack[stack.length - 1];
+      initState.formSecrets[formId] = stack[stack.length - 1];
       return;
     }
-    formAuthSecretRefs.delete(formId);
+    formSecretRefs.delete(formId);
   }
-  if (initState.formAuthSecrets[formId] === trimmed) {
-    delete initState.formAuthSecrets[formId];
+  if (initState.formSecrets[formId] === trimmed) {
+    delete initState.formSecrets[formId];
   }
 }
 
@@ -603,8 +603,8 @@ export {
   markStepCompleted,
   loadCompletedSteps,
   adoptLinkRedemption,
-  setFormAuthSecret,
-  clearFormAuthSecret,
+  setFormSecret,
+  clearFormSecret,
   initState,
   initFormsPromise,
   fieldValues,

@@ -20,8 +20,8 @@ jest.mock('../init', () => ({
     linkSecret: '',
     collaboratorId: '',
     collaboratorReview: '',
-    auth_secret: '',
-    formAuthSecrets: {}
+    secret: '',
+    formSecrets: {}
   }
 }));
 
@@ -48,8 +48,8 @@ beforeEach(() => {
   setEnvironment(US_PRODUCTION);
   openedWithLink('');
   actingAsCollaborator('');
-  initState.auth_secret = '';
-  initState.formAuthSecrets = {};
+  initState.secret = '';
+  initState.formSecrets = {};
 });
 
 describe('the credentials a gated request carries', () => {
@@ -104,18 +104,18 @@ describe('the credentials a gated request carries', () => {
     expect(options.headers).toEqual({ 'X-Feathery-Collaborator': 'collab' });
   });
 
-  it('sends the global auth_secret from init on backend requests', () => {
-    initState.auth_secret = 'fthr_emb_global';
+  it('sends the global secret from init on backend requests', () => {
+    initState.secret = 'fthr_emb_global';
 
     expect(linkHeadersForUrl(sessionUrl())).toEqual({
-      'X-Feathery-Embed-Auth-Secret': 'fthr_emb_global'
+      'X-Feathery-Embed-Secret': 'fthr_emb_global'
     });
     expect(linkHeadersForUrl(getCdnUrl())).toBeUndefined();
   });
 
   it('resolves per-form auth secrets by formKey or URL form_key and prefers them over global', () => {
-    initState.auth_secret = 'fthr_emb_global';
-    initState.formAuthSecrets = {
+    initState.secret = 'fthr_emb_global';
+    initState.formSecrets = {
       formA: 'fthr_emb_a',
       formB: 'fthr_emb_b'
     };
@@ -123,26 +123,26 @@ describe('the credentials a gated request carries', () => {
     expect(
       linkHeadersForUrl(`${getApiUrl()}panel/v20/?form_key=formA`)
     ).toEqual({
-      'X-Feathery-Embed-Auth-Secret': 'fthr_emb_a'
+      'X-Feathery-Embed-Secret': 'fthr_emb_a'
     });
     expect(withLinkRequestHeaders(sessionUrl(), {}, 'formB').headers).toEqual({
-      'X-Feathery-Embed-Auth-Secret': 'fthr_emb_b'
+      'X-Feathery-Embed-Secret': 'fthr_emb_b'
     });
     expect(withLinkRequestHeaders(sessionUrl(), {}, 'formC').headers).toEqual({
-      'X-Feathery-Embed-Auth-Secret': 'fthr_emb_global'
+      'X-Feathery-Embed-Secret': 'fthr_emb_global'
     });
   });
 
   it('falls back to the sole registered per-form secret only when a request omits form_key', () => {
-    initState.formAuthSecrets = { onlyForm: 'fthr_emb_only' };
+    initState.formSecrets = { onlyForm: 'fthr_emb_only' };
 
     expect(linkHeadersForUrl(sessionUrl())).toEqual({
-      'X-Feathery-Embed-Auth-Secret': 'fthr_emb_only'
+      'X-Feathery-Embed-Secret': 'fthr_emb_only'
     });
     expect(
       linkHeadersForUrl(`${getApiUrl()}panel/v20/?panel_key=onlyForm`)
     ).toEqual({
-      'X-Feathery-Embed-Auth-Secret': 'fthr_emb_only'
+      'X-Feathery-Embed-Secret': 'fthr_emb_only'
     });
     expect(
       linkHeadersForUrl(`${getApiUrl()}panel/v20/?form_key=otherForm`)

@@ -37,8 +37,8 @@ const isLinkGatedRequest = (url: any): url is string => {
 const COLLABORATOR_HEADER = 'X-Feathery-Collaborator';
 // Review mode reopens a completed role; the backend refuses its writes without it
 const COLLABORATOR_REVIEW_HEADER = 'X-Feathery-Collaborator-Review';
-// Per-form embed auth secret for trusted embeds of login-protected forms
-const EMBED_AUTH_SECRET_HEADER = 'X-Feathery-Embed-Auth-Secret';
+// Per-form embed secret for trusted embeds of login-protected forms
+const EMBED_SECRET_HEADER = 'X-Feathery-Embed-Secret';
 
 const extractFormKeyFromUrl = (url: string): string | undefined => {
   try {
@@ -49,13 +49,13 @@ const extractFormKeyFromUrl = (url: string): string | undefined => {
   }
 };
 
-export const resolveAuthSecret = (formKey?: string): string => {
-  const formSecrets = initState.formAuthSecrets;
+export const resolveSecret = (formKey?: string): string => {
+  const formSecrets = initState.formSecrets;
   if (formKey) {
     if (formSecrets?.[formKey]) return formSecrets[formKey];
-    return initState.auth_secret || '';
+    return initState.secret || '';
   }
-  if (initState.auth_secret) return initState.auth_secret;
+  if (initState.secret) return initState.secret;
   if (formSecrets) {
     const registered = Object.values(formSecrets);
     if (registered.length === 1) return registered[0];
@@ -92,8 +92,8 @@ export const linkHeadersForUrl = (
     headers[COLLABORATOR_HEADER] = initState.collaboratorId;
   if (initState.collaboratorReview) headers[COLLABORATOR_REVIEW_HEADER] = '1';
 
-  const authSecret = resolveAuthSecret(formKey ?? extractFormKeyFromUrl(url));
-  if (authSecret) headers[EMBED_AUTH_SECRET_HEADER] = authSecret;
+  const secret = resolveSecret(formKey ?? extractFormKeyFromUrl(url));
+  if (secret) headers[EMBED_SECRET_HEADER] = secret;
 
   return Object.keys(headers).length ? headers : undefined;
 };
