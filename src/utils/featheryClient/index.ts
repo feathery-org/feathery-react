@@ -697,7 +697,10 @@ export default class FeatheryClient extends IntegrationClient {
     });
   }
 
-  fetchCacheForm(formLanguage?: string) {
+  fetchCacheForm(
+    formLanguage?: string,
+    { suppressAuthError = false }: { suppressAuthError?: boolean } = {}
+  ) {
     const { formSchemas, language: globalLanguage, theme } = initInfo();
     if (!formLanguage && this.formKey in formSchemas) {
       const cacheForm = formSchemas[this.formKey];
@@ -726,7 +729,8 @@ export default class FeatheryClient extends IntegrationClient {
       options.headers['Accept-Language'] = language;
     }
 
-    return this._fetch(url, options).then(async (response) => {
+    return this._fetch(url, options, true, false, suppressAuthError).then(
+      async (response) => {
       if (!response) return {};
 
       let res = await response.json();

@@ -261,10 +261,13 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
 function _fetchFormData(formIds: string[]) {
   formIds.forEach((key) => {
     const formClient = new FeatheryClient(key);
-    formClient.fetchCacheForm().then((stepsResponse: any) => {
-      initState.formSchemas[key] = stepsResponse;
-      registerTextVariableFields(stepsResponse);
-    });
+    formClient
+      .fetchCacheForm(undefined, { suppressAuthError: true })
+      .then((stepsResponse: any) => {
+        if (!stepsResponse?.steps) return;
+        initState.formSchemas[key] = stepsResponse;
+        registerTextVariableFields(stepsResponse);
+      });
   });
 }
 
@@ -612,6 +615,20 @@ function clearFormSecret(formId: string, secret?: string, owner?: symbol) {
   }
 }
 
+function clearOwnerFormSecrets(owner: symbol) {
+  for (const [formId, stack] of Array.from(formSecretRefs.entries())) {
+    const remaining = stack.filter((entry) => entry.owner !== owner);
+    if (remaining.length === stack.length) continue;
+    if (remaining.length > 0) {
+      formSecretRefs.set(formId, remaining);
+      initState.formSecrets[formId] = remaining[remaining.length - 1].secret;
+    } else {
+      formSecretRefs.delete(formId);
+      delete initState.formSecrets[formId];
+    }
+  }
+}
+
 export {
   init,
   initInfo,
@@ -628,6 +645,7 @@ export {
   adoptLinkRedemption,
   setFormSecret,
   clearFormSecret,
+  clearOwnerFormSecrets,
   initState,
   initFormsPromise,
   fieldValues,

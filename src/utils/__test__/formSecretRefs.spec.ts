@@ -1,4 +1,9 @@
-import { clearFormSecret, initState, setFormSecret } from '../init';
+import {
+  clearFormSecret,
+  clearOwnerFormSecrets,
+  initState,
+  setFormSecret
+} from '../init';
 
 describe('form secret ownership and cleanup', () => {
   beforeEach(() => {
@@ -36,6 +41,21 @@ describe('form secret ownership and cleanup', () => {
     expect(initState.formSecrets.formA).toBe('fthr_emb_1');
 
     clearFormSecret('formA', 'fthr_emb_1', owner1);
+    expect(initState.formSecrets).toEqual({});
+  });
+
+  it('clears all formIds registered by an owner on unmount (e.g. unmount before A/B state commit)', () => {
+    const owner1 = Symbol('mount-1');
+    const owner2 = Symbol('mount-2');
+
+    setFormSecret('formA', 'fthr_emb_1', owner1);
+    setFormSecret('formB', 'fthr_emb_1', owner1);
+    setFormSecret('formB', 'fthr_emb_2', owner2);
+
+    clearOwnerFormSecrets(owner1);
+    expect(initState.formSecrets).toEqual({ formB: 'fthr_emb_2' });
+
+    clearOwnerFormSecrets(owner2);
     expect(initState.formSecrets).toEqual({});
   });
 });

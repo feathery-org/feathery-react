@@ -40,6 +40,25 @@ const COLLABORATOR_REVIEW_HEADER = 'X-Feathery-Collaborator-Review';
 // Per-form embed secret for trusted embeds of login-protected forms
 const EMBED_SECRET_HEADER = 'X-Feathery-Embed-Secret';
 
+// Tracks the formKey of an in-flight synchronous apiFetch() initiation so
+// client-utils' single-arg header provider knows which form owns the request
+// (preventing a sole secured form's secret from leaking onto a public form's
+// body-keyed POSTs on the same page).
+let activeRequestFormKey: string | undefined;
+
+export const withActiveRequestFormKey = <T>(
+  formKey: string | undefined,
+  fn: () => T
+): T => {
+  const previous = activeRequestFormKey;
+  activeRequestFormKey = formKey || undefined;
+  try {
+    return fn();
+  } finally {
+    activeRequestFormKey = previous;
+  }
+};
+
 const extractFormKeyFromUrl = (url: string): string | undefined => {
   try {
     const params = new URL(url).searchParams;
@@ -115,7 +134,8 @@ export const linkHeadersForUrl = (
   const explicitFormKey =
     typeof formKeyOrOptions === 'string'
       ? formKeyOrOptions
-      : extractFormKeyFromBody(formKeyOrOptions?.body);
+      : extractFormKeyFromBody(formKeyOrOptions?.body) ??
+        activeRequestFormKey;
   const secret = resolveSecret(explicitFormKey ?? extractFormKeyFromUrl(url));
   if (secret) headers[EMBED_SECRET_HEADER] = secret;
 

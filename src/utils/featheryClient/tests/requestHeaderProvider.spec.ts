@@ -18,7 +18,13 @@ import { initInfo, initState } from '../../init';
 jest.mock('../../init', () => ({
   initInfo: jest.fn(() => ({ sdkKey: 'sdkKey' })),
   initFormsPromise: Promise.resolve(),
-  initState: { linkToken: '', linkSecret: '', collaboratorId: '' },
+  initState: {
+    linkToken: '',
+    linkSecret: '',
+    collaboratorId: '',
+    secret: '',
+    formSecrets: {}
+  },
   fieldValues: {},
   filePathMap: {},
   registerKnownFieldKeys: jest.fn(),
@@ -48,6 +54,8 @@ beforeEach(() => {
   initState.linkToken = '';
   initState.linkSecret = '';
   initState.collaboratorId = '';
+  initState.secret = '';
+  initState.formSecrets = {};
   global.fetch = jest.fn().mockResolvedValue({
     status: 201,
     json: () => Promise.resolve({}),
@@ -99,6 +107,32 @@ describe('the header provider client-utils requests go through', () => {
     );
 
     expect(requestHeaders()['X-Feathery-Link']).toBeUndefined();
+  });
+
+  it('does not leak a sole secured form secret onto a public form body-keyed POST through apiFetch', async () => {
+    initState.formSecrets = { authForm: 'fthr_emb_auth_only' };
+    const publicClient = new FeatheryClient('publicForm');
+    const authClient = new FeatheryClient('authForm');
+
+    await publicClient._fetch(`${getApiUrl()}fuser/submit/`, {
+      method: 'POST',
+      body: JSON.stringify({ step_key: 'step-1' })
+    });
+    expect(
+      (global.fetch as jest.Mock).mock.calls[0][1].headers[
+        'X-Feathery-Embed-Secret'
+      ]
+    ).toBeUndefined();
+
+    await authClient._fetch(`${getApiUrl()}fuser/submit/`, {
+      method: 'POST',
+      body: JSON.stringify({ step_key: 'step-1' })
+    });
+    expect(
+      (global.fetch as jest.Mock).mock.calls[1][1].headers[
+        'X-Feathery-Embed-Secret'
+      ]
+    ).toBe('fthr_emb_auth_only');
   });
 });
 
