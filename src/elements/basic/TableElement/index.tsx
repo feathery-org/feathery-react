@@ -8,6 +8,9 @@ import React, {
 import { nameProps } from '../../../utils/domName';
 import { stringifyWithNull } from '../../../utils/primitives';
 import internalState from '../../../utils/internalState';
+import { fieldValues } from '../../../utils/init';
+import { isShownRecord, shownLabel } from '../../../utils/shownHubRecords';
+import type { HubLink } from '../../../utils/shownHubRecords';
 import type {
   TableCellIssue,
   TableCellOutcome,
@@ -79,6 +82,13 @@ import { TABLE_CLASS } from './classNames';
 
 const rowHiddenMessage = (rowIndex: number) =>
   `Row ${rowIndex} is hidden by a column filter right now.`;
+
+// An entry id a form field holds as its value, alone or in a list.
+const isHeldByField = (entryId: string) =>
+  Object.values(fieldValues).some(
+    (held) =>
+      held === entryId || (Array.isArray(held) && held.includes(entryId))
+  );
 
 function applyTableStyles(responsiveStyles: any) {
   responsiveStyles.addTargets('table', 'thead', 'tbody', 'th', 'td', 'tr');
@@ -633,6 +643,16 @@ function TableElement({
       editorKindFor(cellRules[storageKey]) === 'readonly',
     [isHub, hub.readOnlyKeys, cellRules]
   );
+  // What the form's host cannot write. A relation column is closed to the
+  // person's grid, which cannot pick records, but open to the host unless the
+  // builder marked it read-only.
+  const isHostReadOnly = useCallback(
+    (storageKey: string) =>
+      isHub && hub.relationFields[storageKey]
+        ? hub.hostReadOnlyKeys.has(storageKey)
+        : isColumnReadOnly(storageKey),
+    [isHub, hub.relationFields, hub.hostReadOnlyKeys, isColumnReadOnly]
+  );
 
   // The rows and columns a finding can land on, a hub row also by entry id
   const issuesContext = useMemo<ResolveIssuesContext>(() => {
@@ -839,10 +859,19 @@ function TableElement({
         const hasPendingEdit =
           buffersEdits &&
           pendingEdits.writes.some((write) => write.rowIndex === rowIndex);
+        const shownLinks = isHub
+          ? Object.fromEntries(
+              baseColumns
+                .map((column) => publishedFieldKey(column))
+                .filter((fieldKey) => hub.rowLinks[rowIndex]?.[fieldKey])
+                .map((fieldKey) => [fieldKey, hub.rowLinks[rowIndex][fieldKey]])
+            )
+          : {};
         shown.push({
           rowIndex,
           ...(isHub ? { entryId: hub.entryIds[rowIndex] ?? null } : {}),
           values,
+          ...(Object.keys(shownLinks).length ? { links: shownLinks } : {}),
           ...(hasPendingEdit ? { pending: true } : {})
         });
       }
@@ -858,6 +887,9 @@ function TableElement({
       getRow,
       isHub,
       hub.entryIds,
+      hub.rowLinks,
+      baseColumns,
+      publishedFieldKey,
       buffersEdits,
       pendingEdits.writes
     ]
@@ -878,11 +910,17 @@ function TableElement({
       assistantIssues.length - resolvedFindings.unresolved.length;
     return {
       ...(isHub && hub.hubId ? { hubId: hub.hubId } : {}),
-      columns: baseColumns.map((column) => ({
-        name: column.name,
-        fieldKey: publishedFieldKey(column),
-        ...(isColumnReadOnly(column.field_key) ? { readOnly: true } : {})
-      })),
+      columns: baseColumns.map((column) => {
+        const relation = isHub
+          ? hub.relationFields[column.field_key]
+          : undefined;
+        return {
+          name: column.name,
+          fieldKey: publishedFieldKey(column),
+          ...(isHostReadOnly(column.field_key) ? { readOnly: true } : {}),
+          ...(relation ? { links: relation } : {})
+        };
+      }),
       rowCount: baseNumRows,
       canEditCells: canEdit,
       canAddRows,
@@ -924,9 +962,10 @@ function TableElement({
     isHub,
     hub.hubId,
     hub.entryIds,
+    hub.relationFields,
     baseColumns,
     publishedFieldKey,
-    isColumnReadOnly,
+    isHostReadOnly,
     baseNumRows,
     canEdit,
     canAddRows,
@@ -944,7 +983,8 @@ function TableElement({
     resolvedFindings
   ]);
 
-  // A host write takes the same column, read-only and typing rules as the person's own
+  // A host write takes the same column and typing rules as the person's own.
+  // It can also set a relation cell, to records the form has already shown.
   const editCells = useCallback(
     (writes: TableCellWrite[]): TableCellOutcome[] => {
       const accepted: CellWrite[] = [];
@@ -965,11 +1005,64 @@ function TableElement({
               message: `This table has no column with fieldKey '${fieldKey}'.`
             };
           }
-          if (isColumnReadOnly(storageKey)) {
+          if (isHostReadOnly(storageKey)) {
             return {
               ok: false,
               reason: 'read_only',
               message: `Column '${fieldKey}' cannot be edited.`
+            };
+          }
+          const relation = isHub ? hub.relationFields[storageKey] : undefined;
+          if (relation) {
+            // The entry ids to link: one, a list, or none to clear the cell.
+            const given: unknown[] = Array.isArray(value) ? value : [value];
+            const ids = given.filter((id) => id != null && id !== '');
+            // Anything else would otherwise read as blank and clear the links.
+            if (!ids.every((id): id is string => typeof id === 'string')) {
+              return {
+                ok: false,
+                reason: 'invalid_value',
+                message: `Column '${fieldKey}' takes the entry id of each record to link.`
+              };
+            }
+            if (!relation.many && ids.length > 1) {
+              return {
+                ok: false,
+                reason: 'invalid_value',
+                message: `Column '${fieldKey}' takes one record.`
+              };
+            }
+            // The Hub accepts any link this form's key sends, so what the
+            // host may link is bounded here.
+            const unshown = ids.find(
+              (id) =>
+                !isShownRecord(formId, relation.hubId, id) && !isHeldByField(id)
+            );
+            if (unshown) {
+              return {
+                ok: false,
+                reason: 'not_shown',
+                message: `Record '${unshown}' is not shown on this form. Open the table that lists it first.`
+              };
+            }
+            const links: HubLink[] = ids.map((id) => ({
+              id,
+              label: shownLabel(formId, relation.hubId, id)
+            }));
+            // The hub source keeps these targets only while the cell shows
+            // the text it returns here.
+            accepted.push({
+              fieldKey: storageKey,
+              rowIndex,
+              value: hub.stageLinks(rowIndex, storageKey, links)
+            });
+            return { ok: true, value: ids };
+          }
+          if (Array.isArray(value)) {
+            return {
+              ok: false,
+              reason: 'invalid_value',
+              message: `Column '${fieldKey}' takes one value, not a list.`
             };
           }
           const parsed = parseCellInput(
@@ -987,7 +1080,11 @@ function TableElement({
     [
       isRowDeleted,
       storageKeyFor,
-      isColumnReadOnly,
+      isHostReadOnly,
+      isHub,
+      hub.relationFields,
+      hub.stageLinks,
+      formId,
       cellRules,
       cellValue,
       spreadsheetCellsEdit

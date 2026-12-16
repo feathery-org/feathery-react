@@ -284,6 +284,33 @@ describe('table form actions', () => {
         ]
       });
     });
+
+    it('passes a list of entry ids to a relation cell and reports a record the form has not shown', () => {
+      const editCells = jest.fn(() => [
+        { ok: true as const, value: ['h1', 'h2'] },
+        {
+          ok: false as const,
+          reason: 'not_shown' as const,
+          message: "Record 'h9' is not shown on this form."
+        }
+      ]);
+      makeState(makeHandlers(liveState(), { editCells }));
+
+      const result = setTableCells(formUuid, TABLE, [
+        { rowIndex: 0, fieldKey: 'name', value: ['h1', 'h2'] },
+        { rowIndex: 1, fieldKey: 'name', value: 'h9' }
+      ]);
+
+      expect(editCells).toHaveBeenCalledWith([
+        { rowIndex: 0, fieldKey: 'name', value: ['h1', 'h2'] },
+        { rowIndex: 1, fieldKey: 'name', value: 'h9' }
+      ]);
+      expect(result).toMatchObject({
+        ok: true,
+        applied: [{ rowIndex: 0, fieldKey: 'name', value: ['h1', 'h2'] }],
+        rejected: [{ rowIndex: 1, fieldKey: 'name', reason: 'not_shown' }]
+      });
+    });
   });
 
   describe('sensitive values', () => {

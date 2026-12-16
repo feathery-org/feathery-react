@@ -15,10 +15,12 @@ import {
   maskFieldValue,
   maskFieldValues
 } from '../sensitiveFieldValues';
+import type { HubLink } from '../shownHubRecords';
 
 export const TABLE_ROWS_READ_LIMIT = 50;
 
-export type TableCellValue = string | number | boolean | null;
+// A relation cell takes the entry ids of the records to link: one id, or a list.
+export type TableCellValue = string | number | boolean | null | string[];
 
 // A hub row is named by its entry id, every other row by its index in the source data
 export type TableRowTarget = { rowIndex?: number; entryId?: string };
@@ -37,7 +39,14 @@ export type TableSelection = {
 
 export type TableLiveState = {
   hubId?: string;
-  columns: Array<{ name: string; fieldKey: string; readOnly?: boolean }>;
+  columns: Array<{
+    name: string;
+    fieldKey: string;
+    // The form's host cannot write this column.
+    readOnly?: boolean;
+    // A relation column: the hub whose records it links, and whether it links many.
+    links?: { hubId: string; many: boolean };
+  }>;
   rowCount: number;
   canEditCells: boolean;
   canAddRows: boolean;
@@ -86,6 +95,8 @@ export type TableRowRead = {
   rowIndex: number;
   entryId?: string | null;
   values: Record<string, unknown>;
+  // The records each relation column links, by fieldKey, as far as the Hub listed them.
+  links?: Record<string, HubLink[]>;
   pending?: true;
 };
 
@@ -99,7 +110,12 @@ export type TableCellOutcome =
   | { ok: true; value: unknown }
   | {
       ok: false;
-      reason: 'row_deleted' | 'unknown_column' | 'read_only';
+      reason:
+        | 'row_deleted'
+        | 'unknown_column'
+        | 'read_only'
+        | 'not_shown'
+        | 'invalid_value';
       message: string;
     };
 
@@ -167,6 +183,7 @@ type RejectedCell = {
     | 'row_deleted'
     | 'unknown_column'
     | 'read_only'
+    | 'not_shown'
     | 'invalid_value';
   message: string;
 };

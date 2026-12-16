@@ -13,6 +13,7 @@ import { fieldValues } from '../../../../utils/init';
 import {
   _clearShownHubRecords,
   isShownRecord,
+  publishShownRecords,
   shownLabel
 } from '../../../../utils/shownHubRecords';
 import type { TableHandlers } from '../../../../utils/formActions/tables';
@@ -735,6 +736,160 @@ describe('a hub spreadsheet table', () => {
     const live = handlers().getLiveState();
     expect(live).not.toHaveProperty('viewport');
     expect(live).not.toHaveProperty('selection');
+  });
+
+  const relationRows = ({ operation }: any) =>
+    operation === 'get'
+      ? Promise.resolve([
+          {
+            id: 'entry1',
+            data: { name: 'Alice', email: 'alice@test.com' },
+            relations: {
+              household: { items: [{ id: 'h1', label: 'Smith' }], count: 1 }
+            }
+          }
+        ])
+      : Promise.resolve({ updated: 1 });
+
+  const renderRelationTable = async (props: Record<string, any> = {}) => {
+    await renderHubTable(props, {
+      dataHubAction: relationRows,
+      getHubSchemas: relationSchemas
+    });
+    await waitFor(() =>
+      expect(
+        handlers()
+          .getLiveState()
+          .columns.find((column) => column.fieldKey === 'household')?.links
+      ).toEqual({ hubId: 'hub-households', many: false })
+    );
+  };
+
+  it('reports a relation column as writable for the host and reads its links', async () => {
+    await renderRelationTable();
+
+    const household = handlers()
+      .getLiveState()
+      .columns.find((column) => column.fieldKey === 'household');
+    expect(household).not.toHaveProperty('readOnly');
+    expect(handlers().getRows({ offset: 0, limit: 10 }).rows[0].links).toEqual({
+      household: [{ id: 'h1', label: 'Smith' }]
+    });
+  });
+
+  it('links a record another table of the form has shown, by its entry id', async () => {
+    publishShownRecords(FORM, 'households-table', 'hub-households', [
+      { id: 'h2', label: 'Jones' }
+    ]);
+    await renderRelationTable();
+
+    let outcomes: any;
+    act(() => {
+      outcomes = handlers().editCells([
+        { rowIndex: 0, fieldKey: 'household', value: 'h2' }
+      ]);
+    });
+
+    expect(outcomes).toEqual([{ ok: true, value: ['h2'] }]);
+    await waitFor(() =>
+      expect(handlers().getRow(0)).toMatchObject({ household: 'Jones' })
+    );
+  });
+
+  it('links a record a form field holds as its value', async () => {
+    Object.assign(fieldValues, { household_pick: 'h9' });
+    await renderRelationTable();
+
+    let outcomes: any;
+    act(() => {
+      outcomes = handlers().editCells([
+        { rowIndex: 0, fieldKey: 'household', value: 'h9' }
+      ]);
+    });
+
+    expect(outcomes).toEqual([{ ok: true, value: ['h9'] }]);
+    delete (fieldValues as any).household_pick;
+  });
+
+  it('refuses a record the form has not shown, and two records on a single side', async () => {
+    publishShownRecords(FORM, 'households-table', 'hub-households', [
+      { id: 'h2', label: 'Jones' },
+      { id: 'h3', label: 'Diaz' }
+    ]);
+    await renderRelationTable();
+
+    let outcomes: any;
+    act(() => {
+      outcomes = handlers().editCells([
+        { rowIndex: 0, fieldKey: 'household', value: 'h-unseen' },
+        { rowIndex: 0, fieldKey: 'household', value: ['h2', 'h3'] }
+      ]);
+    });
+
+    expect(outcomes).toEqual([
+      {
+        ok: false,
+        reason: 'not_shown',
+        message: expect.stringContaining('h-unseen')
+      },
+      {
+        ok: false,
+        reason: 'invalid_value',
+        message: expect.stringContaining('one record')
+      }
+    ]);
+  });
+
+  it('clears a relation cell with a blank value', async () => {
+    await renderRelationTable();
+
+    let outcomes: any;
+    act(() => {
+      outcomes = handlers().editCells([
+        { rowIndex: 0, fieldKey: 'household', value: null }
+      ]);
+    });
+
+    expect(outcomes).toEqual([{ ok: true, value: [] }]);
+  });
+
+  it('refuses a relation value that is not an entry id, leaving the cell linked', async () => {
+    await renderRelationTable();
+
+    let outcomes: any;
+    act(() => {
+      outcomes = handlers().editCells([
+        { rowIndex: 0, fieldKey: 'household', value: 7 }
+      ]);
+    });
+
+    expect(outcomes).toEqual([
+      {
+        ok: false,
+        reason: 'invalid_value',
+        message: expect.stringContaining('entry id')
+      }
+    ]);
+    expect(handlers().getRow(0)).toMatchObject({ household: 'Smith' });
+    expect(handlers().getLiveState().pending).toEqual({
+      edits: 0,
+      deletions: 0
+    });
+  });
+
+  it('keeps a relation column the builder marked read-only closed to the host', async () => {
+    await renderRelationTable({ readonly_hub_fields: ['hf3'] });
+
+    let outcomes: any;
+    act(() => {
+      outcomes = handlers().editCells([
+        { rowIndex: 0, fieldKey: 'household', value: 'h1' }
+      ]);
+    });
+
+    expect(outcomes).toEqual([
+      { ok: false, reason: 'read_only', message: expect.any(String) }
+    ]);
   });
 });
 
