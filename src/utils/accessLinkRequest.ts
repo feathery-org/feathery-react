@@ -49,6 +49,26 @@ const extractFormKeyFromUrl = (url: string): string | undefined => {
   }
 };
 
+const extractFormKeyFromBody = (body: any): string | undefined => {
+  if (!body) return undefined;
+  if (typeof body === 'string') {
+    try {
+      const parsed = JSON.parse(body);
+      if (parsed && typeof parsed === 'object') {
+        const key = parsed.form_key || parsed.panel_key;
+        return typeof key === 'string' && key ? key : undefined;
+      }
+    } catch (e) {
+      return undefined;
+    }
+  }
+  if (typeof FormData !== 'undefined' && body instanceof FormData) {
+    const key = body.get('form_key') || body.get('panel_key');
+    return typeof key === 'string' && key ? key : undefined;
+  }
+  return undefined;
+};
+
 export const resolveSecret = (formKey?: string): string => {
   const formSecrets = initState.formSecrets;
   if (formKey) {
@@ -81,7 +101,7 @@ export const resolveSecret = (formKey?: string): string => {
  */
 export const linkHeadersForUrl = (
   url: any,
-  formKey?: string
+  formKeyOrOptions?: string | { body?: any }
 ): Record<string, string> | undefined => {
   if (!isLinkGatedRequest(url)) return undefined;
 
@@ -92,7 +112,11 @@ export const linkHeadersForUrl = (
     headers[COLLABORATOR_HEADER] = initState.collaboratorId;
   if (initState.collaboratorReview) headers[COLLABORATOR_REVIEW_HEADER] = '1';
 
-  const secret = resolveSecret(formKey ?? extractFormKeyFromUrl(url));
+  const explicitFormKey =
+    typeof formKeyOrOptions === 'string'
+      ? formKeyOrOptions
+      : extractFormKeyFromBody(formKeyOrOptions?.body);
+  const secret = resolveSecret(explicitFormKey ?? extractFormKeyFromUrl(url));
   if (secret) headers[EMBED_SECRET_HEADER] = secret;
 
   return Object.keys(headers).length ? headers : undefined;
@@ -114,7 +138,7 @@ export const withLinkRequestHeaders = (
   options: any,
   formKey?: string
 ) => {
-  const linkHeaders = linkHeadersForUrl(url, formKey);
+  const linkHeaders = linkHeadersForUrl(url, formKey ?? options);
   if (!linkHeaders) return options;
 
   // `fetch` takes a Headers instance as readily as a plain object, and the

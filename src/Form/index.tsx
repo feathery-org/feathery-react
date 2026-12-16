@@ -376,6 +376,9 @@ export interface Props {
   readOnly?: boolean;
   hashNavigation?: boolean;
   // Per-form secret for rendering login-protected forms in trusted embeds.
+  // Note: until @feathery/client-utils forwards request options to its header
+  // provider, mount at most one secured form per page when using body-keyed
+  // client-utils actions (connectors, AI extraction, invites, document generation).
   secret?: string;
   // Registers feathery_get_step/fill_step/next_step on document.modelContext
   // when present

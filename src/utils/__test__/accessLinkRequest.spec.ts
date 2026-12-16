@@ -131,6 +131,21 @@ describe('the credentials a gated request carries', () => {
     expect(withLinkRequestHeaders(sessionUrl(), {}, 'formC').headers).toEqual({
       'X-Feathery-Embed-Secret': 'fthr_emb_global'
     });
+    expect(
+      linkHeadersForUrl(`${getApiUrl()}integration/custom/`, {
+        body: JSON.stringify({ form_key: 'formB', action: 'run' })
+      })
+    ).toEqual({
+      'X-Feathery-Embed-Secret': 'fthr_emb_b'
+    });
+    expect(
+      withLinkRequestHeaders(`${getApiUrl()}integration/custom/`, {
+        method: 'POST',
+        body: JSON.stringify({ panel_key: 'formA' })
+      }).headers
+    ).toEqual({
+      'X-Feathery-Embed-Secret': 'fthr_emb_a'
+    });
   });
 
   it('falls back to the sole registered per-form secret only when a request omits form_key', () => {

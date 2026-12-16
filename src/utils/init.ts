@@ -67,6 +67,9 @@ type InitOptions = {
   // param when not passed.
   linkToken?: string;
   // Per-form secret for rendering login-protected forms in trusted embeds.
+  // Note: until @feathery/client-utils forwards request options to its header
+  // provider, mount at most one secured form per page when using body-keyed
+  // client-utils actions (connectors, AI extraction, invites, document generation).
   secret?: string;
   // Content-Security-Policy nonce of the host page. Added to every script and
   // style tag the SDK injects, including those inside custom component
