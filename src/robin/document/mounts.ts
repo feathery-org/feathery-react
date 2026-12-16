@@ -189,9 +189,7 @@ function recordedWrite(formKey: string, raw: unknown): DispatchOutcome | null {
     result: {
       ...recorded,
       editorId: parsed.value.editorId,
-      target: { ...parsed.value.target },
-      // a committed write's result carries the outline hash after it
-      outlineHash: (recorded as { outlineHash: string }).outlineHash
+      target: { ...parsed.value.target }
     }
   };
 }

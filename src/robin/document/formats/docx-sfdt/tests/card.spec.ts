@@ -6,10 +6,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { WriteInput } from '../../../envelope';
 import { DocumentSession } from '../../../session';
-import { NfNode, baseOf, shapeOf } from '../../../tree';
+import { NfNode, baseOf } from '../../../tree';
 import { prepareWrite } from '../../../verbs';
 import { docxPack } from '../index';
-import { docxTree } from '../tree';
 import { plan } from '../reconcile';
 import { makeView } from '../../../view';
 import { arr } from '../util';
@@ -23,7 +22,7 @@ const state = () => {
 const strip = (v: unknown): unknown =>
   Array.isArray(v) ? v.map(strip) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => !['id', 'base', 'shape', 'pending'].includes(k)).map(([k, x]) => [k, strip(x)])) : v;
 const titleOf = (w: Partial<WriteInput>) => {
-  const r = prepareWrite(state(), { intent: 'x', scope: { ids: [] }, ...w } as WriteInput);
+  const r = prepareWrite(state(), { intent: 'x', ...w } as WriteInput);
   if (r.outcome !== 'verified') throw new Error(JSON.stringify(r).slice(0, 500));
   return r.title;
 };
@@ -38,71 +37,70 @@ describe('card titles', () => {
   const plain = arr<NfNode>(sections[1].blocks)[4];
 
   it('a text edit is an edited paragraph', () => {
-    expect(titleOf({ scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: baseOf(run), node: { kind: 'run', text: 'Replaced.' } }] })).toBe('Edited a paragraph');
+    expect(titleOf({ changes: [{ kind: 'replace', id: run.id, base: baseOf(run), node: { kind: 'run', text: 'Replaced.' } }] })).toBe('Edited a paragraph');
   });
 
   it('a run added inside a paragraph edits the paragraph', () => {
-    expect(titleOf({ scope: { ids: [run.id] }, changes: [{ kind: 'insert_after', anchor: run.id, container: shapeOf(clause, docxTree), node: { kind: 'run', text: ' More.' } }] })).toBe('Edited a paragraph');
+    expect(titleOf({ changes: [{ kind: 'insert_after', anchor: run.id, node: { kind: 'run', text: ' More.' } }] })).toBe('Edited a paragraph');
   });
 
   it('a copied bound row is one added row, not its cells; the recomputed totals are not counted', () => {
-    expect(titleOf({ scope: { ids: [row.id] }, changes: [{ kind: 'insert_after', anchor: row.id, container: shapeOf(bound, docxTree), node: strip(row) }] })).toBe('Added a row');
+    expect(titleOf({ changes: [{ kind: 'insert_after', anchor: row.id, node: strip(row) }] })).toBe('Added a row');
   });
 
   it('a deleted row is a removed row', () => {
-    expect(titleOf({ scope: { ids: [row.id] }, changes: [{ kind: 'delete', id: row.id, base: baseOf(row) }] })).toBe('Removed a row');
+    expect(titleOf({ changes: [{ kind: 'delete', id: row.id, base: baseOf(row) }] })).toBe('Removed a row');
   });
 
   it('a new cell in every row of a table is an added column; the last cell of every row removed is a removed column', () => {
     const rows = arr<NfNode>(plain.rows);
     const added = rows.map((r) => {
       const last = arr<NfNode>(r.cells)[arr<NfNode>(r.cells).length - 1];
-      return { kind: 'insert_after', anchor: last.id, container: shapeOf(r, docxTree), node: { kind: 'cell', blocks: [{ kind: 'paragraph', inlines: [{ kind: 'run', text: 'New' }] }] } };
+      return { kind: 'insert_after', anchor: last.id, node: { kind: 'cell', blocks: [{ kind: 'paragraph', inlines: [{ kind: 'run', text: 'New' }] }] } };
     });
-    expect(titleOf({ scope: { ids: rows.map((r) => r.id) }, changes: added })).toBe('Added a column');
+    expect(titleOf({ changes: added })).toBe('Added a column');
     const twice = rows.flatMap((r) => {
       const last = arr<NfNode>(r.cells)[arr<NfNode>(r.cells).length - 1];
       const cell = { kind: 'cell', blocks: [{ kind: 'paragraph', inlines: [{ kind: 'run', text: 'New' }] }] };
-      return [{ kind: 'insert_after', anchor: last.id, container: shapeOf(r, docxTree), node: cell }, { kind: 'insert_after', anchor: last.id, container: shapeOf(r, docxTree), node: cell }];
+      return [{ kind: 'insert_after', anchor: last.id, node: cell }, { kind: 'insert_after', anchor: last.id, node: cell }];
     });
-    expect(titleOf({ scope: { ids: rows.map((r) => r.id) }, changes: twice })).toBe('Added 2 columns');
+    expect(titleOf({ changes: twice })).toBe('Added 2 columns');
     const removed = rows.map((r) => {
       const last = arr<NfNode>(r.cells)[arr<NfNode>(r.cells).length - 1];
       return { kind: 'delete', id: last.id, base: baseOf(last) };
     });
-    expect(titleOf({ scope: { ids: rows.map((r) => r.id) }, changes: removed })).toBe('Removed a column');
+    expect(titleOf({ changes: removed })).toBe('Removed a column');
   });
 
   it('cells that do not form a column are counted as cells', () => {
     const r = arr<NfNode>(plain.rows)[1];
     const last = arr<NfNode>(r.cells)[arr<NfNode>(r.cells).length - 1];
     const cell = { kind: 'cell', blocks: [{ kind: 'paragraph', inlines: [{ kind: 'run', text: 'New' }] }] };
-    expect(titleOf({ scope: { ids: [r.id] }, changes: [{ kind: 'insert_after', anchor: last.id, container: shapeOf(r, docxTree), node: cell }, { kind: 'insert_after', anchor: last.id, container: shapeOf(r, docxTree), node: cell }] })).toBe('Added 2 cells');
+    expect(titleOf({ changes: [{ kind: 'insert_after', anchor: last.id, node: cell }, { kind: 'insert_after', anchor: last.id, node: cell }] })).toBe('Added 2 cells');
   });
 
   it('a property change is formatting', () => {
-    expect(titleOf({ scope: { ids: [clause.id] }, changes: [{ kind: 'set', target: { ids: [clause.id], shape: { [clause.id]: shapeOf(clause, docxTree) } }, props: { textAlignment: 'Center' } }] })).toBe('Formatted a paragraph');
+    expect(titleOf({ changes: [{ kind: 'set', target: { ids: [clause.id] }, props: { textAlignment: 'Center' } }] })).toBe('Formatted a paragraph');
   });
 
   it('a rewritten formula is an edited field, not formatting', () => {
     const control = s.view.nodes().find((n) => n.kind === 'control' && n.binding && typeof (n.binding as { expr?: unknown }).expr === 'string' && s.view.nodes().filter((m) => m.kind === 'control' && (m.binding as { name?: unknown } | undefined)?.name === (n.binding as { name?: unknown }).name).length === 1) as NfNode;
     const node = strip(control) as Record<string, unknown>;
     node.binding = { ...(control.binding as object), expr: `mul(${(control.binding as { expr: string }).expr},1)` };
-    expect(titleOf({ scope: { ids: [control.id] }, changes: [{ kind: 'replace', id: control.id, base: baseOf(control), node }] })).toBe('Edited a field');
+    expect(titleOf({ changes: [{ kind: 'replace', id: control.id, base: baseOf(control), node }] })).toBe('Edited a field');
   });
 
   it('a moved table is a moved table', () => {
     const anchor = arr<NfNode>(sections[1].blocks)[0];
-    expect(titleOf({ scope: { ids: [plain.id] }, changes: [{ kind: 'move', id: plain.id, shape: shapeOf(plain, docxTree), anchor: anchor.id, position: 'before', container: shapeOf(sections[1], docxTree) }] })).toBe('Moved a table');
+    expect(titleOf({ changes: [{ kind: 'move', id: plain.id, anchor: anchor.id, position: 'before' }] })).toBe('Moved a table');
   });
 
   it('what the change also removes is said in a parenthetical', () => {
     const neighbour = arr<NfNode>(sections[3].blocks)[15];
     expect(
       titleOf({
-        scope: { ids: [clause.id, neighbour.id] },
         changes: [
-          { kind: 'insert_after', anchor: clause.id, container: shapeOf(sections[3], docxTree), node: { kind: 'paragraph', inlines: [{ kind: 'run', text: 'A new clause.' }] } },
+          { kind: 'insert_after', anchor: clause.id, node: { kind: 'paragraph', inlines: [{ kind: 'run', text: 'A new clause.' }] } },
           { kind: 'delete', id: neighbour.id, base: baseOf(neighbour) }
         ]
       })
@@ -115,7 +113,7 @@ describe('the card text travels in the group tag', () => {
     const s = state();
     const bound = arr<NfNode>(arr<NfNode>(arr<NfNode>(s.view.nf.root.sections)[1].blocks)[10].blocks)[0];
     const row = arr<NfNode>(bound.rows)[2];
-    const r = prepareWrite(s, { intent: 'Remove the third line.', scope: { ids: [row.id] }, changes: [{ kind: 'delete', id: row.id, base: baseOf(row) }] } as WriteInput);
+    const r = prepareWrite(s, { intent: 'Remove the third line.', changes: [{ kind: 'delete', id: row.id, base: baseOf(row) }] } as WriteInput);
     if (r.outcome !== 'verified') throw new Error(r.outcome);
     const p = plan({ turnId: 'turn-3', before: s.view, intended: makeView(r.intended, docxPack), beforeResidue: s.residue, intendedResidue: r.intendedResidue, beforeNative: flagship, card: { title: r.title, intent: 'Remove the third line.' } });
     const doc = JSON.parse(p.steps[0].payload as string);

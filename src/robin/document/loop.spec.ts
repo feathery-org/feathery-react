@@ -3,7 +3,6 @@ import { WriteInput } from './envelope';
 
 const write = (text: string, intent = 'x'): WriteInput => ({
   intent,
-  scope: { ids: ['n1'] },
   changes: [{ kind: 'replace', id: 'n1', base: 'b', node: { text } }]
 });
 describe('write journal', () => {

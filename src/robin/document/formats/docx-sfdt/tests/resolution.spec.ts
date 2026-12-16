@@ -6,7 +6,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { DocumentSession } from '../../../session';
-import { NfNode, NormalForm, baseOf, shapeOf } from '../../../tree';
+import { NfNode, NormalForm, baseOf } from '../../../tree';
 import { docxPack } from '../index';
 import { ownsResolution, resolveGroup } from '../projections';
 import { composeTracked } from '../reconcile';
@@ -20,7 +20,7 @@ function mount() {
   const deleteRow = (turnId: string, tableAt: number, row: number) => {
     const table = arr<NfNode>(arr<NfNode>(arr<NfNode>(session.state.view.nf.root.sections)[3].blocks)[tableAt].blocks)[0];
     const r = arr<NfNode>(table.rows)[row];
-    const out = session.dispatch('write', { turnId, editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Remove a line.', scope: { ids: [r.id] }, changes: [{ kind: 'delete', id: r.id, base: baseOf(r) }] } });
+    const out = session.dispatch('write', { turnId, editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Remove a line.', changes: [{ kind: 'delete', id: r.id, base: baseOf(r) }] } });
     if (out.status !== 'ok' || !out.result.ok) throw new Error(JSON.stringify((out as any).response?.result?.refusal?.detail ?? out).slice(0, 2000));
     return out.result;
   };
@@ -111,7 +111,7 @@ describe('an Accept all mixing engine-owned and native cards', () => {
     const session = new DocumentSession({ pack: docxPack, host, target: { type: 'envelope', id: 'e' }, editorId: 'ed' });
     const table = arr<NfNode>(arr<NfNode>(arr<NfNode>(session.state.view.nf.root.sections)[3].blocks)[10].blocks)[0];
     const row = arr<NfNode>(table.rows)[2];
-    const out = session.dispatch('write', { turnId: 'turn-1', editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Remove a line.', scope: { ids: [row.id] }, changes: [{ kind: 'delete', id: row.id, base: baseOf(row) }] } });
+    const out = session.dispatch('write', { turnId: 'turn-1', editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Remove a line.', changes: [{ kind: 'delete', id: row.id, base: baseOf(row) }] } });
     if (out.status !== 'ok' || !out.result.ok) throw new Error(JSON.stringify(out).slice(0, 600));
     const committed = doc;
     // The editor's own resolution of a native card, one entry in its history
@@ -150,7 +150,7 @@ describe('a bookmarked move rejected after a reload (review item 3)', () => {
     const sections = arr<NfNode>(s.view.nf.root.sections);
     const control = arr<NfNode>(sections[1].blocks)[10];
     const anchor = arr<NfNode>(sections[0].blocks)[3];
-    const out = m.session.dispatch('write', { turnId: 'turn-m', editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Move the table.', scope: { ids: [control.id] }, changes: [{ kind: 'move', id: control.id, shape: shapeOf(control, docxPack.tree), anchor: anchor.id, position: 'after', container: shapeOf(sections[0], docxPack.tree) }] } });
+    const out = m.session.dispatch('write', { turnId: 'turn-m', editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Move the table.', changes: [{ kind: 'move', id: control.id, anchor: anchor.id, position: 'after' }] } });
     if (out.status !== 'ok' || !out.result.ok) throw new Error(JSON.stringify(out).slice(0, 600));
     // a reload: a new session over the saved bytes, no snapshot, ids minted afresh
     let doc = m.doc();
@@ -176,7 +176,7 @@ describe('a replaced formula rejected after a reload', () => {
     const base = (read.result as { nodes: Array<{ id: string; base: string }> }).nodes.find((n) => n.id === control.id)?.base;
     const node = JSON.parse(JSON.stringify(control, (k, v) => (['id', 'pending'].includes(k) ? undefined : v)));
     node.binding = { ...node.binding, expr: `mul(${expr},1)` };
-    const out = m.session.dispatch('write', { turnId: 'turn-f', editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Write the formula out.', scope: { ids: [control.id] }, changes: [{ kind: 'replace', id: control.id, base, node }] } });
+    const out = m.session.dispatch('write', { turnId: 'turn-f', editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Write the formula out.', changes: [{ kind: 'replace', id: control.id, base, node }] } });
     if (out.status !== 'ok' || !out.result.ok) throw new Error(JSON.stringify(out).slice(0, 600));
     // a reload: a new session over the saved bytes, no snapshot, ids minted afresh
     let doc = m.doc();
@@ -203,7 +203,7 @@ describe('a formula rewritten through its paragraph without its id', () => {
     const node = JSON.parse(JSON.stringify(paragraph, (k, v) => (['id', 'pending'].includes(k) ? undefined : v)));
     const rewritten = arr<Record<string, any>>(node.inlines).find((i) => i.binding?.name === name) as Record<string, any>;
     rewritten.binding = { ...rewritten.binding, expr: `mul(${expr},1)` };
-    const out = m.session.dispatch('write', { turnId, editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Write the formula out.', scope: { ids: [paragraph.id] }, changes: [{ kind: 'replace', id: paragraph.id, base: baseOf(paragraph), node }] } });
+    const out = m.session.dispatch('write', { turnId, editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Write the formula out.', changes: [{ kind: 'replace', id: paragraph.id, base: baseOf(paragraph), node }] } });
     if (out.status !== 'ok' || !out.result.ok) throw new Error(JSON.stringify(out).slice(0, 800));
     return { m, control, expr, original, formulasNamed };
   };
@@ -220,7 +220,7 @@ describe('a formula rewritten through its paragraph without its id', () => {
     const node = JSON.parse(JSON.stringify(paragraph, (k, v) => (['id', 'pending'].includes(k) ? undefined : v)));
     node.inlines = arr<Record<string, any>>(node.inlines).filter((i, at, all) => i.binding?.name !== name || at === all.findIndex((j) => j.binding?.name === name));
     arr<Record<string, any>>(node.inlines).find((i) => i.binding?.name === name)!.binding.expr = `mul(${expr},2)`;
-    const out = m.session.dispatch('write', { turnId: 'turn-z', editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Write the formula out again.', scope: { ids: [paragraph.id] }, changes: [{ kind: 'replace', id: paragraph.id, base: baseOf(paragraph), node }] } });
+    const out = m.session.dispatch('write', { turnId: 'turn-z', editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Write the formula out again.', changes: [{ kind: 'replace', id: paragraph.id, base: baseOf(paragraph), node }] } });
     if (out.status !== 'ok' || !out.result.ok) throw new Error(JSON.stringify(out).slice(0, 800));
     expect(docxPack.bindingErrors?.(m.session.state.view)).toEqual([]);
   });
@@ -233,8 +233,8 @@ describe('a formula rewritten through its paragraph without its id', () => {
     const copies = arr<Record<string, any>>(node.inlines).filter((i) => i.binding?.name === name);
     expect(copies).toHaveLength(2);
     copies[1].binding.expr = `mul(${expr},2)`;
-    const out = m.session.dispatch('write', { turnId: 'turn-v', editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Write the formula out again.', scope: { ids: [paragraph.id] }, changes: [{ kind: 'replace', id: paragraph.id, base: baseOf(paragraph), node }] } });
-    const refusal = (out as { result?: { refusal?: { invariant?: string; destroyed?: string } } }).result?.refusal;
+    const out = m.session.dispatch('write', { turnId: 'turn-v', editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Write the formula out again.', changes: [{ kind: 'replace', id: paragraph.id, base: baseOf(paragraph), node }] } });
+    const refusal = (out as { result?: { refusal?: { invariant?: string; destroyed?: string } }; }).result?.refusal;
     expect(refusal?.invariant).not.toBe('orphaned-dependents');
     expect(refusal?.destroyed).toContain('conflicting-definition');
   });
@@ -256,7 +256,7 @@ describe('a formula rewritten through its paragraph without its id', () => {
       for (const v of Object.values(n ?? {})) if (v && typeof v === 'object') rewrite(v);
     };
     rewrite(node);
-    const out = m.session.dispatch('write', { turnId: 'turn-c', editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Rewrite the row.', scope: { ids: [row.id] }, changes: [{ kind: 'replace', id: row.id, base: baseOf(row), node }] } });
+    const out = m.session.dispatch('write', { turnId: 'turn-c', editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Rewrite the row.', changes: [{ kind: 'replace', id: row.id, base: baseOf(row), node }] } });
     if (out.status !== 'ok' || !out.result.ok) throw new Error(JSON.stringify(out).slice(0, 800));
     expect(docxPack.bindingErrors?.(m.session.state.view)).toEqual([]);
   });
@@ -289,8 +289,8 @@ describe('a field copy whose text the user deleted, tracked (review regression)'
     const base = (read.result as { nodes: Array<{ id: string; base: string }> }).nodes.find((n) => n.id === other.id)?.base;
     const node = JSON.parse(JSON.stringify(other, (k, v) => (['id', 'pending'].includes(k) ? undefined : v)));
     node.binding = { ...node.binding, global: true };
-    const out = session.dispatch('write', { turnId: 'turn-g', editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Make the client name global.', scope: { ids: [other.id] }, changes: [{ kind: 'replace', id: other.id, base, node }] } });
-    const refusal = (out as { result?: { refusal?: { invariant?: string; destroyed?: string } } }).result?.refusal;
+    const out = session.dispatch('write', { turnId: 'turn-g', editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Make the client name global.', changes: [{ kind: 'replace', id: other.id, base, node }] } });
+    const refusal = (out as { result?: { refusal?: { invariant?: string; destroyed?: string } }; }).result?.refusal;
     expect(refusal?.invariant).toBe('binding');
     expect(refusal?.destroyed).toContain('conflicting-definition');
   });
@@ -303,8 +303,8 @@ describe('a section rewritten without its ids', () => {
     const table = view.nodes().find((n) => n.kind === 'control' && (n.binding as { table?: unknown } | undefined)?.table !== undefined) as NfNode;
     let section: NfNode | undefined = table;
     while (section && section.kind !== 'section') section = view.placement(section.id)?.parent ?? undefined;
-    const node = JSON.parse(JSON.stringify(section, (k, v) => (['id', 'pending'].includes(k) ? undefined : v)));
-    const out = m.session.dispatch('write', { turnId: 'turn-s', editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Rewrite the section.', scope: { ids: [section!.id] }, changes: [{ kind: 'replace', id: section!.id, base: baseOf(section!), node }] } });
+    const node = JSON.parse(JSON.stringify(section, (k, v) =>['id', 'pending'].includes(k) ? undefined : v));
+    const out = m.session.dispatch('write', { turnId: 'turn-s', editorId: 'ed', target: { type: 'envelope', id: 'e' }, input: { intent: 'Rewrite the section.', changes: [{ kind: 'replace', id: section!.id, base: baseOf(section!), node }] } });
     if (out.status !== 'ok' || !out.result.ok) throw new Error(JSON.stringify(out).slice(0, 800));
     expect(docxPack.bindingErrors?.(m.session.state.view).filter((e) => e.code === 'evaluation-failed')).toEqual([]);
   });

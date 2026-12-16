@@ -1,8 +1,7 @@
 import { WriteInput, parseVerbInput, validateVerbResult } from './envelope';
-import { baseOf, NfNode, shapeOf } from './tree';
+import { baseOf } from './tree';
 import { findVerb, outlineVerb, prepareWrite, readVerb } from './verbs';
 import { stateOf } from './tests/fixtures';
-import { matchedShape } from './verifier/base';
 import { box, para, toyNative } from './tests/toyPack';
 
 const doc = toyNative(
@@ -16,11 +15,6 @@ const doc = toyNative(
 
 const fresh = () => stateOf(doc);
 const b = (s: ReturnType<typeof fresh>, id: string) => baseOf(s.view.get(id));
-const sh = (s: ReturnType<typeof fresh>, id: string) =>
-  shapeOf(
-    (id === 'root' ? s.view.nf.root : s.view.get(id)) as NfNode,
-    s.pack.tree
-  );
 const write = (input: WriteInput) => {
   const parsed = parseVerbInput('write', input);
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.refusal));
@@ -35,18 +29,12 @@ describe('read', () => {
     expect(r.missing).toEqual(['n99']);
     expect(r.nodes).toHaveLength(1);
     const [n2] = r.nodes;
-    expect(Object.keys(n2).slice(0, 4)).toEqual([
-      'id',
-      'base',
-      'shape',
-      'kind'
-    ]);
+    expect(Object.keys(n2).slice(0, 3)).toEqual(['id', 'base', 'kind']);
     expect(n2.base).toBe(b(s, 'n2'));
     expect(n2.usedBy).toEqual(['n5']);
     expect((n2.items as NfNode[])[1]).toEqual({
       id: 'n4',
       base: b(s, 'n4'),
-      shape: sh(s, 'n4'),
       kind: 'para',
       text: 'two',
       style: 'f1'
@@ -77,12 +65,10 @@ describe('read', () => {
     expect(r.nodes[0]).toEqual({
       id: 'root',
       base: baseOf(s.view.nf.root),
-      shape: sh(s, 'root'),
       kind: 'doc',
       blocks: ['n1', 'n2', 'n5'].map((id) => ({
         id,
         base: b(s, id),
-        shape: sh(s, id),
         kind: s.view.get(id)?.kind
       }))
     });
@@ -103,7 +89,6 @@ describe('read', () => {
         items: ['n3', 'n4'].map((id) => ({
           id,
           base: b(s, id),
-          shape: sh(s, id),
           kind: 'para'
         }))
       })
@@ -190,15 +175,13 @@ describe('write: verified changes', () => {
     const stub = (id: string) => ({
       id,
       kind: s.view.get(id)?.kind,
-      base: b(s, id),
-      shape: sh(s, id)
+      base: b(s, id)
     });
     // a stub inside a replaced container keeps that child as it was
     const r = prepareWrite(
       s,
       write({
         intent: 'x',
-        scope: { ids: ['n2'] },
         changes: [
           {
             kind: 'replace',
@@ -224,12 +207,10 @@ describe('write: verified changes', () => {
       fresh(),
       write({
         intent: 'x',
-        scope: { ids: [] },
         changes: [
           {
             kind: 'insert_after',
             anchor: 'n5',
-            container: sh(s, 'root'),
             node: { id: 'n1', kind: 'para' }
           }
         ]
@@ -249,12 +230,10 @@ describe('write: verified changes', () => {
       s,
       write({
         intent: 'x',
-        scope: { ids: ['n2', 'n4'] },
         changes: [
           {
             kind: 'insert_after',
             anchor: 'n2',
-            container: sh(s, 'root'),
             node: {
               kind: 'box',
               name: 'beta',
@@ -286,12 +265,10 @@ describe('write: verified changes', () => {
       s,
       write({
         intent: 'x',
-        scope: { ids: ['n2', 'n4'] },
         changes: [
           {
             kind: 'insert_after',
             anchor: 'n2',
-            container: sh(s, 'root'),
             node: {
               kind: 'box',
               name: 'beta',
@@ -311,12 +288,10 @@ describe('write: verified changes', () => {
       fresh(),
       write({
         intent: 'x',
-        scope: { ids: ['n2', 'n4'] },
         changes: [
           {
             kind: 'insert_after',
             anchor: 'n2',
-            container: sh(s, 'root'),
             node: {
               kind: 'box',
               name: 'beta',
@@ -326,10 +301,8 @@ describe('write: verified changes', () => {
           {
             kind: 'move',
             id: 'n4',
-            shape: sh(s, 'n4'),
             anchor: 'n1',
-            position: 'after',
-            container: sh(s, 'root')
+            position: 'after'
           }
         ]
       } as WriteInput)
@@ -339,19 +312,43 @@ describe('write: verified changes', () => {
     );
   });
 
+  it('an insert fact names the neighbours it landed between, by their text', () => {
+    const summaries = (change: Record<string, unknown>) => {
+      const r = prepareWrite(
+        fresh(),
+        write({ intent: 'x', changes: [change] } as WriteInput)
+      );
+      if (r.outcome !== 'verified') throw new Error(r.outcome);
+      return r.facts.filter((f) => f.kind === 'inserted').map((f) => f.summary);
+    };
+    const para = { kind: 'para', text: 'new', style: 'f2' };
+    expect(
+      summaries({ kind: 'insert_before', anchor: 'n3', node: para })
+    ).toEqual(['1 para inserted before n3 ("new"), now first, before "one"']);
+    expect(
+      summaries({ kind: 'insert_after', anchor: 'n3', node: para })
+    ).toEqual([
+      '1 para inserted after n3 ("new"), now after "one" and before "two"'
+    ]);
+    // a node without text of its own is named by the text inside it
+    expect(
+      summaries({ kind: 'insert_after', anchor: 'n2', node: para })
+    ).toEqual([
+      '1 para inserted after n2 ("new"), now after "one | two" and before "Items: 2"'
+    ]);
+  });
+
   it('changes on one anchor land in the order listed (matrix-2 T7: six inserts after one paragraph)', () => {
     const s = fresh();
     const after = (text: string) => ({
       kind: 'insert_after',
       anchor: 'n1',
-      container: sh(s, 'root'),
       node: { kind: 'para', text }
     });
     const r = prepareWrite(
       s,
       write({
         intent: 'x',
-        scope: { ids: [] },
         changes: [after('a'), after('b'), after('c')]
       } as WriteInput)
     );
@@ -365,23 +362,18 @@ describe('write: verified changes', () => {
       fresh(),
       write({
         intent: 'x',
-        scope: { ids: ['n3', 'n4'] },
         changes: [
           {
             kind: 'move',
             id: 'n3',
-            shape: sh(s, 'n3'),
             anchor: 'n1',
-            position: 'after',
-            container: sh(s, 'root')
+            position: 'after'
           },
           {
             kind: 'move',
             id: 'n4',
-            shape: sh(s, 'n4'),
             anchor: 'n1',
-            position: 'after',
-            container: sh(s, 'root')
+            position: 'after'
           }
         ]
       } as WriteInput)
@@ -399,12 +391,10 @@ describe('write: verified changes', () => {
       s,
       write({
         intent: 'Add a bold item.',
-        scope: { ids: ['n4'] },
         changes: [
           {
             kind: 'insert_after',
             anchor: 'n4',
-            container: sh(s, 'n2'),
             node: { text: 'three', style: { bold: true } }
           }
         ]
@@ -424,17 +414,15 @@ describe('write: verified changes', () => {
       s,
       write({
         intent: 'Add a third item and bold it.',
-        scope: { ids: ['n4'] },
         changes: [
           {
             kind: 'insert_after',
             anchor: 'n4',
-            container: sh(s, 'n2'),
             node: { id: 'tmp:three', text: 'three', style: 'f2' }
           },
           {
             kind: 'set',
-            target: { ids: ['tmp:three'], shape: {} },
+            target: { ids: ['tmp:three'] },
             props: { bold: true }
           }
         ]
@@ -454,12 +442,11 @@ describe('write: verified changes', () => {
     expect(r.finalizerScope).toEqual([{ name: 'formulas', ids: ['n5'] }]);
     expect(r.touched.sort()).toEqual(['n2', 'n5', 'n6']);
     expect(r.facts.map((f) => f.summary)).toEqual([
-      '1 para inserted after n4 ("three")',
+      '1 para inserted after n4 ("three"), now last, after "two"',
       'bold=true set on 1 node(s)',
       '1 formula(s) recomputed'
     ]);
     expect(r.checks.map((c) => c.name)).toEqual([
-      'envelope',
       'unknown-id',
       'ambiguous-move',
       'unknown-format',
@@ -470,7 +457,6 @@ describe('write: verified changes', () => {
       'apply-failed',
       'id-shape-mismatch',
       'property-invalid',
-      'scope',
       'orphaned-dependents',
       'box-name-unique'
     ]);
@@ -483,7 +469,6 @@ describe('write: verified changes', () => {
       s,
       write({
         intent: 'Rename two and copy it to the top.',
-        scope: { ids: ['n4', 'n1'] },
         changes: [
           {
             kind: 'replace',
@@ -494,7 +479,6 @@ describe('write: verified changes', () => {
           {
             kind: 'insert_before',
             anchor: 'n1',
-            container: sh(s, 'root'),
             node: { id: 'n4', kind: 'para', text: 'two', style: 'f1' }
           }
         ]
@@ -522,15 +506,12 @@ describe('write: verified changes', () => {
       s,
       write({
         intent: 'Move the title into the box and drop one.',
-        scope: { ids: ['n1', 'n3'] },
         changes: [
           {
             kind: 'move',
             id: 'n1',
-            shape: sh(s, 'n1'),
             anchor: 'n4',
-            position: 'after',
-            container: sh(s, 'n2')
+            position: 'after'
           },
           { kind: 'delete', id: 'n3', base: b(s, 'n3') }
         ]
@@ -553,17 +534,11 @@ describe('write: verified changes', () => {
       s,
       write({
         intent: 'Bigger text everywhere.',
-        scope: {
-          ids: ['n3'],
-          bulk: [{ find: { kind: 'para', within: 'n2' }, total: 2 }],
-          formats: [{ id: 'f1', referrers: 2 }]
-        },
         changes: [
           {
             kind: 'set',
             target: {
               id: 'n3',
-              shape: sh(s, 'n3'),
               match: { text: 'ONE', span: { start: 0, end: 3 } }
             },
             props: { align: 'center' }
@@ -572,11 +547,7 @@ describe('write: verified changes', () => {
             kind: 'set',
             target: {
               find: { kind: 'para', within: 'n2' },
-              total: 2,
-              shape: matchedShape(s.view, s.pack, {
-                kind: 'para',
-                within: 'n2'
-              })
+              total: 2
             },
             props: { size: 14 }
           },
@@ -606,7 +577,6 @@ describe('write: verified changes', () => {
       s,
       write({
         intent: 'Retitle.',
-        scope: { ids: ['n1'] },
         changes: [
           {
             kind: 'replace',
@@ -639,7 +609,6 @@ describe('write: conflicts', () => {
       s,
       write({
         intent: 'x',
-        scope: { ids: ['n3'] },
         changes: [{ kind: 'delete', id: 'n3', base: 'stale' }]
       })
     );
@@ -658,7 +627,6 @@ describe('write: conflicts', () => {
       s,
       write({
         intent: 'x',
-        scope: { ids: ['n4'] },
         changes: [{ kind: 'delete', id: 'n4', base: 'stale' }]
       })
     );
@@ -675,15 +643,7 @@ describe('write: conflicts', () => {
       s,
       write({
         intent: 'x',
-        scope: { ids: [] },
-        changes: [
-          {
-            kind: 'insert_after',
-            anchor: 'n3',
-            container: 'ffffffffffffffff',
-            node: { kind: 'para', text: 'x' }
-          }
-        ]
+        changes: [{ kind: 'delete', id: 'n2', base: 'old' }]
       })
     );
     expect(r.outcome).toBe('conflict');
@@ -694,37 +654,16 @@ describe('write: conflicts', () => {
         id: 'n2',
         kind: 'box',
         name: 'alpha',
-        shape: sh(s, 'n2')
+        base: b(s, 'n2')
       })
     );
     expect(live.items).toEqual(
       ['n3', 'n4'].map((id) => ({
         id,
         base: b(s, id),
-        shape: sh(s, id),
         kind: 'para'
       }))
     );
-  });
-
-  it("places by the anchor when the container is another node's shape, neither refused nor a conflict", () => {
-    const s = fresh();
-    const r = prepareWrite(
-      s,
-      write({
-        intent: 'x',
-        scope: { ids: [] },
-        changes: [
-          {
-            kind: 'insert_after',
-            anchor: 'n3',
-            container: sh(s, 'root').slice(0, 8),
-            node: { kind: 'para', text: 'x' }
-          }
-        ]
-      })
-    );
-    expect(r.outcome).toBe('verified');
   });
 });
 
@@ -740,7 +679,6 @@ describe('write: refusals (each a true positive; the verified cases above are th
   it('unknown-id', () => {
     const r = refusal({
       intent: 'x',
-      scope: { ids: ['n77'] },
       changes: [{ kind: 'delete', id: 'n77', base: 'b' }]
     });
     expect(r.invariant).toBe('unknown-id');
@@ -751,7 +689,6 @@ describe('write: refusals (each a true positive; the verified cases above are th
     expect(
       refusal({
         intent: 'x',
-        scope: { ids: [], formats: [{ id: 'f9', referrers: 0 }] },
         changes: [
           {
             kind: 'set',
@@ -764,7 +701,6 @@ describe('write: refusals (each a true positive; the verified cases above are th
     expect(
       refusal({
         intent: 'x',
-        scope: { ids: ['n1'] },
         changes: [
           {
             kind: 'replace',
@@ -781,13 +717,11 @@ describe('write: refusals (each a true positive; the verified cases above are th
     expect(
       refusal({
         intent: 'x',
-        scope: { ids: [] },
         formats: { 'tmp:f': { shade: 'red' } },
         changes: [
           {
             kind: 'insert_after',
             anchor: 'n1',
-            container: sh(s, 'root'),
             node: { text: 'a', style: 'tmp:f' }
           }
         ]
@@ -798,12 +732,10 @@ describe('write: refusals (each a true positive; the verified cases above are th
   it('id-shape-mismatch', () => {
     const r = refusal({
       intent: 'x',
-      scope: { ids: ['n1'] },
       changes: [
         {
           kind: 'insert_after',
           anchor: 'n1',
-          container: sh(s, 'root'),
           node: { id: 'n2', kind: 'para', text: 'a', style: 'f1' }
         }
       ]
@@ -818,12 +750,10 @@ describe('write: refusals (each a true positive; the verified cases above are th
     expect(
       refusal({
         intent: 'x',
-        scope: { ids: [] },
         changes: [
           {
             kind: 'insert_after',
             anchor: 'n3',
-            container: sh(s, 'n2'),
             node: { items: [] }
           }
         ]
@@ -832,12 +762,10 @@ describe('write: refusals (each a true positive; the verified cases above are th
     expect(
       refusal({
         intent: 'x',
-        scope: { ids: [] },
         changes: [
           {
             kind: 'insert_after',
             anchor: 'n1',
-            container: sh(s, 'root'),
             node: { colour: 'red' }
           }
         ]
@@ -846,13 +774,11 @@ describe('write: refusals (each a true positive; the verified cases above are th
     expect(
       refusal({
         intent: 'x',
-        scope: { ids: ['n3'] },
         changes: [
           {
             kind: 'set',
             target: {
               id: 'n3',
-              shape: sh(s, 'n3'),
               match: { text: 'two', span: { start: 0, end: 3 } }
             },
             props: { bold: true }
@@ -864,13 +790,11 @@ describe('write: refusals (each a true positive; the verified cases above are th
     // where the claimed text reads there (matrix-1 T1: a span on the wrong node cost a round)
     const boxed = refusal({
       intent: 'x',
-      scope: { ids: ['n2'] },
       changes: [
         {
           kind: 'set',
           target: {
             id: 'n2',
-            shape: sh(s, 'n2'),
             match: { text: 'two', span: { start: 0, end: 3 } }
           },
           props: { border: true }
@@ -883,13 +807,11 @@ describe('write: refusals (each a true positive; the verified cases above are th
     expect(
       refusal({
         intent: 'x',
-        scope: { ids: ['n3'] },
         changes: [
           {
             kind: 'set',
             target: {
               id: 'n3',
-              shape: sh(s, 'n3'),
               match: { text: 'ne', span: { start: 0, end: 2 } }
             },
             props: { bold: true }
@@ -900,15 +822,12 @@ describe('write: refusals (each a true positive; the verified cases above are th
     expect(
       refusal({
         intent: 'x',
-        scope: { ids: ['n2'] },
         changes: [
           {
             kind: 'move',
             id: 'n2',
-            shape: sh(s, 'n2'),
             anchor: 'n3',
-            position: 'after',
-            container: sh(s, 'n2')
+            position: 'after'
           }
         ]
       }).destroyed
@@ -916,7 +835,6 @@ describe('write: refusals (each a true positive; the verified cases above are th
     expect(
       refusal({
         intent: 'x',
-        scope: { ids: ['n3'] },
         changes: [
           { kind: 'delete', id: 'n3', base: b(s, 'n3') },
           { kind: 'delete', id: 'n3', base: b(s, 'n3') }
@@ -929,11 +847,10 @@ describe('write: refusals (each a true positive; the verified cases above are th
     expect(
       refusal({
         intent: 'x',
-        scope: { ids: ['n1'] },
         changes: [
           {
             kind: 'set',
-            target: { ids: ['n1'], shape: { n1: sh(s, 'n1') } },
+            target: { ids: ['n1'] },
             props: { length: 2 }
           }
         ]
@@ -941,27 +858,9 @@ describe('write: refusals (each a true positive; the verified cases above are th
     ).toBe('property-invalid');
   });
 
-  it('scope', () => {
-    const r = refusal({
-      intent: 'x',
-      scope: { ids: ['n3'] },
-      changes: [
-        {
-          kind: 'replace',
-          id: 'n1',
-          base: b(s, 'n1'),
-          node: { text: 'a', style: 'f1' }
-        }
-      ]
-    });
-    expect(r.invariant).toBe('scope');
-    expect(r.destroyed).toContain('n1 (para "Title")');
-  });
-
   it('a pack invariant: deleting what a formula reads', () => {
     const r = refusal({
       intent: 'x',
-      scope: { ids: ['n2'] },
       changes: [{ kind: 'delete', id: 'n2', base: b(s, 'n2') }]
     });
     expect(r.invariant).toBe('orphaned-dependents');
@@ -971,17 +870,15 @@ describe('write: refusals (each a true positive; the verified cases above are th
   it('collects every failing invariant of one stage into problems', () => {
     const r = refusal({
       intent: 'x',
-      scope: { ids: ['n1', 'n3'] },
       changes: [
         {
           kind: 'set',
-          target: { ids: ['n1'], shape: { n1: sh(s, 'n1') } },
+          target: { ids: ['n1'] },
           props: { size: 1 }
         },
         {
           kind: 'insert_after',
           anchor: 'n3',
-          container: sh(s, 'n2'),
           node: { items: [] }
         }
       ]

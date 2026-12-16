@@ -32,7 +32,6 @@ import {
 import { ENGINE_HISTORY_LIMIT, EngineHistory, HistoryOutcome } from './history';
 import { IdTable } from './ids';
 import { WriteJournal, journalKey } from './loop';
-import { renderOutline } from './outline';
 import type {
   CommitStep,
   EditorHost,
@@ -45,7 +44,7 @@ import { logDebug, logError, logWarn, truncatedDetail } from './log';
 import { equivalentNative } from './proof';
 import { reconcile } from './reconciler';
 import { Clock, defaultClock, TraceBuilder } from './trace';
-import { baseOf, shapeOf, withoutLists } from './tree';
+import { baseOf, withoutLists } from './tree';
 import type { NormalForm } from './tree';
 import { problem } from './verifier';
 import { conflictMessage } from './verifier/base';
@@ -191,8 +190,7 @@ export class DocumentSession {
       pack,
       view,
       residue: adopted.residue,
-      ids: this.ids,
-      outlineHash: renderOutline(view, pack).outlineHash
+      ids: this.ids
     };
   }
 
@@ -214,7 +212,6 @@ export class DocumentSession {
       target: { ...this.target },
       format: this.pack.format,
       readOnly: this.host.readOnly(),
-      outlineHash: state.outlineHash,
       outline: outline.ok ? outline.lines : '',
       ...(selection ? { selection } : {}),
       ...(pages ? { pageCount: pages.length } : {}),
@@ -281,8 +278,7 @@ export class DocumentSession {
         result: {
           ...result,
           editorId: this.editorId,
-          target: { ...this.target },
-          outlineHash: this.state.outlineHash
+          target: { ...this.target }
         }
       };
     } catch (e) {
@@ -326,11 +322,12 @@ export class DocumentSession {
     }
     const write: WriteInput = parsed.value;
     trace.requested(write);
-    // a resent identical write returns what it committed, whatever the editor's state now; a
-    // different one is the turn's next card
+    // A resent identical write returns what it committed while its card is pending, a different one is the turn's next card
     const key = journalKey(turnId, this.editorId, this.target);
     const recorded = this.journal.replay(key, write);
-    if (recorded) return recorded;
+    if (recorded && this.cardPending(recorded)) return recorded;
+    // A resend after its own card was accepted or rejected is a new write
+    if (recorded) this.journal.forget(key, write);
     if (this.host.readOnly()) return readOnlyResult();
     const changeSetId = this.journal.nextChangeSet(key, turnId);
 
@@ -421,7 +418,6 @@ export class DocumentSession {
         committed: !!rebuilt?.changed,
         cardId: null,
         landed: rebuilt?.changed ? 'immediate' : 'none',
-        outlineHash: rebuilt ? this.state.outlineHash : before.outlineHash,
         ...common,
         facts: [...common.facts, ...(rebuilt?.facts ?? [])],
         warnings: rebuilt?.changed
@@ -511,7 +507,6 @@ export class DocumentSession {
       committed: true,
       cardId: outcome.plan.landed === 'card' ? changeSetId : null,
       landed: outcome.plan.landed,
-      outlineHash: (this.current as DocumentState).outlineHash,
       fingerprints: this.fingerprintsOf([...prepared.touched, ...changed]),
       referencedFormats: this.formatsAfter(write, prepared.touched, changed),
       ...common,
@@ -531,6 +526,15 @@ export class DocumentSession {
       result
     );
     return result;
+  }
+
+  /** Whether a recorded write's card is still pending, neither accepted nor rejected */
+  private cardPending(recorded: VerbResult): boolean {
+    const cardId =
+      recorded.ok === true && 'cardId' in recorded ? recorded.cardId : null;
+    if (!cardId || !this.pack.cards) return true;
+    const { view, residue } = this.state;
+    return this.pack.cards(view, residue).some((card) => card.id === cardId);
   }
 
   /**
@@ -706,7 +710,6 @@ export class DocumentSession {
       ok: true,
       cards: [...new Set(cards)],
       accepted: accept,
-      outlineHash: this.state.outlineHash,
       touched,
       removed,
       fingerprints: this.fingerprintsOf(touched)
@@ -722,17 +725,15 @@ export class DocumentSession {
   }
 
   /** Fresh fingerprints of nodes and their ancestors */
-  private fingerprintsOf(
-    named: string[]
-  ): Record<string, { base: string; shape: string }> {
+  private fingerprintsOf(named: string[]): Record<string, { base: string }> {
     const { view } = this.current as DocumentState;
-    const out: Record<string, { base: string; shape: string }> = {};
+    const out: Record<string, { base: string }> = {};
     for (const start of named) {
       let id: string | undefined = start;
       while (id && !out[id]) {
         const node = id === ROOT_ID ? view.nf.root : view.get(id);
         if (!node) break;
-        out[id] = { base: baseOf(node), shape: shapeOf(node, this.pack.tree) };
+        out[id] = { base: baseOf(node) };
         id = view.placement(id)?.parent?.id;
       }
     }

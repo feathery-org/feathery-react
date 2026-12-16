@@ -51,7 +51,7 @@ describe('mounted documents and the form accessor', () => {
       expect.objectContaining({
         editorId: 'ed-a',
         format: TOY_FORMAT,
-        protocolVersion: 2,
+        protocolVersion: 3,
         readOnly: false,
         target: { type: 'envelope', id: 'env-ed-a' }
       })
@@ -116,7 +116,6 @@ describe('mounted documents and the form accessor', () => {
         ok: true,
         editorId: 'ed-z',
         target: z.target,
-        outlineHash: expect.any(String),
         lines: expect.any(String)
       })
     });
@@ -159,7 +158,6 @@ describe('mounted documents and the form accessor', () => {
     const write = accessor.write(
       payload(s, {
         intent: 'Rename.',
-        scope: { ids: ['n1'] },
         changes: [
           {
             kind: 'replace',
@@ -193,7 +191,6 @@ describe('mounted documents and the form accessor', () => {
       'write',
       payload(s, {
         intent: 'Nothing.',
-        scope: { ids: [] },
         changes: []
       })
     );
@@ -292,7 +289,6 @@ describe('the form session journal (protocol 2, contract 10.3)', () => {
       first,
       {
         intent: 'Rename.',
-        scope: { ids: ['n1'] },
         changes: [
           {
             kind: 'replace',
@@ -396,7 +392,6 @@ describe('the journal keys a write by turn, editor and target (review)', () => {
           s,
           {
             intent: 'Rename.',
-            scope: { ids: ['n1'] },
             changes: [
               {
                 kind: 'replace',

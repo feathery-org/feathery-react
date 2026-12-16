@@ -43,9 +43,8 @@
  *
  * What the core guarantees a pack: inputs validated against the envelope contract before the
  * pack sees them; ids minted and re-anchored across user edits; read-before-write by content
- * hash; declared scope checked against a diff of the two documents; finalizers and invariants run
- * on a virtual copy, never the live document; a resent write replayed from the journal; after
- * every commit the proof (accept equals intended, reject equals what rejecting should restore,
+ * hash; finalizers and invariants run on a virtual copy, never the live document; a resent write
+ * replayed from the journal; after every commit the proof (accept equals intended, reject equals what rejecting should restore,
  * residue conserved, other changes untouched), a rollback that undoes only the commit's own steps,
  * and the engine's undo history beside the editor's; card titles from the diff; and the bridge,
  * descriptor and form accessor (`mounts.ts`) without the pack naming any of them.
@@ -271,8 +270,7 @@ export interface FinalizerContext {
 export interface FinalizerResult {
   /**
    * Every node id the finalizer changed. Advisory: it feeds the facts, `touched` and the attribution of
-   * `finalizerScope`; the engine derives what the finalizers changed by diff, and nothing here counts
-   * for or against the write's scope.
+   * `finalizerScope`; the engine derives what the finalizers changed by diff.
    */
   ids: string[];
   facts?: Fact[];

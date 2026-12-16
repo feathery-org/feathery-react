@@ -40,7 +40,6 @@ describe('PowerPoint structure', () => {
     expectCard(
       deck.write({
         intent: 'Remove the quarter label.',
-        scope: { ids: [shape] },
         changes: [{ kind: 'delete', id: shape, base: deck.read(shape).base }]
       })
     );
@@ -60,7 +59,6 @@ describe('PowerPoint structure', () => {
     expectCard(
       deck.write({
         intent: 'Move the quarter label down.',
-        scope: { ids: [shape] },
         changes: [
           {
             kind: 'replace',
@@ -87,7 +85,6 @@ describe('PowerPoint structure', () => {
     const box = (frame: Record<string, number>, paragraphs: unknown[]) =>
       deck.write({
         intent: 'Add a note.',
-        scope: { ids: [slide] },
         changes: [
           {
             kind: 'insert_after',
@@ -111,7 +108,6 @@ describe('PowerPoint structure', () => {
     expectCard(
       deck.write({
         intent: 'Add a confidentiality note.',
-        scope: { ids: [slide] },
         changes: [
           {
             kind: 'insert_after',
@@ -147,7 +143,6 @@ describe('PowerPoint structure', () => {
     expectCard(
       deck.write({
         intent: 'Add a pilot roadmap slide after the title slide.',
-        scope: { ids: [first] },
         changes: [
           {
             kind: 'insert_after',
@@ -178,7 +173,6 @@ describe('PowerPoint structure', () => {
     expectCard(
       deck.write({
         intent: 'Copy the launch slide.',
-        scope: { ids: [slide] },
         changes: [
           { kind: 'insert_after', anchor: slide, node: deck.read(slide) }
         ]
@@ -194,7 +188,6 @@ describe('PowerPoint structure', () => {
       deck.write(
         {
           intent: 'Copy the title slide.',
-          scope: { ids: [first] },
           changes: [
             { kind: 'insert_after', anchor: first, node: deck.read(first) }
           ]
@@ -208,7 +201,6 @@ describe('PowerPoint structure', () => {
       deck.write(
         {
           intent: 'Rename the quarter.',
-          scope: { ids: [run] },
           changes: [
             {
               kind: 'replace',
@@ -260,7 +252,6 @@ describe('PowerPoint structure', () => {
         deck.write(
           {
             intent: `Rename ${text}.`,
-            scope: { ids: [run.id] },
             changes: [
               {
                 kind: 'replace',
@@ -316,7 +307,6 @@ describe('PowerPoint structure', () => {
         deck.write(
           {
             intent: `Rename ${text}.`,
-            scope: { ids: [run.id] },
             changes: [
               {
                 kind: 'replace',
@@ -357,13 +347,11 @@ describe('PowerPoint structure', () => {
       deck.write({
         intent:
           'Drop the agenda and move the title slide after the team slide.',
-        scope: { ids: [first, second, third] },
         changes: [
           { kind: 'delete', id: second, base: deck.read(second).base },
           {
             kind: 'move',
             id: first,
-            shape: deck.read(first).shape,
             anchor: third,
             position: 'after'
           }
@@ -382,7 +370,6 @@ describe('PowerPoint structure', () => {
     expectLimits(
       deck.write({
         intent: 'Add a blank slide.',
-        scope: { ids: [first] },
         changes: [
           {
             kind: 'insert_after',
@@ -397,7 +384,6 @@ describe('PowerPoint structure', () => {
     expectLimits(
       deck.write({
         intent: 'Add a note under everything.',
-        scope: { ids: [first] },
         changes: [
           {
             kind: 'insert_before',
@@ -414,12 +400,10 @@ describe('PowerPoint structure', () => {
     expectLimits(
       deck.write({
         intent: 'Put the second shape at the back.',
-        scope: { ids: [first] },
         changes: [
           {
             kind: 'move',
             id: next.id,
-            shape: deck.read(next.id).shape,
             anchor: bottom.id,
             position: 'before'
           }
@@ -436,7 +420,6 @@ describe('PowerPoint structure', () => {
       edit(node);
       return deck.write({
         intent: 'Copy the slide.',
-        scope: { ids: [slide] },
         changes: [{ kind: 'insert_after', anchor: slide, node }]
       });
     };
@@ -475,7 +458,6 @@ describe('PowerPoint structure', () => {
     expectCard(
       deck.write({
         intent: 'Remove it.',
-        scope: { ids: [table] },
         changes: [{ kind: 'delete', id: table, base: deck.read(table).base }]
       })
     );
@@ -540,7 +522,6 @@ describe('PowerPoint tables', () => {
     return deck.write(
       {
         intent: 'Update the table.',
-        scope: { ids: [table] },
         changes: [{ kind: 'replace', id: table, base: node.base, node }]
       },
       turnId
@@ -575,11 +556,10 @@ describe('PowerPoint tables', () => {
     return deck.write(
       {
         intent: 'Change every match.',
-        scope: { ids: [], bulk: [{ find, total: found.total }] },
         changes: [
           {
             kind: 'set',
-            target: { find, total: found.total, shape: found.shape },
+            target: { find, total: found.total },
             props
           }
         ]
@@ -747,7 +727,6 @@ describe('PowerPoint tables', () => {
     expectCard(
       deck.write({
         intent: 'Add a Tier 3 row.',
-        scope: { ids: [anchor] },
         changes: [
           {
             kind: 'insert_after',
@@ -986,7 +965,6 @@ describe('PowerPoint tables', () => {
     copied.rows.push(JSON.parse(JSON.stringify(copied.rows[1])));
     const result = deck.write({
       intent: 'Copy the slide with one more row.',
-      scope: { ids: [slide] },
       changes: [
         {
           kind: 'insert_after',
@@ -1019,7 +997,6 @@ describe('PowerPoint tables', () => {
     });
     const result = deck.write({
       intent: 'Copy the slide with a new row.',
-      scope: { ids: [slide] },
       changes: [
         {
           kind: 'insert_after',
@@ -1045,7 +1022,6 @@ describe('PowerPoint tables', () => {
   const copySlide = (deck: Deck, slide: string, edit = (node: Node) => node) =>
     deck.write({
       intent: 'Copy the slide.',
-      scope: { ids: [slide] },
       changes: [
         {
           kind: 'insert_after',
@@ -1185,7 +1161,6 @@ describe("PowerPoint suggestions beside the person's own edits", () => {
     return deck.write(
       {
         intent: 'Copy the title slide.',
-        scope: { ids: [first] },
         changes: [
           {
             kind: 'insert_after',
@@ -1202,7 +1177,6 @@ describe("PowerPoint suggestions beside the person's own edits", () => {
     expectCard(
       deck.write({
         intent: 'Rename the company.',
-        scope: { ids: [run.id] },
         changes: [
           {
             kind: 'replace',
@@ -1323,7 +1297,6 @@ describe("PowerPoint suggestions beside the person's own edits", () => {
       deck.write(
         {
           intent: 'Copy the new slide.',
-          scope: { ids: [added] },
           changes: [
             {
               kind: 'insert_after',
@@ -1344,7 +1317,6 @@ describe("PowerPoint suggestions beside the person's own edits", () => {
     expectCard(
       deck.write({
         intent: 'Copy the title slide and rename the company.',
-        scope: { ids: [first, run.id] },
         changes: [
           { kind: 'insert_after', anchor: first, node: deck.read(first) },
           {
@@ -1408,7 +1380,6 @@ describe('PowerPoint shapes sharing an id on one slide', () => {
     expectLimits(
       deck.write({
         intent: 'Rename the month.',
-        scope: { ids: [run.id] },
         changes: [
           {
             kind: 'replace',
@@ -1423,14 +1394,12 @@ describe('PowerPoint shapes sharing an id on one slide', () => {
     expectLimits(
       deck.write({
         intent: 'Drop the quarter.',
-        scope: { ids: [q1] },
         changes: [{ kind: 'delete', id: q1, base: deck.read(q1).base }]
       })
     );
     expectLimits(
       deck.write({
         intent: 'Copy the title slide.',
-        scope: { ids: ['n1'] },
         changes: [{ kind: 'insert_after', anchor: 'n1', node: deck.read('n1') }]
       })
     );
@@ -1439,7 +1408,6 @@ describe('PowerPoint shapes sharing an id on one slide', () => {
     expectCard(
       deck.write({
         intent: 'Set the year.',
-        scope: { ids: [year.id] },
         changes: [
           {
             kind: 'replace',

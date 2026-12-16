@@ -37,14 +37,23 @@ export function writeSignature(write: WriteInput): string {
 export class WriteJournal<R = unknown> {
   private readonly turns = new Map<
     string,
-    Array<{ signature: string; response: R }>
+    Array<{ signature: string; response?: R }>
   >();
 
   /** The recorded result of an identical committed write in this turn, if there is one. */
   replay(key: string, write: WriteInput): R | undefined {
     const signature = writeSignature(write);
-    return this.turns.get(key)?.find((e) => e.signature === signature)
+    return this.turns
+      .get(key)
+      ?.find((e) => e.signature === signature && e.response !== undefined)
       ?.response;
+  }
+
+  /** Stop replaying a recorded write, keeping its place in the turn's card numbering */
+  forget(key: string, write: WriteInput): void {
+    const signature = writeSignature(write);
+    for (const entry of this.turns.get(key) ?? [])
+      if (entry.signature === signature) entry.response = undefined;
   }
 
   /** How many writes this turn has committed. */
