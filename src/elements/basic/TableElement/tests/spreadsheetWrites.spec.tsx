@@ -858,11 +858,20 @@ describe('Data Hub relationship writes', () => {
         expect(cell()).toHaveStyle({ backgroundColor: '#fef3f2' });
         await pick('Brown');
       }
-      expect(cell('name')).toHaveTextContent('Alice');
+      expect(cell('name')).toHaveTextContent('Cara');
       expect(cell('name')).not.toHaveStyle({ backgroundColor: '#fef3f2' });
       expect(house()).toEqual(replacement);
       expect(save()).toBeEnabled();
-      await saveDiff(write, ['h2'], ['h1']);
+      fireEvent.click(save());
+      await waitFor(() =>
+        expect(write).toHaveBeenLastCalledWith({
+          operation: 'update',
+          hubId: 'hub',
+          where: [{ entryId: 'e' }],
+          data: { name: 'Cara' },
+          relations: { house: { add: ['h2'], remove: ['h1'] } }
+        })
+      );
     }
   );
 
@@ -1067,7 +1076,7 @@ describe('Data Hub relationship writes', () => {
       expect(cell('house', 1)).toHaveStyle({ backgroundColor: '#fef3f2' })
     );
     expect(cell('name', 1)).not.toHaveStyle({ backgroundColor: '#fef3f2' });
-    expect(save()).toBeDisabled();
+    await waitFor(() => expect(save()).toBeDisabled());
     fireEvent.doubleClick(cell('house', 1));
     expect(screen.queryByText('(empty)')).toBeNull();
     await toggle('Jones');
@@ -1103,7 +1112,7 @@ describe('Data Hub relationship writes', () => {
     expect(cell('name', 1)).toHaveStyle({ backgroundColor: '#fef3f2' });
     expect(cell('house', 1)).not.toHaveStyle({ backgroundColor: '#fef3f2' });
     expect(cell('house', 1)).toHaveTextContent('Jones');
-    expect(save()).toBeDisabled();
+    await waitFor(() => expect(save()).toBeDisabled());
     editName(1);
     expect(save()).toBeEnabled();
     fireEvent.click(save());
@@ -1291,35 +1300,57 @@ describe('Data Hub relationship writes', () => {
     expect(handlers().getIssues(0)).toEqual([]);
   });
 
-  test('a refused many-side move restores server links and leaves unrelated saves available', async () => {
-    const message =
-      'Record x already links a record through `owner`, which holds only one';
-    const write = jest
-      .fn()
-      .mockRejectedValueOnce(new Error(message))
-      .mockResolvedValue({ updated: 1 });
-    await setup(write);
-    await pick('Jones');
-    await saveDiff(write, ['x'], []);
-    expect(await screen.findByRole('alert')).toHaveTextContent(message);
-    expect(cell()).toHaveTextContent('Smith, Brown, +1 more');
-    expect(cell()).toHaveStyle({ backgroundColor: '#fef3f2' });
-    editName();
-    expect(cell()).toHaveAttribute('title', message);
-    expect(screen.getByRole('status')).toHaveTextContent(
-      '1 rejected relationship change'
-    );
-    expect(save()).toBeEnabled();
-    fireEvent.click(save());
-    await waitFor(() =>
-      expect(write).toHaveBeenLastCalledWith({
-        operation: 'update',
-        hubId: 'hub',
-        where: [{ entryId: 'e' }],
-        data: { name: 'Cara' }
-      })
-    );
-  });
+  test.each(['before save', 'while saving', 'after rejection'])(
+    'a refused many-side move leaves a name edited %s available to save alone',
+    async (when) => {
+      const message =
+        'Record x already links a record through `owner`, which holds only one';
+      const held = deferred();
+      const write = jest
+        .fn()
+        .mockReturnValueOnce(held.promise)
+        .mockResolvedValue({ updated: 1 });
+      await setup(write);
+      if (when !== 'after rejection') editName();
+      await pick('Jones');
+      fireEvent.click(save());
+      await waitFor(() =>
+        expect(write).toHaveBeenCalledWith({
+          operation: 'update',
+          hubId: 'hub',
+          where: [{ entryId: 'e' }],
+          ...(when !== 'after rejection' && { data: { name: 'Cara' } }),
+          relations: { house: { add: ['x'], remove: [] } }
+        })
+      );
+      if (when === 'while saving') editName(0, 'Dana');
+      await act(async () => {
+        held.reject(new Error(message));
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent(message);
+      expect(cell()).toHaveTextContent('Smith, Brown, +1 more');
+      expect(cell()).toHaveStyle({ backgroundColor: '#fef3f2' });
+      if (when === 'after rejection') editName();
+      const name = when === 'while saving' ? 'Dana' : 'Cara';
+      expect(cell('name')).toHaveTextContent(name);
+      expect(handlers().getIssues(0)).toMatchObject([
+        { fieldKey: 'house', message }
+      ]);
+      const status = screen.getByRole('status');
+      expect(status).toHaveTextContent('1 rejected relationship change');
+      expect(status).toHaveTextContent('1 unsaved change');
+      expect(save()).toBeEnabled();
+      fireEvent.click(save());
+      await waitFor(() =>
+        expect(write).toHaveBeenLastCalledWith({
+          operation: 'update',
+          hubId: 'hub',
+          where: [{ entryId: 'e' }],
+          data: { name }
+        })
+      );
+    }
+  );
 
   test('staged and unverifying rows lock inverse edits, and a pending inverse edit blocks unverify', async () => {
     let finish!: () => void;

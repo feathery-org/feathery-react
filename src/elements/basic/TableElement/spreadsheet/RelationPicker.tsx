@@ -90,7 +90,8 @@ export function RelationPicker({
   const rows = [...options.values()];
   if (!many && !(verified && required))
     rows.unshift({ id: '', label: '(empty)' });
-  const activeId = highlightId ?? (term ? results[0]?.id : rows[0]?.id);
+  const activeId =
+    highlightId ?? (term ? results[0]?.id : cell.items[0]?.id ?? rows[0]?.id);
   const active = rows.findIndex((row) => row.id === activeId);
   const optionId = (item: RelationOption) => `${listboxId}-option-${item.id}`;
   const known = new Set(

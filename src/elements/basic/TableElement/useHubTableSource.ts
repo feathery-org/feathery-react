@@ -1299,6 +1299,23 @@ export function useHubTableSource({
                 identity,
                 (key) => syntheticToHubKey[syntheticKey(tableId, key)] === key
               ) ?? changedKeys;
+            // A refused link rolls back the entire update. Keep its scalar
+            // edits pending unless a newer edit already replaced them.
+            if (
+              failure &&
+              row.entryId &&
+              rowIndex >= 0 &&
+              keys.every((key) => key in relationWrites)
+            ) {
+              for (const key of scalarKeys) {
+                const fieldKey = syntheticKey(tableId, key);
+                if (
+                  peek?.(rowIndex, fieldKey) === undefined &&
+                  !inFlight.some((batch) => key in batch.data)
+                )
+                  rebased.push({ rowIndex, fieldKey, value: data[key] });
+              }
+            }
             for (const key of keys) {
               const fieldKey = syntheticKey(tableId, key);
               const rolledBack =
