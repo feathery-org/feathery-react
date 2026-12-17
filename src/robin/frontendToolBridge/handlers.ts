@@ -97,6 +97,29 @@ function createFormToolHandlers({
     return context ? act(context) : FORM_NOT_LOADED;
   };
 
+  const withEditableTable = (
+    tableId: string,
+    edit: (context: FormContext) => unknown
+  ) =>
+    withForm((context) => {
+      const scopes = context.getHubTableScopes();
+      if (!scopes.ok) return scopes;
+
+      const pending = context.getTablePendingEdits(tableId);
+      if (!pending.ok) {
+        const isHub = scopes.tables.some((table) => table.tableId === tableId);
+        if (isHub || pending.reason !== 'not_buffered') return pending;
+      } else if (!pending.revision?.trim()) {
+        return {
+          ok: false,
+          reason: 'stale_revision',
+          message: 'The form cannot verify pending table changes.'
+        };
+      }
+
+      return edit(context);
+    });
+
   const documentHandler =
     (verb: DocumentVerb) => async (payload: Record<string, unknown>) => {
       const accessor = getContext()?.liveDocument;
@@ -146,17 +169,16 @@ function createFormToolHandlers({
           query as { offset?: number; limit?: number; search?: string }
         )
       ),
-    set_table_cells: (payload: Record<string, unknown>) =>
-      withForm((context) =>
-        context.setTableCells(
-          payload.tableId as string,
-          payload.cells as SetTableCellsInput[]
-        )
+    set_table_cells: ({ tableId, cells }: Record<string, unknown>) =>
+      withEditableTable(tableId as string, (context) =>
+        context.setTableCells(tableId as string, cells as SetTableCellsInput[])
       ),
-    add_table_row: (payload: Record<string, unknown>) =>
-      withForm((context) => context.addTableRow(payload.tableId as string)),
+    add_table_row: ({ tableId }: Record<string, unknown>) =>
+      withEditableTable(tableId as string, (context) =>
+        context.addTableRow(tableId as string)
+      ),
     delete_table_row: ({ tableId, ...target }: Record<string, unknown>) =>
-      withForm((context) =>
+      withEditableTable(tableId as string, (context) =>
         context.deleteTableRow(tableId as string, target as TableRowTarget)
       ),
     trigger_table_action: ({

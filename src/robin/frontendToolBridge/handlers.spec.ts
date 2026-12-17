@@ -32,7 +32,18 @@ function formContext(overrides: Record<string, unknown> = {}) {
     getTableRows: jest.fn(() => ({ ok: true })),
     deleteTableRow: jest.fn(() => ({ ok: true })),
     triggerTableAction: jest.fn(async () => ({ ok: true })),
-    getTablePendingEdits: jest.fn(() => ({ ok: true })),
+    getHubTableScopes: () => ({
+      ok: true,
+      tables: [{ tableId: 't', fieldValues: {} }]
+    }),
+    getTablePendingEdits: jest.fn(() => ({
+      ok: true,
+      revision: 'r1',
+      edits: 1,
+      deletions: 0,
+      newRows: 0,
+      blocked: true
+    })),
     saveTableEdits: jest.fn(async () => ({ ok: true })),
     liveDocument: liveDocument().accessor,
     ...overrides
@@ -78,6 +89,62 @@ describe('the action map', () => {
 });
 
 describe('form actions', () => {
+  const scalar = { rowIndex: 0, fieldKey: 'name', value: 'Alice' };
+  const link = { rowIndex: 0, fieldKey: 'house', relation: { add: ['house'] } };
+  const immediate = { ok: false, reason: 'not_buffered', message: 'Immediate' };
+
+  test.each([
+    ['add_table_row', {}],
+    ['delete_table_row', { rowIndex: 0 }],
+    ['set_table_cells', { cells: [scalar] }],
+    ['set_table_cells', { cells: [scalar, link] }]
+  ] as const)(
+    'refuses every immediate hub write through %s %j',
+    async (name, args) => {
+      const rows = ['Ada'];
+      const actions = actionsFor(
+        formContext({
+          getTablePendingEdits: () => immediate,
+          addTableRow: () => rows.push(''),
+          deleteTableRow: () => rows.pop(),
+          setTableCells: () => {
+            rows[0] = 'Alice';
+          }
+        })
+      );
+      for (let i = 0; i < 50; i++) {
+        const result = await actions[name].run({ tableId: 't', ...args });
+        expect(rows).toEqual(['Ada']);
+        expect(result).toMatchObject(immediate);
+      }
+    }
+  );
+
+  test('rechecks scope after a step change and preserves a classic non-hub edit', async () => {
+    const loading = { ok: false, reason: 'not_loaded', message: 'Loading' };
+    let loaded = false;
+    const actions = actionsFor(
+      formContext({
+        getHubTableScopes: () => (loaded ? { ok: true, tables: [] } : loading),
+        getTablePendingEdits: () => immediate
+      })
+    );
+    const remove = () =>
+      actions.delete_table_row.run({ tableId: 't', rowIndex: 0 });
+    await expect(remove()).resolves.toEqual(loading);
+    loaded = true;
+    await expect(remove()).resolves.toEqual({ ok: true });
+  });
+
+  test('refuses a hub buffer without a revision', async () => {
+    const actions = actionsFor(
+      formContext({ getTablePendingEdits: () => ({ ok: true, revision: '' }) })
+    );
+    await expect(
+      actions.delete_table_row.run({ tableId: 't', rowIndex: 0 })
+    ).resolves.toMatchObject({ ok: false });
+  });
+
   test('routes mixed cell writes together without exposing an unscoped option search', async () => {
     const setTableCells = jest.fn(() => ({
       ok: true,
