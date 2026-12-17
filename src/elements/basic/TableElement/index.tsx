@@ -40,11 +40,7 @@ import { DeleteConfirm } from './DeleteConfirm';
 import { useTableData } from './useTableData';
 import { useTableMutations } from './useTableMutations';
 import { useNextCommit } from './useNextCommit';
-import {
-  entryIdsShifted,
-  hubFilterFieldValues,
-  useHubTableSource
-} from './useHubTableSource';
+import { entryIdsShifted, useHubTableSource } from './useHubTableSource';
 import {
   SpreadsheetTable,
   SpreadsheetTableHandle
@@ -832,6 +828,7 @@ function TableElement({
       buffersEdits
         ? {
             revision,
+            ...(hub.hubLabel && { tableLabel: hub.hubLabel }),
             edits: pendingEdits.writes.length,
             deletions: pendingEdits.deletedRows.length,
             newRows: pendingAddRows.size,
@@ -840,6 +837,7 @@ function TableElement({
         : null,
     [
       buffersEdits,
+      hub.hubLabel,
       pendingEdits.writes,
       pendingEdits.deletedRows,
       pendingAddRows,
@@ -847,14 +845,7 @@ function TableElement({
       isSaveBlocked
     ]
   );
-  // Read at call time: field values change outside React state
-  const getHubScope = useCallback(
-    () =>
-      isHub
-        ? { fieldValues: hubFilterFieldValues(element.properties, fieldValues) }
-        : null,
-    [isHub, element.properties]
-  );
+  const { getHubScope } = hub;
   // Runs the save the person's button runs on what this render's buffer
   // holds, and answers once the Hub has answered every write it queued
   const saveBufferedEdits = useCallback(

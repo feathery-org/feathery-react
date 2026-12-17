@@ -751,6 +751,21 @@ describe('table form actions', () => {
       expect(markInteraction).toHaveBeenCalledTimes(1);
     });
 
+    it('keeps an unloaded hub out of the classic non-hub write path', () => {
+      makeState(makeHandlers(), {
+        currentStep: {
+          tables: [
+            { id: TABLE, position: [0], properties: { data_source: 'hub' } }
+          ]
+        }
+      });
+      expect(getHubTableScopes(formUuid)).toEqual({ ok: true, tables: [] });
+      expect(getTablePendingEdits(formUuid, TABLE)).toMatchObject({
+        ok: false,
+        reason: 'not_loaded'
+      });
+    });
+
     it('says a table that saves each edit has nothing waiting', () => {
       makeState(makeHandlers());
       expect(getTablePendingEdits(formUuid, TABLE)).toMatchObject({

@@ -197,6 +197,8 @@ type HubSaveSnapshot = {
 
 type UseHubTableSourceReturn = {
   hubId?: string;
+  hubLabel?: string;
+  getHubScope: () => { fieldValues: Record<string, unknown> } | null;
   hubColumns: Column[];
   hubFieldValues: Record<string, any[]>;
   entryIds: Array<string | null>;
@@ -665,6 +667,35 @@ export function useHubTableSource({
     []
   );
 
+  // Capture the same render as the query, including mutable list values.
+  // A blocked refetch leaves the previous rows and their inputs on screen.
+  const scopeValues = enabled
+    ? hubFilterFieldValues(element.properties, fieldValues)
+    : null;
+  const scopeKey = scopeValues && JSON.stringify(scopeValues);
+  const [loadedScope, setLoadedScope] = useState<{
+    formId?: string;
+    tableId: string;
+    hubId: string;
+    hubLabel?: string;
+    scopeKey: string;
+  } | null>(null);
+  const displayedScope =
+    enabled &&
+    loadedScope &&
+    loadedScope.formId === formId &&
+    loadedScope.tableId === tableId &&
+    loadedScope.hubId === hubId &&
+    !rowsStale
+      ? loadedScope
+      : null;
+  const getHubScope = useCallback(
+    () =>
+      displayedScope
+        ? { fieldValues: JSON.parse(displayedScope.scopeKey) }
+        : null,
+    [displayedScope]
+  );
   // The hub reference and filters the loaded rows reflect, so a change that a
   // write or an unsaved edit held back is caught up once they clear (see the
   // effect below).
@@ -719,6 +750,7 @@ export function useHubTableSource({
     // A table left with no hub shows nothing, so the rows its last hub loaded
     // stop counting as shown. Reads the hub id that is about to be cleared.
     const forgetShownRows = () => {
+      setLoadedScope(null);
       const lastHubId = resolvedHubIdRef.current;
       if (lastHubId) publishRows(lastHubId, []);
     };
@@ -858,6 +890,17 @@ export function useHubTableSource({
         verified: entry.verified ?? true
       }));
       commitRows(loadedRows);
+      setLoadedScope(
+        scopeKey && Array.isArray(entries.list)
+          ? {
+              formId,
+              tableId,
+              hubId: targetHubId,
+              hubLabel: hubSchema?.key,
+              scopeKey
+            }
+          : null
+      );
       publishRows(targetHubId, loadedRows);
     } catch (error) {
       if (!isStale()) {
@@ -882,6 +925,9 @@ export function useHubTableSource({
     publishRows,
     verification,
     where,
+    formId,
+    tableId,
+    scopeKey,
     loadKey
   ]);
 
@@ -1833,6 +1879,8 @@ export function useHubTableSource({
 
   return {
     hubId,
+    hubLabel: displayedScope?.hubLabel,
+    getHubScope,
     hubColumns,
     hubFieldValues,
     entryIds,
@@ -2046,18 +2094,20 @@ export function hubFilterFieldValues(
     hub_id_field_key?: string;
   },
   values: Record<string, any>
-): Record<string, unknown> {
-  const held: Record<string, unknown> = {};
-  const read = (fieldId?: string, fieldKey?: string) => {
-    if (!fieldId || !fieldKey) return;
-    const value = values[fieldKey];
-    if (value != null && value !== '') held[fieldId] = value;
-  };
-  (properties.hub_filters ?? []).forEach((filter) =>
-    read(filter.field_id, filter.field_key)
-  );
+): Record<string, unknown> | null {
+  const held: Record<string, unknown> = Object.create(null);
+  for (const filter of properties.hub_filters ?? []) {
+    if (!filter.field_key || VALUELESS_OPERATORS.includes(filter.operator))
+      continue;
+    const value = values[filter.field_key];
+    if (value == null || value === '') continue;
+    // Omitting the value of a narrowing filter could grant a broader read.
+    if (!filter.field_id) return null;
+    held[filter.field_id] = value;
+  }
   // Sent as the table itself reads it, so another reader resolves the same hub
-  if (properties.hub_dynamic && properties.hub_id_field) {
+  if (properties.hub_dynamic) {
+    if (!properties.hub_id_field) return null;
     const hubRef = dynamicHubRef(properties.hub_id_field_key, values);
     if (hubRef) held[properties.hub_id_field] = hubRef;
   }

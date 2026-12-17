@@ -209,6 +209,19 @@ describe('useHubTableSource row filters', () => {
     );
   });
 
+  test('withholds scope when a narrowing filter has no form field id to send', async () => {
+    Object.assign(fieldValues, { account_id: 'acme' });
+    const el = element([{ ...equalsFilter, field_id: '' }]);
+    const c = client(
+      jest.fn(async () => [{ id: 'e1', data: { account: 'acme' } }])
+    );
+    const { result } = renderHook(() =>
+      useHubTableSource({ element: el, client: c, enabled: true })
+    );
+    await waitFor(() => expect(result.current.entryIds).toEqual(['e1']));
+    expect(result.current.getHubScope()).toBeNull();
+  });
+
   test('a filter change held back by pending edits is applied once they clear', async () => {
     Object.assign(fieldValues, { account_id: 'acme' });
     const dataHubAction = jest.fn(() => Promise.resolve([]));
@@ -309,12 +322,20 @@ describe('useHubTableSource row filters', () => {
     rerender();
     await act(async () => {});
     expect(gets()).toHaveLength(1);
+    expect(result.current.getHubScope()).toEqual({
+      fieldValues: { 'hidden-1': 'acme' }
+    });
 
     await act(async () => finishUpdate());
     await waitFor(() => expect(gets()).toHaveLength(2));
     expect(gets()[1][0]).toEqual(
       expect.objectContaining({
         where: [{ fieldId: 'account', value: 'globex' }]
+      })
+    );
+    await waitFor(() =>
+      expect(result.current.getHubScope()).toEqual({
+        fieldValues: { 'hidden-1': 'globex' }
       })
     );
     // Nothing further once the rows reflect the current filters.

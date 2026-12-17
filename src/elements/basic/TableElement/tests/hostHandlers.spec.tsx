@@ -765,6 +765,86 @@ describe('a hub spreadsheet table', () => {
       ]
     });
 
+  it('keeps the displayed hub and filters when host changes cannot reload over pending edits', async () => {
+    const schema = await relationSchemas();
+    const names = ['Alice', 'Bob'];
+    Object.assign(fieldValues, { name_key: names, household_pick: 'people' });
+    const getHubSchemas = async () => ({
+      hubs: [{ ...schema.hubs[0], key: 'people' }]
+    });
+    await renderHubTable(
+      {
+        hub_dynamic: true,
+        hub_id_field: 'hub-picker',
+        hub_id_field_key: 'household_pick',
+        hub_filters: [
+          {
+            hub_field_id: 'hf1',
+            hub_field_key: 'name',
+            field_id: 'names',
+            field_key: 'name_key',
+            operator: 'in'
+          }
+        ]
+      },
+      { getHubSchemas }
+    );
+    act(() => {
+      handlers().editCells([{ rowIndex: 0, fieldKey: 'name', value: 'Ann' }]);
+    });
+    noteHostWrittenValues(FORM, ['orgs', 'Cara']);
+    names.push('Cara');
+    Object.assign(fieldValues, { household_pick: 'orgs' });
+    fireEvent.focus(window);
+    expect(handlers().getHubScope()).toEqual({
+      fieldValues: { 'hub-picker': 'people', names: ['Alice', 'Bob'] }
+    });
+  });
+
+  it('reports no scope before a successful read, including after a failed read', async () => {
+    const client = {
+      dataHubAction: jest
+        .fn()
+        .mockRejectedValueOnce(new Error('Offline'))
+        .mockImplementation(dataHubAction)
+    };
+    render(
+      <TableElement
+        element={makeElement({
+          columns: HUB_COLUMNS,
+          data_source: 'hub',
+          hub_id: 'hub1'
+        })}
+        formId={FORM}
+        responsiveStyles={mockStyles()}
+        client={client}
+      />
+    );
+    expect(handlers().getHubScope()).toBeNull();
+    await screen.findByText('Offline');
+    expect(handlers().getHubScope()).toBeNull();
+    fireEvent.focus(window);
+    await screen.findByText('Alice');
+    await waitFor(() =>
+      expect(handlers().getHubScope()).toEqual({ fieldValues: {} })
+    );
+  });
+
+  it('identifies the pending edits by the hub name returned by the schema', async () => {
+    const schema = await relationSchemas();
+    await renderHubTable(
+      {},
+      {
+        getHubSchemas: async () => ({
+          hubs: [{ ...schema.hubs[0], key: 'People' }]
+        })
+      }
+    );
+    expect(handlers().getPendingEdits()).toMatchObject({
+      tableLabel: 'People'
+    });
+  });
+
   it('publishes the rows it loads as records the form has shown, labelled by the hub', async () => {
     await renderHubTable({}, { getHubSchemas: relationSchemas });
 

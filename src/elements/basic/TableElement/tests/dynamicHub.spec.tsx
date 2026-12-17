@@ -17,6 +17,7 @@ const element = {
     columns: [],
     hub_id: '',
     hub_dynamic: true,
+    hub_id_field: 'hub-picker',
     hub_id_field_key: 'which_hub'
   }
 };
@@ -69,6 +70,9 @@ describe('useHubTableSource - hub chosen by hidden field', () => {
     await act(async () => pending.orgs.resolve(schemaFor('orgs')));
     expect(result.current.entryIds).toEqual(['e-people']);
     expect(result.current.loading).toBe(false);
+    expect(result.current.getHubScope()).toEqual({
+      fieldValues: { 'hub-picker': 'people' }
+    });
     expect(dataHubAction).not.toHaveBeenCalledWith(
       expect.objectContaining({ hubId: 'hub-orgs' })
     );
@@ -129,6 +133,7 @@ describe('useHubTableSource - hub chosen by hidden field', () => {
       expect(result.current.errors).toEqual(['Still offline'])
     );
     expect(result.current.rowsStale).toBe(true);
+    expect(result.current.getHubScope()).toBeNull();
     act(() => result.current.refetch());
     await waitFor(() => expect(result.current.entryIds).toEqual(['e-people']));
     expect(result.current.rowsStale).toBe(false);
@@ -186,5 +191,6 @@ describe('useHubTableSource - hub chosen by hidden field', () => {
     await waitFor(() => expect(result.current.entryIds).toEqual([]));
 
     expect(isShownRecord('form', 'hub-orgs', 'e-orgs')).toBe(false);
+    expect(result.current.getHubScope()).toBeNull();
   });
 });

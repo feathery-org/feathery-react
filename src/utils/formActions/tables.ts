@@ -120,6 +120,7 @@ export type TableCellOutcome =
 
 // What a spreadsheet table holds in its save bar
 export type TablePendingEdits = {
+  tableLabel?: string;
   revision: string;
   edits: number;
   deletions: number;
@@ -158,7 +159,7 @@ export type TableHandlers = {
   getIssues: (rowIndex?: number) => TableCellIssue[];
   // Null when the table writes each edit through and holds nothing to save
   getPendingEdits: () => TablePendingEdits | null;
-  // Null for a table no data hub backs
+  // Null unless the grid is showing a completed hub read.
   getHubScope: () => { fieldValues: Record<string, unknown> } | null;
   saveEdits: (expectedRevision: string) => Promise<TableSaveOutcome>;
 };
@@ -773,6 +774,18 @@ export function getTablePendingEdits(
 ): GetTablePendingEditsResult {
   const found = findTable(formUuid, tableId);
   if (!found.ok) return found;
+  // A classic hub without a scope must not be mistaken for an ordinary
+  // field table, where Robin may write through without a save confirmation.
+  if (
+    found.table.properties?.data_source === 'hub' &&
+    !found.handlers.getHubScope()
+  ) {
+    return {
+      ok: false,
+      reason: 'not_loaded',
+      message: 'The Data Hub table has not loaded yet.'
+    };
+  }
   const pending = found.handlers.getPendingEdits();
   return pending ? { ok: true, ...pending } : notBuffered(tableId);
 }
