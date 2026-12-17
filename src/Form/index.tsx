@@ -87,9 +87,12 @@ import {
   adoptLinkRedemption,
   FieldValues,
   fieldValues,
+  clearFormSecret,
+  clearOwnerFormSecrets,
   fileRetryStatus,
   initInfo,
   initState,
+  setFormSecret,
   updateUserId
 } from '../utils/init';
 import { isEmptyArray, justInsert, justRemove, toList } from '../utils/array';
@@ -373,6 +376,11 @@ export interface Props {
   _draft?: boolean;
   readOnly?: boolean;
   hashNavigation?: boolean;
+  // Per-form secret for rendering login-protected forms in trusted embeds.
+  // Note: until @feathery/client-utils forwards request options to its header
+  // provider, mount at most one secured form per page when using body-keyed
+  // client-utils actions (connectors, AI extraction, invites, document generation).
+  secret?: string;
   // Registers feathery_get_step/fill_step/next_step on document.modelContext
   // when present
   enableFormTools?: boolean;
@@ -487,10 +495,32 @@ function Form({
   children,
   readOnly = false,
   hashNavigation,
+  secret,
   enableFormTools = false
 }: InternalProps & Props) {
   const [formName, setFormName] = useState('');
   const [formId, setFormId] = useState(formIdProp);
+  const secretOwnerRef = useRef<symbol | undefined>(undefined);
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (secretOwnerRef.current) {
+        clearOwnerFormSecrets?.(secretOwnerRef.current);
+      }
+    };
+  }, []);
+  useEffect(() => {
+    const trimmed = secret?.trim() ?? '';
+    if (!trimmed) return;
+    if (!secretOwnerRef.current) secretOwnerRef.current = Symbol('form-secret');
+    const owner = secretOwnerRef.current;
+    setFormSecret(formId, trimmed, owner);
+    return () => {
+      clearFormSecret(formId, trimmed, owner);
+    };
+  }, [formId, secret]);
   const clientRef = useRef<any>(undefined);
   const client = clientRef.current;
   const navigate = useNavigate();
@@ -2130,6 +2160,11 @@ function Form({
       .then(({ steps, form_name: formNameResult, ...res }: any) => {
         setFormName(formNameResult);
         if (res.new_form_id) {
+          if (secret && isMountedRef.current) {
+            if (!secretOwnerRef.current)
+              secretOwnerRef.current = Symbol('form-secret');
+            setFormSecret(res.new_form_id, secret, secretOwnerRef.current);
+          }
           setFormId(res.new_form_id);
         }
         steps = steps.reduce((result: any, step: any) => {

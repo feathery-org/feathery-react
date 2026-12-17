@@ -82,7 +82,7 @@ import {
   setRequestHeaderProvider,
   URL_ENUM
 } from '@feathery/client-utils';
-import { linkHeadersForUrl } from '../accessLinkRequest';
+import { linkHeadersForUrl, resolveSecret } from '../accessLinkRequest';
 import {
   FEATHERY_INTERACTION_EVENT,
   isInteractionDetected,
@@ -697,7 +697,10 @@ export default class FeatheryClient extends IntegrationClient {
     });
   }
 
-  fetchCacheForm(formLanguage?: string) {
+  fetchCacheForm(
+    formLanguage?: string,
+    { suppressAuthError = false }: { suppressAuthError?: boolean } = {}
+  ) {
     const { formSchemas, language: globalLanguage, theme } = initInfo();
     if (!formLanguage && this.formKey in formSchemas) {
       const cacheForm = formSchemas[this.formKey];
@@ -710,7 +713,10 @@ export default class FeatheryClient extends IntegrationClient {
       draft: this.draft,
       theme
     });
-    const baseURL = this.bypassCDN ? API_URL : CDN_URL;
+    // Embed secrets travel in X-Feathery-Embed-Secret; route directly to the
+    // API origin so the CDN neither strips the header nor caches auth responses.
+    const hasSecret = Boolean(resolveSecret(this.formKey));
+    const baseURL = this.bypassCDN || hasSecret ? API_URL : CDN_URL;
     const url = `${baseURL}panel/v20/?${params}`;
     const options: Record<string, any> = {
       importance: 'high',
@@ -723,24 +729,26 @@ export default class FeatheryClient extends IntegrationClient {
       options.headers['Accept-Language'] = language;
     }
 
-    return this._fetch(url, options).then(async (response) => {
-      if (!response) return {};
+    return this._fetch(url, options, true, false, suppressAuthError).then(
+      async (response) => {
+        if (!response) return {};
 
-      let res = await response.json();
-      if (res.data) {
-        res = getABVariant(res);
-        this._loadFormPackages(res);
+        let res = await response.json();
+        if (res.data) {
+          res = getABVariant(res);
+          this._loadFormPackages(res);
+        }
+        initState.defaultErrors = res.default_errors;
+        initState.isTestEnv = !res.production;
+        // Cache the loaded schema so in-form consumers can scan it — e.g. the
+        // document-editor container resolves its document from the Generate
+        // Documents button action that targets it. Otherwise formSchemas is only
+        // populated via init({ preloadForms }), which hosted forms don't use.
+        if (res.steps) initState.formSchemas[this.formKey] = res;
+        registerTextVariableFields(res);
+        return res;
       }
-      initState.defaultErrors = res.default_errors;
-      initState.isTestEnv = !res.production;
-      // Cache the loaded schema so in-form consumers can scan it — e.g. the
-      // document-editor container resolves its document from the Generate
-      // Documents button action that targets it. Otherwise formSchemas is only
-      // populated via init({ preloadForms }), which hosted forms don't use.
-      if (res.steps) initState.formSchemas[this.formKey] = res;
-      registerTextVariableFields(res);
-      return res;
-    });
+    );
   }
 
   async fetchForm(initVals: any, language?: string) {

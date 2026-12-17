@@ -51,7 +51,10 @@ import {
   parseVersionList
 } from '../../elements/components/DocxEditor/history/validation';
 import { isDocusignSignAction, signsViaDocusign } from '../document';
-import { withLinkRequestHeaders } from '../accessLinkRequest';
+import {
+  withActiveRequestFormKey,
+  withLinkRequestHeaders
+} from '../accessLinkRequest';
 
 export type ReviewSignerExclusion = {
   email: string;
@@ -285,22 +288,27 @@ export default class IntegrationClient {
     url: any,
     options?: any,
     parseResponse = true,
-    propagateNetworkErrors = false
+    propagateNetworkErrors = false,
+    suppressAuthError = false
   ) {
     const { sdkKey } = initInfo();
     // Stop making requests if authentication error has occurred
     if (initState.authenticationError) {
       return Promise.resolve(undefined);
     }
-    const requestOptions = withLinkRequestHeaders(url, options);
-    return apiFetch(sdkKey, url, requestOptions, parseResponse).catch((e) => {
+    const requestOptions = withLinkRequestHeaders(url, options, this.formKey);
+    return withActiveRequestFormKey(this.formKey, () =>
+      apiFetch(sdkKey, url, requestOptions, parseResponse)
+    ).catch((e) => {
       if (e instanceof FormConflictError) {
         handleFormConflict();
         return;
       }
 
       if (e instanceof FormAuthenticationError) {
-        handleFormAuthenticationError(e.message);
+        if (!suppressAuthError) {
+          handleFormAuthenticationError(e.message);
+        }
         return;
       }
 
