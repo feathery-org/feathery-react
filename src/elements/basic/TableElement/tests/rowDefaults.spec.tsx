@@ -172,6 +172,29 @@ describe('useHubTableSource row defaults', () => {
     await waitFor(() => expect(hook.result.current.entryIds).toEqual(['e1']));
   });
 
+  test('creates a scalar row with the surviving default after a column is deleted', async () => {
+    const { dataHubAction, hook } = setup([
+      {
+        hub_field_id: 'gone',
+        hub_field_key: 'old',
+        source: 'static',
+        value: 'x'
+      },
+      staticOwner
+    ]);
+    await waitFor(() => expect(hook.result.current.loading).toBe(false));
+    act(() => hook.result.current.handleInsertRow(0));
+    act(() =>
+      hook.result.current.handleCellEdit('__hub_table1_name', 0, 'Cara')
+    );
+    await waitFor(() => expect(hook.result.current.entryIds).toEqual(['e1']));
+    expect(dataHubAction).toHaveBeenCalledWith({
+      hubId: 'hub1',
+      operation: 'create',
+      data: { name: 'Cara', account: '', owner: 'acme' }
+    });
+  });
+
   test('without defaults a new row is blank, as before', async () => {
     const { dataHubAction, hook } = setup([]);
     await waitFor(() => expect(dataHubAction).toHaveBeenCalled());

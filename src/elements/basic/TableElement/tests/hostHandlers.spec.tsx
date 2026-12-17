@@ -1637,7 +1637,59 @@ describe('a hub spreadsheet table', () => {
     }
   );
 
-  it.each(['present', 'missing'])(
+  it.each(['verified', 'unverified'])(
+    'enforces a required locked link with a blank static default on %s rows',
+    async (verification) => {
+      const schema = await relationSchemas();
+      Object.assign(schema.hubs[0].fields[2], { required: true });
+      const hub = jest.fn(async ({ operation }: { operation: string }) => {
+        if (operation === 'get')
+          return verification === 'verified'
+            ? dataHubAction({ operation })
+            : stagedRows();
+        if (operation === 'create')
+          return { id: 'entry3', data: { name: 'Cara' } };
+        return refusal('Household is required');
+      });
+      await renderHubTable(
+        {
+          hidden_hub_fields: ['hf3'],
+          hub_verification: verification,
+          hub_auto_verify: true,
+          row_defaults: [{ hub_field_id: 'hf3', source: 'static', value: ' ' }]
+        },
+        { dataHubAction: hub, getHubSchemas: async () => schema }
+      );
+      act(() => {
+        handlers().addRow();
+      });
+      act(() => {
+        handlers().editCells([
+          { rowIndex: 2, fieldKey: 'name', value: 'Cara' }
+        ]);
+      });
+      const result = await hostSave();
+      if (verification === 'verified') {
+        expect(result).toMatchObject({
+          created: [],
+          rowErrors: [
+            { rowIndex: 2, message: expect.stringMatching(/household/i) }
+          ]
+        });
+        expect(hubWrites(hub)).toHaveLength(0);
+      } else {
+        expect(hubWrites(hub).map(([options]) => options)).toMatchObject([
+          { operation: 'create', verification: 'unverified' },
+          { operation: 'verify', where: [{ entryId: 'entry3' }] }
+        ]);
+        expect(result.rowErrors).toEqual([
+          { rowIndex: 2, message: 'Household is required' }
+        ]);
+      }
+    }
+  );
+
+  it.each(['present', 'missing', 'untyped', 'another hub'])(
     'refuses a create without schema when a locked default is %s',
     async (value) => {
       if (value === 'present')
@@ -1658,6 +1710,12 @@ describe('a hub spreadsheet table', () => {
         {
           dataHubAction: hub,
           getHubSchemas: async () => {
+            if (value === 'untyped' || value === 'another hub') {
+              const schema = await relationSchemas();
+              if (value === 'untyped') schema.hubs[0].fields[2].type = '';
+              else schema.hubs[0].id = 'other';
+              return schema;
+            }
             throw new Error('Schema unavailable');
           }
         }

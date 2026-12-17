@@ -312,6 +312,7 @@ export function useHubTableSource({
   // The last schema's fields and the hub they came from, read by the loader
   // without making it reload whenever the schema lands.
   const loadedSchemaRef = useRef<{
+    loadSeq: number;
     hubId: string;
     fields: HubFieldSchema[];
     labelFieldId?: string | null;
@@ -826,6 +827,7 @@ export function useHubTableSource({
       }
       if (Array.isArray(hubSchema?.fields)) {
         loadedSchemaRef.current = {
+          loadSeq: seq,
           hubId: targetHubId,
           fields: hubSchema.fields,
           labelFieldId: hubSchema.label_field_id
@@ -1550,14 +1552,23 @@ export function useHubTableSource({
       // row keeps what the form said when it was added.
       // A stored column key does not distinguish scalar data from a link.
       // Keep reading fallback columns, but never create from untyped defaults.
-      const unclassified = rowDefaults?.some(
-        (entry) =>
-          entry.hub_field_id &&
-          !schemaFields?.some(
-            (field) =>
-              field.id === entry.hub_field_id && field.type && field.key
-          )
-      );
+      const schema = loadedSchemaRef.current;
+      const unclassified = rowDefaults?.some((entry) => {
+        if (!entry.hub_field_id) return false;
+        if (
+          !schemaFields ||
+          schema?.loadSeq !== loadSeq.current ||
+          schema.hubId !== hubId ||
+          schema.fields !== schemaFields ||
+          lastLoadedHubRef.current !== hubRef
+        )
+          return true;
+        // The matching hub returns all columns, so an absent id was deleted.
+        const field = schemaFields.find(
+          (item) => item.id === entry.hub_field_id
+        );
+        return field !== undefined && !(field.key && field.type);
+      });
       let defaultError = unclassified
         ? 'The Data Hub schema could not resolve the row defaults. Refresh and add this row again.'
         : undefined;
@@ -1586,12 +1597,19 @@ export function useHubTableSource({
         ) {
           // No one can repair a missing link in a locked column after creation.
           if (
-            fromField &&
-            (hiddenHubFields?.includes(field.id) ||
-              readonlyHubFields?.includes(field.id))
+            hiddenHubFields?.includes(field.id) ||
+            readonlyHubFields?.includes(field.id)
           ) {
-            defaultError ??=
-              'Select a linked record, then discard this row and add it again.';
+            if (fromField) {
+              defaultError ??=
+                'Select a linked record, then discard this row and add it again.';
+            } else if (
+              verification === 'verified' &&
+              field.required &&
+              Object.prototype.hasOwnProperty.call(defaults, field.key)
+            ) {
+              defaultError ??= `Configure a linked record default for the required column "${field.key}", then add this row again.`;
+            }
           }
           continue;
         }
@@ -1632,6 +1650,8 @@ export function useHubTableSource({
       syntheticToHubKey,
       commitRows,
       verification,
+      hubId,
+      hubRef,
       rowDefaults,
       schemaFields,
       formId,

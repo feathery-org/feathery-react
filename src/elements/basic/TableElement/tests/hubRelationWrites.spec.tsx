@@ -90,7 +90,7 @@ const mountSource = async (properties: Record<string, unknown> = {}) => {
   const client = {
     dataHubAction,
     searchHubRelationOptions: async () => ({ results: [] }),
-    getHubSchemas: () => Promise.resolve(schema)
+    getHubSchemas: jest.fn(async () => schema)
   };
   const hook = renderHook(() =>
     useHubTableSource({ element, client, formId: 'form', enabled: true })
@@ -103,7 +103,7 @@ const mountSource = async (properties: Record<string, unknown> = {}) => {
     dataHubAction.mock.calls
       .map(([options]) => options)
       .filter(({ operation }) => operation !== 'get');
-  return { hook, writes, dataHubAction };
+  return { hook, writes, dataHubAction, getHubSchemas: client.getHubSchemas };
 };
 
 const replacement = {
@@ -215,6 +215,48 @@ describe('relation links through the hub table source', () => {
     expect(writes()[1]).not.toHaveProperty('relations');
   });
 
+  it('does not treat a cached schema as proof of deletion after a failed refresh', async () => {
+    const { hook, writes, getHubSchemas } = await mountSource({
+      row_defaults: [{ hub_field_id: 'gone', source: 'static', value: 'x' }]
+    });
+    getHubSchemas.mockRejectedValueOnce(new Error('Unavailable'));
+    act(() => hook.result.current.refetch());
+    await waitFor(() => expect(hook.result.current.loading).toBe(false));
+    act(() => hook.result.current.handleInsertRow(0));
+    act(() => hook.result.current.handleCellsEdit([name]));
+    await waitFor(() => expect(hook.result.current.saving).toBe(false));
+    expect(writes()).toHaveLength(0);
+    expect(hook.result.current.entryIds[0]).toBeNull();
+  });
+
+  it.each([true, false])(
+    'creates after a defaulted column is removed (editable relations %s)',
+    async (editable) => {
+      const { hook, writes } = await mountSource({
+        hidden_hub_fields: editable ? [] : ['hf2', 'hf3'],
+        row_defaults: [
+          {
+            hub_field_id: 'gone',
+            hub_field_key: 'old',
+            source: 'static',
+            value: 'x'
+          }
+        ]
+      });
+      expect(hook.result.current.relationsEnabled).toBe(editable);
+      act(() => hook.result.current.handleInsertRow(0));
+      act(() => hook.result.current.handleCellsEdit([name]));
+      await waitFor(() =>
+        expect(hook.result.current.entryIds[0]).toBe('entry-new')
+      );
+      expect(writes()[0]).toMatchObject({
+        operation: 'create',
+        data: { name: 'Cara' }
+      });
+      expect(writes()[0]).not.toHaveProperty('data.old');
+    }
+  );
+
   it.each([true, false])(
     'keeps the locked default on create retry and omits it on update (editable relations %s)',
     async (editable) => {
@@ -238,6 +280,7 @@ describe('relation links through the hub table source', () => {
       await waitFor(() =>
         expect(hook.result.current.entryIds[0]).toBe('entry-new')
       );
+      Object.assign(fieldValues, { selected: 'h3' });
       act(() =>
         hook.result.current.handleCellsEdit([{ ...name, value: 'Carla' }])
       );
