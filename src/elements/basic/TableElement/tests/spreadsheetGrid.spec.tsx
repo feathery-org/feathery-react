@@ -1207,6 +1207,16 @@ describe('spreadsheet relationship picker', () => {
     expect(screen.getByPlaceholderText('Search records')).toHaveFocus();
   });
 
+  test('F2 then Enter keeps the current single link without a pending edit', async () => {
+    const { target } = await setup(false);
+    fireEvent.mouseDown(target);
+    fireEvent.keyDown(grid(), { key: 'F2' });
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(target).toHaveTextContent('Smith');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
   test('paste cannot seed a link, single selection commits and Delete clears', async () => {
     const { target } = await setup(false);
     fireEvent.mouseDown(target);
