@@ -211,6 +211,8 @@ function ConnectAccountModal({
       featheryDoc().removeEventListener('mousedown', closeOnOutsideClick);
   }, [accountMenuOpen]);
 
+  const offersSavedAccounts = credentials.length > 0 || canSaveCredential;
+
   const handleChangeAccount = async () => {
     if (changingAccount) return;
     setError('');
@@ -455,10 +457,18 @@ function ConnectAccountModal({
               }}
             >
               {locked
-                ? 'This connection was set up by another user and is locked to them. Choose one of your saved accounts or connect a new one to use your own instead.'
-                : 'Select a saved account or connect a new one.'}
+                ? `This connection was set up by another user and is locked to them. ${
+                    offersSavedAccounts
+                      ? 'Choose one of your saved accounts or connect a new one'
+                      : 'Connect an account'
+                  } to use your own instead.`
+                : offersSavedAccounts
+                ? 'Select a saved account or connect a new one.'
+                : connected
+                ? 'Change the account this form uses.'
+                : 'Connect an account to continue.'}
             </p>
-            {!credentials.length && !canSaveCredential && connected && !locked && (
+            {!offersSavedAccounts && connected && !locked && (
               // Without a saved-account menu, this is the only place the current account shows
               <p
                 css={{
@@ -473,7 +483,7 @@ function ConnectAccountModal({
                   : `Your ${providerLabel} account is connected.`}
               </p>
             )}
-            {!credentials.length && !canSaveCredential && (
+            {!offersSavedAccounts && (
               <button
                 type='button'
                 onClick={handleChangeAccount}
@@ -485,7 +495,12 @@ function ConnectAccountModal({
                   background: 'none',
                   color: '#52525b',
                   textDecoration: 'underline',
-                  cursor: 'pointer'
+                  cursor: 'pointer',
+                  '&:focus-visible': {
+                    outline: '2px solid #52525b',
+                    outlineOffset: '2px'
+                  },
+                  '&:disabled': { opacity: 0.5, cursor: 'default' }
                 }}
               >
                 {locked
@@ -496,7 +511,7 @@ function ConnectAccountModal({
               </button>
             )}
           </div>
-          {(credentials.length > 0 || canSaveCredential) && (
+          {offersSavedAccounts && (
             <div
               css={{
                 display: 'flex',
