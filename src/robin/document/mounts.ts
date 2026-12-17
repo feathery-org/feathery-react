@@ -14,13 +14,9 @@ import {
   Descriptor,
   DispatchOutcome,
   Verb,
-  VerbResult,
-  WriteInput,
   dispatchFailure,
-  parseBridgePayload,
-  parseVerbInput
+  parseBridgePayload
 } from './envelope';
-import { WriteJournal, journalKey } from './loop';
 import { DocumentSession } from './session';
 
 /** A mounted document's session, created when first used. */
@@ -152,48 +148,6 @@ export interface FormDocuments {
   hasDocumentElement(): boolean;
 }
 
-const journals = new Map<string, WriteJournal<VerbResult>>();
-
-/**
- * The form session's write journal (contract 10.3): every document session mounted in the form
- * shares it, so a resent write finds its record after the editor remounted.
- */
-export function journalFor(formKey: string): WriteJournal<VerbResult> {
-  let journal = journals.get(formKey);
-  if (!journal) {
-    journal = new WriteJournal<VerbResult>();
-    journals.set(formKey, journal);
-  }
-  return journal;
-}
-
-/** A resent write the journal recorded, answered without an editor (it remounted since). */
-function recordedWrite(formKey: string, raw: unknown): DispatchOutcome | null {
-  const parsed = parseBridgePayload(raw);
-  if (!parsed.ok) return null;
-  const input = parseVerbInput('write', parsed.value.input);
-  if (!input.ok) return null;
-  const recorded = journals
-    .get(formKey)
-    ?.replay(
-      journalKey(
-        parsed.value.turnId,
-        parsed.value.editorId,
-        parsed.value.target
-      ),
-      input.value as WriteInput
-    );
-  if (!recorded) return null;
-  return {
-    status: 'ok',
-    result: {
-      ...recorded,
-      editorId: parsed.value.editorId,
-      target: { ...parsed.value.target }
-    }
-  };
-}
-
 export function liveDocumentAccessor(
   formKey: string,
   form: FormDocuments = {
@@ -212,9 +166,6 @@ export function liveDocumentAccessor(
         .find((s) => s.editorId === parsed.value.editorId)
         ?.get();
       if (session) return session.dispatch(verb, payload);
-      const recorded =
-        verb === 'write' ? recordedWrite(formKey, payload) : null;
-      if (recorded) return recorded;
       if (!sessions.length)
         return dispatchFailure(
           'not-mounted',

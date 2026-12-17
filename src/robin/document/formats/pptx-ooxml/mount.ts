@@ -1,5 +1,5 @@
 import type { PptxEditorStore } from '../../../../elements/components/PptxEditor/state/PptxEditorStore';
-import { journalFor, lazySession, mountDocument } from '../../mounts';
+import { lazySession, mountDocument } from '../../mounts';
 import { DocumentSession, newEditorId } from '../../session';
 import { createHost, pptxPack } from './index';
 
@@ -26,8 +26,7 @@ export function mountRobinPresentation({
         pack: pptxPack,
         host: createHost(store, { readOnly }),
         target: { type: 'envelope', id: envelopeId },
-        editorId,
-        journal: journalFor(formKey)
+        editorId
       })
   );
   const unmount = mountDocument(formKey, slot, mounted);

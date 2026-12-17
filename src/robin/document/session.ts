@@ -3,8 +3,8 @@
  * point the form dispatches to.
  *
  * The session holds the current normal form with its residue and engine ids, re-read from the
- * editor before every verb so the virtual document is the live one; the engine's history stack;
- * and the per-turn write journal. `dispatch` takes a bridge payload (contract section 10) and
+ * editor before every verb so the virtual document is the live one; and the engine's history
+ * stack. `dispatch` takes a bridge payload (contract section 10) and
  * returns the bridge response or a dispatch failure; `descriptor` is what the form sends in
  * request context (section 9).
  */
@@ -31,7 +31,6 @@ import {
 } from './envelope';
 import { ENGINE_HISTORY_LIMIT, EngineHistory, HistoryOutcome } from './history';
 import { IdTable } from './ids';
-import { WriteJournal, journalKey } from './loop';
 import type {
   CommitStep,
   EditorHost,
@@ -82,11 +81,6 @@ export interface SessionOptions {
    * redo through the engine's history. The host runs its change handling as for any edit.
    */
   onReplaced?: (by: 'robin' | 'person') => void;
-  /**
-   * The write journal (contract 10.3). The form shares one per form session, so a resent write
-   * finds its record after the editor remounted; without it the session keeps its own.
-   */
-  journal?: WriteJournal<VerbResult>;
 }
 
 export type { DispatchOutcome };
@@ -113,7 +107,7 @@ export class DocumentSession {
 
   private readonly ids = new IdTable();
 
-  private readonly journal: WriteJournal<VerbResult>;
+  private readonly commitsByTurn = new Map<string, number>();
 
   private native = '';
 
@@ -143,7 +137,6 @@ export class DocumentSession {
     this.onTurnChange = options.onTurnChange;
     this.writing = options.writing ?? ((commit) => commit());
     this.onReplaced = options.onReplaced;
-    this.journal = options.journal ?? new WriteJournal<VerbResult>();
     this.history =
       options.history ??
       new EngineHistory(ENGINE_HISTORY_LIMIT, (a, b) =>
@@ -322,14 +315,10 @@ export class DocumentSession {
     }
     const write: WriteInput = parsed.value;
     trace.requested(write);
-    // A resent identical write returns what it committed while its card is pending, a different one is the turn's next card
-    const key = journalKey(turnId, this.editorId, this.target);
-    const recorded = this.journal.replay(key, write);
-    if (recorded && this.cardPending(recorded)) return recorded;
-    // A resend after its own card was accepted or rejected is a new write
-    if (recorded) this.journal.forget(key, write);
     if (this.host.readOnly()) return readOnlyResult();
-    const changeSetId = this.journal.nextChangeSet(key, turnId);
+    // The turn's first card is the turn id, later ones `.2`, `.3`
+    const commits = this.commitsByTurn.get(turnId) ?? 0;
+    const changeSetId = commits ? `${turnId}.${commits + 1}` : turnId;
 
     const before = this.state;
     const prepared = prepareWrite(before, write);
@@ -520,21 +509,8 @@ export class DocumentSession {
       warnings: [...prepared.warnings, ...outcome.warnings],
       trace: trace.build()
     };
-    this.journal.record(
-      journalKey(turnId, this.editorId, this.target),
-      write,
-      result
-    );
+    this.commitsByTurn.set(turnId, commits + 1);
     return result;
-  }
-
-  /** Whether a recorded write's card is still pending, neither accepted nor rejected */
-  private cardPending(recorded: VerbResult): boolean {
-    const cardId =
-      recorded.ok === true && 'cardId' in recorded ? recorded.cardId : null;
-    if (!cardId || !this.pack.cards) return true;
-    const { view, residue } = this.state;
-    return this.pack.cards(view, residue).some((card) => card.id === cardId);
   }
 
   /**

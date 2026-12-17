@@ -323,71 +323,6 @@ describe('document session: the four verbs end to end', () => {
     expect(host.serialize()).toMatch(/Property.*Liability.*Typed by the user/s);
   });
 
-  it('a resent insert in the same turn replays its record and lands once (review)', () => {
-    const { host, call } = mount();
-    const insert = {
-      intent: 'Add a closing line.',
-      changes: [
-        {
-          kind: 'insert_after',
-          anchor: 'n5',
-          node: { text: 'Thank you.', style: 'f1' }
-        }
-      ]
-    };
-    const first = call('write', insert);
-    expect(first).toEqual(expect.objectContaining({ committed: true }));
-    const once = host.serialize();
-    expect(call('write', insert)).toEqual(first);
-    expect(host.serialize()).toBe(once);
-  });
-
-  it("a resend after its own card was rejected executes again, as the turn's next card", () => {
-    const pending: Array<{ id: string; short: string }> = [];
-    const host = new ToyHost(doc);
-    const session = new DocumentSession({
-      pack: makeToyPack({ cards: () => pending }),
-      host,
-      target,
-      editorId: 'ed-1'
-    });
-    const call = (input: unknown) => {
-      const out = session.dispatch('write', {
-        turnId: 'turn-r',
-        editorId: 'ed-1',
-        target,
-        input
-      });
-      if (out.status !== 'ok') throw new Error('dispatch failed');
-      return out.result as VerbResult & { cardId?: string };
-    };
-    const insert = {
-      intent: 'Add a closing line.',
-      changes: [
-        {
-          kind: 'insert_after',
-          anchor: 'n5',
-          node: { text: 'Thank you.', style: 'f1' }
-        }
-      ]
-    };
-    const first = call(insert);
-    pending.push({ id: first.cardId as string, short: 'turn-r' });
-    // while the card is pending the resend replays
-    expect(call(insert)).toEqual(first);
-    // the person rejects it: the line is gone and the card no longer pending
-    host.open(doc);
-    pending.length = 0;
-    const again = call(insert);
-    expect(again).toEqual(
-      expect.objectContaining({ committed: true, cardId: 'turn-r.2' })
-    );
-    expect(host.serialize().match(/Thank you\./g)).toHaveLength(1);
-    // and the new write is the one a further resend replays
-    pending.push({ id: 'turn-r.2', short: 'turn-r.2' });
-    expect(call(insert)).toEqual(again);
-  });
-
   it('a bulk set carries the total find returned: a different count of matches is a conflict (review)', () => {
     const { host, call, nextTurn } = mount();
     const query = { kind: 'para', within: 'n2' };
@@ -467,8 +402,22 @@ describe('document session: the four verbs end to end', () => {
     expect(host.undoStack).toEqual(userUndo);
   });
 
-  it('a resend replays the recorded result; a different write in the same turn is a new commit with the next card (protocol 2)', () => {
+  it('a write identical to an earlier one in the same turn applies again (bold off, on, off)', () => {
     const { host, call } = mount();
+    const bold = (on: boolean) => ({
+      intent: on ? 'Bold the title.' : 'Unbold the title.',
+      changes: [{ kind: 'set', target: { ids: ['n1'] }, props: { bold: on } }]
+    });
+    for (const on of [false, true, false]) {
+      expect(call('write', bold(on))).toEqual(
+        expect.objectContaining({ ok: true, committed: true })
+      );
+      expect(!!JSON.parse(host.serialize()).body[0].bold).toBe(on);
+    }
+  });
+
+  it("a later write in the same turn is a new commit with the turn's next card (protocol 2)", () => {
+    const { call } = mount();
     const nodes = (call('read', { ids: ['n1', 'n3'] }) as ReadResult).nodes;
     const retitle = {
       intent: 'Retitle.',
@@ -485,9 +434,6 @@ describe('document session: the four verbs end to end', () => {
     expect(first).toEqual(
       expect.objectContaining({ committed: true, cardId: 'turn-0' })
     );
-    const once = host.serialize();
-    expect(call('write', retitle)).toEqual(first);
-    expect(host.serialize()).toBe(once);
     const second = call('write', {
       intent: 'Rename the line.',
       changes: [
@@ -501,45 +447,6 @@ describe('document session: the four verbs end to end', () => {
     });
     expect(second).toEqual(
       expect.objectContaining({ committed: true, cardId: 'turn-0.2' })
-    );
-  });
-
-  it('a resent recorded write answers with its record even after the editor turned read-only (review 6)', () => {
-    const { host, call } = mount();
-    const n1 = nodeOf(call('read', { ids: ['n1'] }), 'n1');
-    const write = {
-      intent: 'Retitle.',
-      changes: [
-        {
-          kind: 'replace',
-          id: 'n1',
-          base: n1.base,
-          node: { text: 'Proposal', style: 'f1' }
-        }
-      ]
-    };
-    const first = call('write', write, 'turn-ro');
-    expect(first).toEqual(expect.objectContaining({ committed: true }));
-    host.locked = true;
-    expect(call('write', write, 'turn-ro')).toEqual(first);
-    // a write the journal has no record of is read-only
-    expect(
-      call(
-        'write',
-        {
-          ...write,
-          intent: 'Other.',
-          changes: [
-            { ...write.changes[0], node: { text: 'Other', style: 'f1' } }
-          ]
-        },
-        'turn-ro'
-      )
-    ).toEqual(
-      expect.objectContaining({
-        ok: false,
-        error: expect.objectContaining({ code: 'document.read_only' })
-      })
     );
   });
 
