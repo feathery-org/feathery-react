@@ -483,7 +483,11 @@ export default class IntegrationClient {
         // Not a coded error; fall through to the sign-in prompt
       }
       if (Array.isArray(denied) && denied[0]?.code === 'connection_locked') {
-        throw new Error(denied[0].message);
+        // Never empty: the modal reads an empty error as a successful connect
+        throw new Error(
+          denied[0].message ||
+            'This connection was set up by another user. Only they can change it.'
+        );
       }
     }
     if (response.status === 401 || response.status === 403) {

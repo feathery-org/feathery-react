@@ -184,9 +184,10 @@ describe('IntegrationClient account connect', () => {
     }
   );
 
-  it('shows why a connection locked to another user cannot change', async () => {
-    const message =
-      'This connection was set up by another user. Only they can change it.';
+  it.each([
+    'This connection was set up by another user. Only they can change it.',
+    undefined
+  ])('shows why a locked connection cannot change (%s)', async (message) => {
     const client = new FeatheryClient('form-key') as any;
     client._fetch = jest.fn().mockResolvedValue({
       status: 403,
@@ -194,6 +195,6 @@ describe('IntegrationClient account connect', () => {
     });
     await expect(
       client.startAccountConnect('docusign', 'https://forms.test')
-    ).rejects.toThrow(message);
+    ).rejects.toThrow('This connection was set up by another user.');
   });
 });
