@@ -58,7 +58,9 @@ export default function DropdownField({
         !hasState(code, fieldVal, short, true, asciiOnly)
       ) {
         fieldVal = '';
-        onChange({ target: { value: fieldVal } });
+        // The form's own reset of a state the country does not have, so it
+        // is not the filler's input
+        onChange({ target: { value: fieldVal } }, { isFormReset: true });
       }
       setCurCountry(code || 'us');
     }

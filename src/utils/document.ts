@@ -153,6 +153,20 @@ export function signsViaDocusign(action: Record<string, any>): boolean {
   );
 }
 
+// Only when the filler is the sole signer: routing order isn't known here, so
+// with others named the press may just invite whoever signs first
+export const fillerSigns = (signers: { filler?: boolean }[]) =>
+  signers.every((signer) => signer.filler);
+
+// Feathery eSign opens the filler's own signing page rather than sending
+export const signButtonLabel = (
+  action: Record<string, any>,
+  fillerSigns: boolean
+) =>
+  action.sign_method !== 'docusign' && fillerSigns
+    ? 'Sign'
+    : 'Send for signature';
+
 /**
  * The `trigger` a `document_review` logic rule receives once a review-screen
  * toolbar action has finalized and run its outcome. Built the same way for

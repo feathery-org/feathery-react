@@ -430,7 +430,7 @@ describe('with editor_close_on_action false', () => {
 
     await press('Create Draft');
     edit();
-    await press('Sign');
+    await press('Send for signature');
 
     expect(onFinalize).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -449,7 +449,7 @@ describe('with editor_close_on_action false', () => {
     // which flips the modified flag with no edit from the filler.
     act(() => proxyA.annotationStorage.onSetModified());
     expect(button('Create Draft')).toBeDisabled();
-    await press('Sign');
+    await press('Send for signature');
     expect(onFinalize).toHaveBeenLastCalledWith(
       expect.objectContaining({ envelopeAction: 'sign', refreshDraft: false })
     );
@@ -486,15 +486,15 @@ describe('with editor_close_on_action false', () => {
       docusign_status: 'created'
     });
 
-    await press('Sign');
-    expect(button('Sign')).toBeEnabled();
+    await press('Send for signature');
+    expect(button('Send for signature')).toBeEnabled();
     expect(button('Create Draft')).toBeDisabled();
     Array.from(featheryDoc().querySelectorAll('.annotationLayer')).forEach(
       (layer) => expect(layer).not.toHaveAttribute('inert')
     );
     edit();
     expect(button('Create Draft')).toBeEnabled();
-    await press('Sign');
+    await press('Send for signature');
 
     expect(onFinalize).toHaveBeenLastCalledWith(
       expect.objectContaining({ envelopeAction: 'sign', refreshDraft: true })
@@ -506,7 +506,7 @@ describe('with editor_close_on_action false', () => {
     const { onFinalize } = await renderKeepOpen();
 
     await press('Create Draft');
-    await press('Sign');
+    await press('Send for signature');
 
     expect(onFinalize).toHaveBeenLastCalledWith(
       expect.objectContaining({ draft: false, refreshDraft: false })
@@ -519,7 +519,7 @@ describe('with editor_close_on_action false', () => {
       Array.from(featheryDoc().querySelectorAll('.annotationLayer'));
     await waitFor(() => expect(AnnotationLayer).toHaveBeenCalledTimes(2));
 
-    await press('Sign');
+    await press('Send for signature');
 
     widgetLayers().forEach((layer) => expect(layer).toHaveAttribute('inert'));
     expect(button('Download')).toBeEnabled();
@@ -528,7 +528,7 @@ describe('with editor_close_on_action false', () => {
   it('does not re-save documents after they are sent', async () => {
     const { onSaveEnvelopeFile, proxyA } = await renderKeepOpen();
 
-    await press('Sign');
+    await press('Send for signature');
     act(() => proxyA.annotationStorage.onSetModified());
     await press('Download');
 

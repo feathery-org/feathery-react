@@ -48,11 +48,19 @@ describe('FeatheryClient.dataHubAction', () => {
       hubId: 'hub-1',
       operation: 'get',
       verification: 'unverified',
-      where: [{ fieldId: 'importer', value: userId }]
+      where: [{ fieldId: 'importer', value: userId }],
+      fuzzySearch: {
+        parameters: [{ fieldId: 'name', term: 'Jon', weight: 1 }],
+        threshold: 0.3
+      }
     });
 
     const options = (apiDataHubAction as jest.Mock).mock.calls[0][1];
     expect(options.verification).toBe('unverified');
+    expect(options.fuzzySearch).toEqual({
+      parameters: [{ fieldId: 'name', term: 'Jon', weight: 1 }],
+      threshold: 0.3
+    });
     expect(options.idValue).toBeUndefined();
     expect(options.idFieldId).toBeUndefined();
   });

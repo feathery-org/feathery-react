@@ -17,6 +17,7 @@ const STORAGE_PROBE_VALUE = '1';
 const PROBE_COOKIE_MAX_AGE_SECONDS = 60;
 
 const secretStorageKey = (token: string) => `feathery-link-${token}`;
+const userIdStorageKey = (token: string) => `feathery-link-user-${token}`;
 const formTokenStorageKey = (formKey: string) =>
   `feathery-link-token-${formKey}`;
 
@@ -139,35 +140,63 @@ export function storeLinkSecret(token: string, secret: string) {
 
 /**
  * What this browser kept for a form after its token left the address bar. Read
- * as a pair so the secret is always looked up under the token it belongs to.
+ * together so the secret and submission are always looked up under the token
+ * they belong to.
  */
 type StoredLinkCredentials = {
   token: string;
   secret: string;
+  // The submission the token opened, as a session answer named it. Empty when
+  // none has.
+  userId: string;
 };
 
 export function getStoredLinkCredentials(
   formKey: string
 ): StoredLinkCredentials {
   const token = readLinkStorage(formTokenStorageKey(formKey));
-  return { token, secret: token ? getStoredLinkSecret(token) : '' };
+  if (!token) return { token, secret: '', userId: '' };
+
+  return {
+    token,
+    secret: getStoredLinkSecret(token),
+    userId: readLinkUserId(token)
+  };
+}
+
+// Submission keys can be any string, and the cookie fallback keeps a raw value
+// only up to its first `;` or `=`, so the record is stored encoded
+function readLinkUserId(token: string): string {
+  try {
+    return decodeURIComponent(readLinkStorage(userIdStorageKey(token)));
+  } catch (e) {
+    // Not a record this SDK wrote, so it names no submission
+    return '';
+  }
 }
 
 /**
- * Keep the token the server has just accepted for this form, and take it out of
- * the address bar. The token is a bearer credential, so leaving it on display
- * feeds it to browser history, referrers, screen shares, and every url the user
- * copies; the stored copy is what reopens the link on a reload or in a new tab.
+ * Keep the token the server has just accepted for this form, with the
+ * submission it opened, and take it out of the address bar. The token is a
+ * bearer credential, so leaving it on display feeds it to browser history,
+ * referrers, screen shares, and every url the user copies; the stored copy is
+ * what reopens the link on a reload or in a new tab.
  *
  * Stored per form rather than per page so a second form on the same device is
  * unaffected, and so the token that comes back is the one minted for the form
  * asking for it.
  */
-export function retainLinkToken(formKey: string, token?: string): void {
+export function retainLinkToken(
+  formKey: string,
+  token?: string,
+  userId?: string
+): void {
   if (!formKey || !token) return;
 
   const key = formTokenStorageKey(formKey);
   writeLinkStorage(key, token);
+  if (userId)
+    writeLinkStorage(userIdStorageKey(token), encodeURIComponent(userId));
   // Only give the url copy up once another one is genuinely in hand. Both
   // stores can be blocked (a cross origin iframe, private mode), and there the
   // address bar is the only thing carrying the token through a reload or a
@@ -175,12 +204,13 @@ export function retainLinkToken(formKey: string, token?: string): void {
   if (readLinkStorage(key) === token) stripLinkTokenFromUrl();
 }
 
-// Drop a rejected token and its secret. The form's kept token goes only if it
-// is that token, so an old emailed link never wipes a newer one
+// Drop a rejected token with its secret and submission. The form's kept token
+// goes only if it is that token, so an old emailed link never wipes a newer one
 export function forgetLinkToken(formKey: string, token: string): void {
   if (!token) return;
 
   clearLinkStorage(secretStorageKey(token));
+  clearLinkStorage(userIdStorageKey(token));
   const tokenKey = formTokenStorageKey(formKey);
   if (formKey && readLinkStorage(tokenKey) === token)
     clearLinkStorage(tokenKey);

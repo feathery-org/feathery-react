@@ -56,7 +56,8 @@ jest.mock('../../utils/array', () => ({
 jest.mock('../../utils/repeat', () => ({
   getContainerById: () => undefined,
   getFieldsInRepeat: () => [],
-  getRepeatedContainer: () => undefined
+  getRepeatedContainer: () => undefined,
+  getRepeatErrorOwnerIds: () => []
 }));
 
 // Hide and repeats
@@ -455,6 +456,7 @@ jest.mock('../../utils/featheryClient', () => {
     };
 
     submitStep = submitStepSpy;
+    submitCustom = jest.fn();
     registerEvent = registerEventSpy;
     runAIExtraction = jest.fn();
     forwardInboxEmail = jest.fn();

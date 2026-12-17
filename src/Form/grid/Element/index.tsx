@@ -319,8 +319,11 @@ const Element = ({ node, form }: any) => {
           <Elements.DateSelectorField
             {...fieldProps}
             value={fieldVal}
-            onComplete={(val: any) => {
-              const change = changeValue(val, el, index);
+            onComplete={(val: any, { isEdited }: { isEdited: boolean }) => {
+              // Closing the calendar without an edit is not the filler's input
+              const change = changeValue(val, el, index, {
+                markSetOutsideLogic: isEdited
+              });
               if (change) onChange();
             }}
             setRef={(ref: any) => {
@@ -457,11 +460,13 @@ const Element = ({ node, form }: any) => {
           <Elements.DropdownField
             {...fieldProps}
             fieldVal={fieldVal}
-            onChange={(e: any) => {
+            onChange={(e: any, { isFormReset = false } = {}) => {
               const val = e.target.value;
               const previousVal = fieldVal;
 
-              changeValue(val, el, index);
+              changeValue(val, el, index, {
+                markSetOutsideLogic: !isFormReset
+              });
 
               // Clear related address fields when country changes
               let clearedServarIds: string[] = [];
@@ -511,7 +516,7 @@ const Element = ({ node, form }: any) => {
             {...fieldProps}
             fieldVal={fieldVal}
             onChange={(val: any) => {
-              const change = changeValue(val, el, index, false);
+              const change = changeValue(val, el, index, { rerender: false });
               if (change)
                 debouncedOnChange({
                   submitData: autosubmit && val.length === el.servar.max_length
@@ -728,7 +733,11 @@ const Element = ({ node, form }: any) => {
         return (
           <Elements.TextField
             {...fieldProps}
-            onAccept={(val: any, mask: any) => {
+            onAccept={(
+              val: any,
+              mask: any,
+              { isMaskSync = false }: { isMaskSync?: boolean } = {}
+            ) => {
               // This logic should be here and not inside the text field component
               // It was causing issues with typing in embedded forms on Android
               // PR (#1225)
@@ -739,7 +748,12 @@ const Element = ({ node, form }: any) => {
               const rerender =
                 isOrWasEmpty || (servar.metadata.options ?? []).length > 0;
               // Revalidation updates feedback without reopening native popups.
-              const change = changeValue(val, el, index, rerender);
+              const change = changeValue(val, el, index, {
+                rerender,
+                // The mask reformatting a stored value, such as one logic
+                // set, is not the filler's input
+                markSetOutsideLogic: !isMaskSync
+              });
               if (change) {
                 const submitData =
                   autosubmit && textFieldShouldSubmit(servar, val);

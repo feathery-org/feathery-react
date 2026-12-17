@@ -230,6 +230,23 @@ export interface EnvelopeClosePayload {
 }
 
 // THIRD-PARTY INTEGRATIONS
+// The backend's code for a failed DocuSign envelope lookup
+const DOCUSIGN_LOOKUP_FAILED = 'docusign_lookup_failed';
+
+/** A failed envelope lookup; `errorCode` is DocuSign's, e.g. ENVELOPE_DOES_NOT_EXIST */
+export class DocusignEnvelopeError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly errorCode: string | null
+  ) {
+    super(message);
+    // The es5 build otherwise returns a plain Error, so instanceof is false
+    Object.setPrototypeOf(this, DocusignEnvelopeError.prototype);
+    this.name = 'DocusignEnvelopeError';
+  }
+}
+
 export default class IntegrationClient {
   formKey: string;
   version?: string;
@@ -888,6 +905,7 @@ export default class IntegrationClient {
     );
 
     if (
+      this.draft ||
       openInEditor ||
       isDocusignSignAction(action) ||
       hasPolymorphicDocument ||
@@ -1156,7 +1174,8 @@ export default class IntegrationClient {
       body: JSON.stringify({
         fuser_key: userId ?? '',
         signers,
-        ...(signMethod ? { sign_method: signMethod } : {})
+        ...(signMethod ? { sign_method: signMethod } : {}),
+        ...(this.draft ? { panel_draft: true } : {})
       }),
       keepalive: false
     };
@@ -1197,7 +1216,8 @@ export default class IntegrationClient {
     const params = encodeGetParams({
       fuser_key: userId,
       document_id: documentId,
-      ...(this.formKey ? { form_key: this.formKey } : {})
+      ...(this.formKey ? { form_key: this.formKey } : {}),
+      ...(this.draft ? { panel_draft: 'true' } : {})
     });
     const url = `${API_URL}document/current-envelope/?${params}`;
     return this._fetch(url, {}, false).then(async (response) => {
@@ -1208,7 +1228,7 @@ export default class IntegrationClient {
     });
   }
 
-  private async generateEnvelopesForEditor({
+  protected async generateEnvelopesForEditor({
     documentIds,
     signers,
     repeatable,
@@ -1301,6 +1321,7 @@ export default class IntegrationClient {
       // document and pressed a button that finalize would then refuse.
       merge_docs: mergeDocs
     };
+    if (this.draft) payload.panel_draft = true;
     if (mergeGroups?.length) payload.merge_groups = mergeGroups;
     if (mergedFileName) payload.merged_file_name = mergedFileName;
     if (openInEditor || reviewBeforeSend) {
@@ -1348,6 +1369,7 @@ export default class IntegrationClient {
     const options = {
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
+      keepalive: false,
       body: JSON.stringify(payload)
     };
     const response = await this._fetch(url, options, false);
@@ -1396,7 +1418,8 @@ export default class IntegrationClient {
     // A duplicate of a running grouped request gets {}; poll the shared result.
     const duplicate =
       !!generationId && !data.documents && !Object.keys(data).length;
-    if ((!runAsync && !duplicate) || data.documents) return finish(data);
+    if ((!runAsync && !duplicate) || data.documents || data.files)
+      return finish(data);
 
     // Interpolating the raw array would stringify an object entry to
     // "[object Object]" and never match the backend's cache keys.
@@ -1462,6 +1485,7 @@ export default class IntegrationClient {
     if (action.merged_file_name)
       payload.merged_file_name = action.merged_file_name;
     if (action.sign_method) payload.sign_method = action.sign_method;
+    if (this.draft) payload.panel_draft = true;
     // Omitted unless set, so a backend without the flag sees the old body.
     if (refreshDraft) payload.refresh_draft = true;
     if (envelopeAction === 'sign' && signerExclusions !== undefined)
@@ -1503,6 +1527,7 @@ export default class IntegrationClient {
     const options = {
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
+      keepalive: false,
       body: JSON.stringify(payload)
     };
     const response = await this._fetch(url, options, false);
@@ -1635,6 +1660,7 @@ export default class IntegrationClient {
       body: JSON.stringify({
         fuser_key: userId,
         form_key: this.formKey,
+        ...(this.draft ? { panel_draft: true } : {}),
         // Polymorphic: plain UUID strings pass through; object entries are
         // sent with snake_case keys for multi-instance envelopes.
         documents: documents?.map((doc) =>
@@ -1720,7 +1746,7 @@ export default class IntegrationClient {
     });
   }
 
-  getDocusignEnvelope({
+  async getDocusignEnvelope({
     envelopeId,
     includeDocuments = true
   }: GetDocusignEnvelopeParams) {
@@ -1732,12 +1758,28 @@ export default class IntegrationClient {
       include_documents: includeDocuments
     });
     const url = `${API_URL}docusign/envelope/?${params}`;
-    return this._fetch(url, {}, false).then(async (response) => {
-      if (response) {
-        if (response.ok) return await response.json();
-        else throw Error(parseAPIError(await response.json()));
-      }
-    });
+    // Network failures reject, so a rule never mistakes them for an empty result
+    const response = await this._fetch(url, {}, false, true);
+    if (!response) return;
+    if (response.ok) return await response.json();
+    let payload: any = null;
+    try {
+      payload = JSON.parse(await response.text());
+    } catch {
+      // A proxy's HTML error page falls back to the status below
+    }
+    const error = Array.isArray(payload) ? payload[0] : payload;
+    const message =
+      typeof error?.message === 'string' && error.message
+        ? error.message
+        : `HTTP ${response.status}`;
+    // Only the backend's DocuSign lookup errors carry DocuSign's code
+    const errorCode =
+      error?.code === DOCUSIGN_LOOKUP_FAILED &&
+      typeof error.error_code === 'string'
+        ? error.error_code
+        : null;
+    throw new DocusignEnvelopeError(message, response.status, errorCode);
   }
 
   getDocusignBrands() {
@@ -1758,7 +1800,8 @@ export default class IntegrationClient {
   updateDocusignEnvelope({
     envelopeId,
     status,
-    voidedReason
+    voidedReason,
+    notification
   }: UpdateDocusignEnvelopeParams) {
     const { userId } = initInfo();
     const url = `${API_URL}docusign/envelope/`;
@@ -1770,7 +1813,8 @@ export default class IntegrationClient {
         form_key: this.formKey,
         docusign_envelope_id: envelopeId,
         status,
-        voided_reason: voidedReason
+        voided_reason: voidedReason,
+        ...(notification && { notification })
       })
     };
     return this._fetch(url, options, false).then(async (response) => {

@@ -1,7 +1,10 @@
 import FingerprintJS from '@fingerprintjs/fingerprintjs';
 import { v4 as uuidv4 } from 'uuid';
 
-import FeatheryClient, { updateRegionApiUrls } from './featheryClient';
+import FeatheryClient, {
+  updateLocalBackendUrl,
+  updateRegionApiUrls
+} from './featheryClient';
 import * as errors from './error';
 import {
   featheryWindow,
@@ -25,7 +28,15 @@ import { authState } from '../auth/LoginForm';
 import { showsFormatInText } from '../elements/fields/TextField/mask';
 import { registerOptionLabels } from './optionLabels';
 import { normalizeAsciiFieldValues } from './ascii';
+import {
+  markFieldsSetByLogic,
+  resetFieldValueSources
+} from './fieldValueSources';
 import { setCspNonce } from './csp';
+import {
+  isSelectionField,
+  toSelectionFieldValue
+} from './fieldHelperFunctions';
 
 export type FeatheryFieldTypes =
   | null
@@ -60,6 +71,7 @@ type InitOptions = {
   // iframes, so forms render under a strict CSP without 'unsafe-inline'.
   cspNonce?: string;
   _enterpriseRegion?: string;
+  _localBackendUrl?: string;
 };
 
 type InitState = {
@@ -167,6 +179,7 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
   initState.sdkKey = sdkKey;
   if (options._enterpriseRegion)
     initState.region = options._enterpriseRegion.toLowerCase();
+  updateLocalBackendUrl(options._localBackendUrl);
   updateRegionApiUrls(initState.region);
 
   if (options.userId) {
@@ -296,6 +309,7 @@ function resetSubmissionState(): void {
   fieldValues = {};
   filePathMap = {};
   restoredFileKeys.clear();
+  resetFieldValueSources();
   initState.formSessions = {};
   initState.fieldValuesInitialized = false;
 }
@@ -374,14 +388,50 @@ export function normalizeKnownAsciiValues<T extends Record<string, any>>(
   return normalizeAsciiFieldValues(values, fields, fields.size > 0);
 }
 
-/** Convert user-provided files to the promises expected by file fields. */
+// fieldValues is shared by every loaded form, so a key is converted only when
+// every form that has it agrees it is a selection field with the same repeat
+// shape. Keys on no loaded form are left alone.
+export function findSelectionServars(keys: string[]): Map<string, any> {
+  const servarsByKey = new Map<string, any[]>(keys.map((key) => [key, []]));
+  Object.values(initState.formSchemas).forEach((schema) => {
+    Object.values(schema.steps ?? {}).forEach((step: any) => {
+      (step.servar_fields ?? []).forEach(({ servar }: any) =>
+        servarsByKey.get(servar.key)?.push(servar)
+      );
+    });
+  });
+
+  const selectionServars = new Map<string, any>();
+  servarsByKey.forEach((servars, key) => {
+    const [firstServar] = servars;
+    const isUnambiguousSelection =
+      firstServar &&
+      servars.every(
+        (servar) =>
+          isSelectionField(servar) &&
+          Boolean(servar.repeated) === Boolean(firstServar.repeated)
+      );
+    if (isUnambiguousSelection) selectionServars.set(key, firstServar);
+  });
+  return selectionServars;
+}
+
+/**
+ * Store field values from users and the server. Selection fields get the list
+ * shape the backend accepts, and files become the promises file fields expect.
+ */
 function setFieldValues(
   userVals: FieldValues,
   rerender = true,
   skipServerSubmit = false
 ): void {
+  const selectionServars = findSelectionServars(Object.keys(userVals));
   const result: FieldValues = {};
-  Object.entries(userVals).forEach(([key, value]) => {
+  Object.entries(userVals).forEach(([key, userVal]) => {
+    const selectionServar = selectionServars.get(key);
+    const value = selectionServar
+      ? toSelectionFieldValue(selectionServar, userVal)
+      : userVal;
     if (Array.isArray(value))
       result[key] = value.map((entry) => parseUserVal(entry, key));
     else result[key] = parseUserVal(value, key);
@@ -391,6 +441,19 @@ function setFieldValues(
   if (!skipServerSubmit) defaultClient.submitCustom(result);
 
   if (rerender) rerenderAllForms();
+}
+
+/**
+ * The public SDK setter, also behind the deprecated context setFieldValues. The
+ * host page's code sets these values, so they count as set by logic.
+ */
+function setFieldValuesByLogic(
+  userVals: FieldValues,
+  rerender = true,
+  skipServerSubmit = false
+): void {
+  setFieldValues(userVals, rerender, skipServerSubmit);
+  markFieldsSetByLogic(Object.keys(userVals));
 }
 
 function getFieldValues() {
@@ -485,6 +548,7 @@ export {
   updateUserId,
   updateTheme,
   setFieldValues,
+  setFieldValuesByLogic,
   getFieldValues,
   registerKnownFieldKeys,
   registerTextVariableFields,

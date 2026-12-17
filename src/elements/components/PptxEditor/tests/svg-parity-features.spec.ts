@@ -28,6 +28,7 @@ import {
   descendant,
   el,
   getAttr,
+  root as xmlRoot,
   setAttr
 } from '../core/opc/xml';
 import { tableCell } from '../core/model/table';
@@ -580,4 +581,347 @@ it('renders donut/cube geometry, shape transparency, and circular picture crops'
     clipGeometry: 'rect',
     cropPct: { left: 15, top: 10, right: 25, bottom: 20 }
   });
+});
+
+it('renders negative a:srcRect out-cropping and a:fillRect without stretching the image', () => {
+  const deck = fixture();
+  const slide = deck.slides[0];
+  const cx = 6858235;
+  const cy = 1868059;
+  const picture = insertImage(deck, slide, PNG, 'png', 0, 0, cx, cy);
+  picture.imageSrc =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+  // Exact Baldwin Slide 11 Picture 6 out-cropping values (l = -124.482%, r = 14.027%)
+  setPictureCrop(deck, slide, picture, {
+    clipGeometry: 'rect',
+    cropPct: { left: -124.482, top: -5.625, right: 14.027, bottom: 6.238 }
+  });
+  expect(readPictureCrop(picture).cropPct).toEqual({
+    left: -124.482,
+    top: -5.625,
+    right: 14.027,
+    bottom: 6.238
+  });
+
+  const svg = renderSlideSvg(deck, slide);
+  const image = svg.querySelector(`[data-shape-id="${picture.id}"] image`)!;
+  const visibleW = 1 - -1.24482 - 0.14027;
+  const visibleH = 1 - -0.05625 - 0.06238;
+  const expectedW = cx / visibleW;
+  const expectedH = cy / visibleH;
+  const expectedX = (-cx * -1.24482) / visibleW;
+  const expectedY = (-cy * -0.05625) / visibleH;
+
+  expect(Number(image.getAttribute('width'))).toBeCloseTo(expectedW, 1);
+  expect(Number(image.getAttribute('height'))).toBeCloseTo(expectedH, 1);
+  expect(Number(image.getAttribute('x'))).toBeCloseTo(expectedX, 1);
+  expect(Number(image.getAttribute('y'))).toBeCloseTo(expectedY, 1);
+  // Natural 784x452 ratio is ~1.7345; rendered width/height must match (not 3.67x)
+  expect(
+    Number(image.getAttribute('width')) / Number(image.getAttribute('height'))
+  ).toBeCloseTo(1.734, 2);
+
+  // Also verify a:stretch/a:fillRect offsets map the source into the destination sub-box
+  const fillPic = insertImage(deck, slide, PNG, 'png', 0, 0, 1000, 500);
+  fillPic.imageSrc = picture.imageSrc;
+  const blipFill = child(fillPic.node, 'p:blipFill')!;
+  const fillRect = child(child(blipFill, 'a:stretch')!, 'a:fillRect')!;
+  setAttr(fillRect, 'l', '-25000');
+  setAttr(fillRect, 'r', '-25000');
+  setAttr(fillRect, 't', '10000');
+  setAttr(fillRect, 'b', '10000');
+  const svg2 = renderSlideSvg(deck, slide);
+  const img2 = svg2.querySelector(`[data-shape-id="${fillPic.id}"] image`)!;
+  expect(Number(img2.getAttribute('x'))).toBeCloseTo(-250, 1);
+  expect(Number(img2.getAttribute('width'))).toBeCloseTo(1500, 1);
+  expect(Number(img2.getAttribute('y'))).toBeCloseTo(50, 1);
+  expect(Number(img2.getAttribute('height'))).toBeCloseTo(400, 1);
+});
+
+it('renders a:blipFill (including asvg:svgBlip and a:fillRect) on p:sp shapes and p:style a:lnRef strokes', () => {
+  const deck = fixture();
+  const slide = deck.slides[0];
+  // Add an image part + rel on slide
+  const imgPart = 'ppt/media/shape-fill-test.png';
+  deck.pkg.setBinaryPart(imgPart, PNG);
+  const rId = deck.pkg.addRelationship(
+    slide.path,
+    'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image',
+    '../media/shape-fill-test.png'
+  );
+  // Create a Freeform p:sp with a:blipFill + negative a:fillRect
+  const shape = addAutoShape(
+    deck,
+    slide,
+    'rect',
+    100000,
+    100000,
+    1000000,
+    500000
+  );
+  const spPr = shape.spPr!;
+  const fillIdx = childrenOf(spPr).findIndex((c) =>
+    ['a:solidFill', 'a:noFill', 'a:gradFill'].includes(Object.keys(c)[0])
+  );
+  if (fillIdx >= 0) childrenOf(spPr).splice(fillIdx, 1);
+  childrenOf(spPr).push(
+    el('a:blipFill', undefined, [
+      el('a:blip', { 'r:embed': rId }),
+      el('a:stretch', undefined, [
+        el('a:fillRect', { l: '-25000', r: '-25000' })
+      ])
+    ])
+  );
+
+  // Also add a connector with a:ln (no child solidFill) inheriting color from p:style/a:lnRef
+  const cxnNode = el('p:cxnSp', undefined, [
+    el('p:nvCxnSpPr', undefined, [
+      el('p:cNvPr', { id: '999', name: 'Connector 999' }),
+      el('p:cNvCxnSpPr'),
+      el('p:nvPr')
+    ]),
+    el('p:spPr', undefined, [
+      el('a:xfrm', undefined, [
+        el('a:off', { x: '100000', y: '700000' }),
+        el('a:ext', { cx: '1000000', cy: '0' })
+      ]),
+      el('a:prstGeom', { prst: 'line' }, [el('a:avLst')]),
+      el('a:ln', { w: '22225' })
+    ]),
+    el('p:style', undefined, [
+      el('a:lnRef', { idx: '1' }, [el('a:srgbClr', { val: '156082' })])
+    ])
+  ]);
+  slide.shapes.push(readShapeNode(cxnNode)!);
+
+  const origCreateUrl = URL.createObjectURL;
+  URL.createObjectURL = () => 'blob:shape-fill-test';
+  try {
+    const svg = renderSlideSvg(deck, slide);
+    const spImage = svg.querySelector(
+      `[data-shape-id="${shape.id}"] image`
+    );
+    expect(spImage).toBeTruthy();
+    expect(spImage!.getAttribute('href')).toBe('blob:shape-fill-test');
+    expect(Number(spImage!.getAttribute('x'))).toBeCloseTo(-250000, 1);
+    expect(Number(spImage!.getAttribute('width'))).toBeCloseTo(1500000, 1);
+
+    const cxnLine = svg.querySelector('[data-shape-id="999"] line');
+    expect(cxnLine).toBeTruthy();
+    expect(cxnLine!.getAttribute('stroke')).toBe('#156082');
+  } finally {
+    URL.createObjectURL = origCreateUrl;
+  }
+});
+
+it('resolves prstClr outerShdw alpha, inherits grpFill from parent group, and maps non-uniform group children without stretching', () => {
+  const deck = fixture();
+  const slide = deck.slides[0];
+  const groupNode = el('p:grpSp', undefined, [
+    el('p:nvGrpSpPr', undefined, [
+      el('p:cNvPr', { id: '950', name: 'Card Group' }),
+      el('p:cNvGrpSpPr'),
+      el('p:nvPr')
+    ]),
+    el('p:grpSpPr', undefined, [
+      el('a:xfrm', undefined, [
+        el('a:off', { x: '1000000', y: '1000000' }),
+        el('a:ext', { cx: '3600000', cy: '2400000' }),
+        el('a:chOff', { x: '500000', y: '500000' }),
+        el('a:chExt', { cx: '2600000', cy: '2700000' })
+      ]),
+      el('a:solidFill', undefined, [el('a:srgbClr', { val: 'FFFFFF' })])
+    ]),
+    el('p:sp', undefined, [
+      el('p:nvSpPr', undefined, [
+        el('p:cNvPr', { id: '951', name: 'Card Background' }),
+        el('p:cNvSpPr'),
+        el('p:nvPr')
+      ]),
+      el('p:spPr', undefined, [
+        el('a:xfrm', undefined, [
+          el('a:off', { x: '500000', y: '500000' }),
+          el('a:ext', { cx: '2600000', cy: '2700000' })
+        ]),
+        el('a:prstGeom', { prst: 'roundRect' }, [el('a:avLst')]),
+        el('a:grpFill'),
+        el('a:effectLst', undefined, [
+          el(
+            'a:outerShdw',
+            { blurRad: '88900', sx: '102000', sy: '102000', algn: 'ctr' },
+            [
+              el('a:prstClr', { val: 'black' }, [
+                el('a:alpha', { val: '15000' })
+              ])
+            ]
+          )
+        ])
+      ])
+    ])
+  ]);
+  const group = readShapeNode(groupNode)!;
+  slide.shapes.push(group);
+
+  const svg = renderSlideSvg(deck, slide);
+  const groupEl = svg.querySelector('[data-shape-id="950"]')!;
+  const contentG = groupEl.firstElementChild!;
+  expect(contentG.getAttribute('transform')).toBeNull();
+
+  const cardRect = svg.querySelector('[data-shape-id="951"] rect')!;
+  expect(cardRect.getAttribute('fill')).toBe('#ffffff');
+  expect(Number(cardRect.getAttribute('width'))).toBeCloseTo(3600000, 0);
+  expect(Number(cardRect.getAttribute('height'))).toBeCloseTo(2400000, 0);
+
+  const filterAttr = cardRect.getAttribute('filter') || '';
+  const filterId = filterAttr.match(/url\(#([^)]+)\)/)?.[1];
+  expect(filterId).toBeTruthy();
+  const drop = svg.querySelector(`[id="${filterId}"] feDropShadow`)!;
+  expect(drop.getAttribute('flood-color')).toBe('#000000');
+  expect(Number(drop.getAttribute('flood-opacity'))).toBeCloseTo(0.15, 4);
+});
+
+it('scales table grid columns and row heights when rendered inside a scaled group', () => {
+  const deck = fixture();
+  const slide = deck.slides[0];
+  const groupNode = el('p:grpSp', undefined, [
+    el('p:nvGrpSpPr', undefined, [
+      el('p:cNvPr', { id: '980', name: 'Scaled Table Group' }),
+      el('p:cNvGrpSpPr'),
+      el('p:nvPr')
+    ]),
+    el('p:grpSpPr', undefined, [
+      el('a:xfrm', undefined, [
+        el('a:off', { x: '0', y: '0' }),
+        el('a:ext', { cx: '3657600', cy: '1828800' }),
+        el('a:chOff', { x: '0', y: '0' }),
+        el('a:chExt', { cx: '1828800', cy: '914400' })
+      ])
+    ]),
+    el('p:graphicFrame', undefined, [
+      el('p:nvGraphicFramePr', undefined, [
+        el('p:cNvPr', { id: '981', name: 'Grouped Table' }),
+        el('p:cNvGraphicFramePr'),
+        el('p:nvPr')
+      ]),
+      el('p:xfrm', undefined, [
+        el('a:off', { x: '0', y: '0' }),
+        el('a:ext', { cx: '1828800', cy: '914400' })
+      ]),
+      el('a:graphic', undefined, [
+        el(
+          'a:graphicData',
+          { uri: 'http://schemas.openxmlformats.org/drawingml/2006/table' },
+          [
+            el('a:tbl', undefined, [
+              el('a:tblPr'),
+              el('a:tblGrid', undefined, [
+                el('a:gridCol', { w: '914400' }),
+                el('a:gridCol', { w: '914400' })
+              ]),
+              el('a:tr', { h: '457200' }, [
+                el('a:tc', undefined, [
+                  el('a:txBody', undefined, [el('a:bodyPr'), el('a:p')]),
+                  el('a:tcPr')
+                ]),
+                el('a:tc', undefined, [
+                  el('a:txBody', undefined, [el('a:bodyPr'), el('a:p')]),
+                  el('a:tcPr')
+                ])
+              ])
+            ])
+          ]
+        )
+      ])
+    ])
+  ]);
+  slide.shapes.push(readShapeNode(groupNode)!);
+
+  const svg = renderSlideSvg(deck, slide);
+  const cellRects = [
+    ...svg.querySelectorAll('[data-shape-id="981"] [data-table-cell-bg]')
+  ];
+  expect(cellRects).toHaveLength(2);
+  expect(Number(cellRects[0].getAttribute('width'))).toBeCloseTo(1828800, 0);
+  expect(Number(cellRects[0].getAttribute('height'))).toBeCloseTo(914400, 0);
+  expect(Number(cellRects[1].getAttribute('x'))).toBeCloseTo(1828800, 0);
+});
+
+it('resolves inherited placeholder a:blipFill r:embed against the declaring layout part rather than the slide part', () => {
+  const deck = fixture();
+  const slide = deck.slides[0];
+  const layoutPart = deck.pkg.layoutFor(slide.path)!;
+
+  // Two distinct images bound to the SAME relationship ID in layout vs slide.
+  const layoutRedBytes = new Uint8Array([1, 2, 3, 4]);
+  const slideBlueBytes = new Uint8Array([9, 8, 7, 6, 5, 4, 3, 2]);
+  deck.pkg.setBinaryPart('ppt/media/layout-red.png', layoutRedBytes);
+  deck.pkg.setBinaryPart('ppt/media/slide-blue.png', slideBlueBytes);
+
+  const setRel = (part: string, id: string, target: string) => {
+    const relsPart = part.replace(/([^/]+)$/, '_rels/$1.rels');
+    const relsRoot = xmlRoot(deck.pkg.tree(relsPart));
+    childrenOf(relsRoot).push(
+      el('Relationship', {
+        Id: id,
+        Type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image',
+        Target: target
+      })
+    );
+    deck.pkg.markDirty(relsPart);
+  };
+  setRel(layoutPart, 'rId99', '../media/layout-red.png');
+  setRel(slide.path, 'rId99', '../media/slide-blue.png');
+
+  const layoutSpTree = descendant(xmlRoot(deck.pkg.tree(layoutPart)), 'p:spTree')!;
+  childrenOf(layoutSpTree).push(
+    el('p:sp', undefined, [
+      el('p:nvSpPr', undefined, [
+        el('p:cNvPr', { id: '880', name: 'Layout Image Placeholder' }),
+        el('p:cNvSpPr'),
+        el('p:nvPr', undefined, [el('p:ph', { type: 'body', idx: '88' })])
+      ]),
+      el('p:spPr', undefined, [
+        el('a:xfrm', undefined, [
+          el('a:off', { x: '100000', y: '100000' }),
+          el('a:ext', { cx: '1000000', cy: '500000' })
+        ]),
+        el('a:prstGeom', { prst: 'rect' }, [el('a:avLst')]),
+        el('a:blipFill', undefined, [
+          el('a:blip', { 'r:embed': 'rId99' }),
+          el('a:stretch', undefined, [el('a:fillRect')])
+        ])
+      ])
+    ])
+  );
+
+  const slidePhNode = el('p:sp', undefined, [
+    el('p:nvSpPr', undefined, [
+      el('p:cNvPr', { id: '881', name: 'Slide Placeholder Inheriting Layout Blip' }),
+      el('p:cNvSpPr'),
+      el('p:nvPr', undefined, [el('p:ph', { type: 'body', idx: '88' })])
+    ]),
+    el('p:spPr', undefined, [
+      el('a:xfrm', undefined, [
+        el('a:off', { x: '100000', y: '100000' }),
+        el('a:ext', { cx: '1000000', cy: '500000' })
+      ]),
+      el('a:prstGeom', { prst: 'rect' }, [el('a:avLst')])
+    ])
+  ]);
+  slide.shapes.push(readShapeNode(slidePhNode)!);
+
+  const origCreateUrl = URL.createObjectURL;
+  URL.createObjectURL = (blob: Blob) =>
+    blob.size === layoutRedBytes.length
+      ? 'blob:layout-red'
+      : 'blob:slide-blue';
+  try {
+    const svg = renderSlideSvg(deck, slide);
+    const img = svg.querySelector('[data-shape-id="881"] image');
+    expect(img).toBeTruthy();
+    expect(img!.getAttribute('href')).toBe('blob:layout-red');
+  } finally {
+    URL.createObjectURL = origCreateUrl;
+  }
 });

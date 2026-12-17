@@ -9,7 +9,7 @@ import {
   FieldValues,
   getFieldValues,
   initState,
-  setFieldValues,
+  setFieldValuesByLogic,
   updateTheme,
   updateUserId
 } from './init';
@@ -386,7 +386,8 @@ export const getFormContext = (formUuid: string) => {
       sort,
       sortDirection,
       limit,
-      relations
+      relations,
+      fuzzySearch
     }: HubActionOptions) => {
       // Create/update file a form file field from the server's copy, uploading
       // it first if unsubmitted. Other operations never file, so pass `data`.
@@ -416,7 +417,8 @@ export const getFormContext = (formUuid: string) => {
         sort,
         sortDirection,
         limit,
-        relations
+        relations,
+        fuzzySearch
       });
     },
     generateDocuments: ({
@@ -507,8 +509,8 @@ export const getFormContext = (formUuid: string) => {
       // signing email, as sendDocusignEnvelope takes them.
       emailSubject?: string;
       emailBlurb?: string;
-      // Only for signMethod 'docusign': reminder and expiration schedule, as
-      // sendDocusignEnvelope takes it.
+      // Only for signMethod 'docusign': reminder/expiration schedule that
+      // overrides the card's Email Reminder settings field by field.
       notification?: DocusignNotification;
       // Only for signMethod 'docusign': overrides the DocuSign integration's
       // Require SMS Authentication for this send. true requires a phone for
@@ -968,7 +970,7 @@ export const getFormContext = (formUuid: string) => {
       console.warn(
         'setFieldValues is deprecated.  Please use the fields object and set the value directly in individual fields instead.'
       );
-      return setFieldValues(userVals);
+      return setFieldValuesByLogic(userVals);
     },
     // deprecated
     getFieldValues: () => {

@@ -1,5 +1,6 @@
 import { clearThumbnailCache } from '../../loading/thumbnailCache';
 import { featheryDoc } from '../../../../../utils/browser';
+import { child, descendants, getAttr, type ONode } from '../opc/xml';
 import { themeFonts } from '../model/theme';
 import { resolveListProps } from '../model/resolve';
 import type { Deck } from '../model/types';
@@ -71,6 +72,7 @@ export function cssFamilyList(family: string, deck?: Deck): string {
 // Em ratio of the web font's ascent above cap height beyond PowerPoint's
 // typographic gap; trimmed off the first line's top margin (0 in jsdom).
 const topLeadingCache = new Map<string, number>();
+const naturalLineCache = new Map<string, number>();
 
 // First-render measurements run before injected webfonts finish loading, so
 // they capture fallback metrics; flush them (and re-render) once fonts settle.
@@ -78,6 +80,7 @@ const fontSettleListeners = new Set<() => void>();
 function notifyFontsSettled(): void {
   clearThumbnailCache();
   topLeadingCache.clear();
+  naturalLineCache.clear();
   fontSettleListeners.forEach((listener) => listener());
 }
 let fontSettleArmed = false;
@@ -135,6 +138,40 @@ export function excessTopLeadingRatio(
   return ratio;
 }
 
+/**
+ * Font-specific single-line height ratio ((fontBoundingBoxAscent +
+ * fontBoundingBoxDescent) / em), clamped to [1.15, 1.22] to match PowerPoint's
+ * tight single-line pitch without over-expanding tall-metric web fonts. Falls
+ * back to 1.2 in jsdom or when canvas metrics are unavailable.
+ */
+export function naturalLineHeightRatio(
+  family: string,
+  weight: number,
+  deck?: Deck
+): number {
+  const stack = cssFamilyList(family, deck);
+  const key = `${stack}|${weight}`;
+  const cached = naturalLineCache.get(key);
+  if (cached !== undefined) return cached;
+  let ratio = 1.2;
+  try {
+    const ctx = featheryDoc().createElement('canvas').getContext('2d');
+    if (ctx) {
+      const EM = 100;
+      ctx.font = `${weight} ${EM}px ${stack}`;
+      const metrics = ctx.measureText('Hg');
+      const total =
+        (metrics.fontBoundingBoxAscent || 0) +
+        (metrics.fontBoundingBoxDescent || 0);
+      if (total > 0) ratio = Math.max(1.15, Math.min(1.22, total / EM));
+    }
+  } catch {
+    /* no canvas (jsdom) -> default 1.2 */
+  }
+  naturalLineCache.set(key, ratio);
+  return ratio;
+}
+
 export function splitFontWeight(name: string): {
   family: string;
   weight: number;
@@ -178,6 +215,18 @@ function collectFamilyWeights(deck: Deck): Map<string, Set<number>> {
     const tf = themeFonts(deck, slide.path);
     add(tf.major);
     add(tf.minor);
+    const collectFromNode = (node: ONode) => {
+      for (const rPr of descendants(node, 'a:rPr')) {
+        const latin = child(rPr, 'a:latin');
+        const face = latin && getAttr(latin, 'typeface');
+        if (face) add(face, getAttr(rPr, 'b') === '1');
+      }
+      for (const defRPr of descendants(node, 'a:defRPr')) {
+        const latin = child(defRPr, 'a:latin');
+        const face = latin && getAttr(latin, 'typeface');
+        if (face) add(face, getAttr(defRPr, 'b') === '1');
+      }
+    };
     for (const shape of slide.shapes) {
       // A placeholder's font often lives only in the layout/master style, not on
       // the runs, so collect the inherited default too (cheap no-op otherwise).
@@ -187,6 +236,9 @@ function collectFamilyWeights(deck: Deck): Map<string, Set<number>> {
       }
       for (const p of shape.text?.paragraphs ?? []) {
         for (const r of p.runs ?? []) add(r.font, r.bold);
+      }
+      if (shape.type === 'group' || shape.type === 'table') {
+        collectFromNode(shape.node);
       }
     }
   }

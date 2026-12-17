@@ -83,6 +83,7 @@ export interface ChartAxis {
   numberFormat?: string;
   tickLabelPosition?: string;
   lineColor?: string;
+  hasMajorGridlines?: boolean;
   gridlineColor?: string;
   style?: ChartTextStyle;
   lineWidthEMU?: number;
@@ -421,6 +422,7 @@ function readAxes(plotArea: ONode, defaultStyle?: ChartTextStyle): ChartAxis[] {
         numberFormat: getAttr(child(axis, 'c:numFmt') || {}, 'formatCode'),
         tickLabelPosition: getAttr(child(axis, 'c:tickLblPos') || {}, 'val'),
         lineColor: lineColor(child(axis, 'c:spPr')),
+        hasMajorGridlines: !!child(axis, 'c:majorGridlines'),
         gridlineColor: lineColor(
           child(child(axis, 'c:majorGridlines') || {}, 'c:spPr')
         ),

@@ -297,6 +297,7 @@ import { useAIExtractionToast } from './components/ActionToast/useAIExtractionTo
 import { useEnvelopeGenerationToast } from './components/ActionToast/useEnvelopeGenerationToast';
 import { useTrackUserInteraction } from './hooks/useTrackUserInteraction';
 import { confirmLeavingUnsavedWork } from '../utils/unsavedWork';
+import { markFieldsSetOutsideLogic } from '../utils/fieldValueSources';
 import {
   STEP_EVENT_BACK,
   STEP_EVENT_LOAD,
@@ -1076,7 +1077,8 @@ function Form({
     // which removeRepeatedRow handles itself (html5 clear + inline reindex).
     updateFieldValues(updatedValues, {
       triggerErrors: false,
-      clearErrors: false
+      clearErrors: false,
+      markSetOutsideLogic: false
     });
     return updatedValues;
   }
@@ -1251,8 +1253,21 @@ function Form({
   // debounced render for hideIf dependencies (perf), and validation if auto-validate is enabled.
   const updateFieldValues = (
     newFieldValues: any,
-    { rerender = true, clearErrors = true, triggerErrors = true } = {}
+    {
+      rerender = true,
+      clearErrors = true,
+      triggerErrors = true,
+      markSetOutsideLogic = true
+    } = {}
   ) => {
+    // Logic sets values through the Field API and setFieldValuesByLogic. A key
+    // written here counts as set outside logic and keeps its field-change
+    // email: the filler's input, element actions, initial values and URL
+    // parameters, and document, extraction and agent results, even when a
+    // rule started them. The form's own resets opt out: they are neither the
+    // filler's nor logic's
+    if (markSetOutsideLogic)
+      markFieldsSetOutsideLogic(Object.keys(newFieldValues));
     if (clearErrors) clearBrowserErrors(formRef);
     newFieldValues = normalizeAsciiFieldValues(
       newFieldValues,
@@ -1723,7 +1738,9 @@ function Form({
             session?.collaborator?.template_label ?? '',
             session?.collaborator?.template_index ?? 0,
             session?.collaborator?.allowed ?? '',
-            session?.collaborator?.whitelist ?? []
+            session?.collaborator?.whitelist ?? [],
+            session?.collaborator?.assigned_to_email ?? null,
+            session?.collaborator?.invited_emails ?? []
           )
         ),
         trackHashes: trackHashes.current,
@@ -2060,7 +2077,9 @@ function Form({
         }
       });
       if (Object.keys(newFieldVals).length) {
-        updateFieldValues(newFieldVals);
+        // The form's own reset, not the filler's input, so a field logic set
+        // that shows again and is set by logic again still skips its email
+        updateFieldValues(newFieldVals, { markSetOutsideLogic: false });
         client.submitCustom(newFieldVals);
       }
     }
@@ -2303,8 +2322,7 @@ function Form({
     value: any,
     field: any,
     index: number | null = null,
-    rerender = true,
-    triggerErrors = true
+    { rerender = true, triggerErrors = true, markSetOutsideLogic = true } = {}
   ) => {
     const updateValues = {};
     let repeatRowOperation;
@@ -2352,7 +2370,11 @@ function Form({
         ? value
         : justInsert(fieldValues[servar.key] || [], value, index, field);
 
-    const change = updateFieldValues(updateValues, { rerender, triggerErrors });
+    const change = updateFieldValues(updateValues, {
+      rerender,
+      triggerErrors,
+      markSetOutsideLogic
+    });
     if (repeatRowOperation === 'add' && repeatContainer)
       addRepeatedRow(repeatContainer);
     return change;
