@@ -789,6 +789,10 @@ function TableElement({
   }, [cellIssues]);
 
   const savingEdits = isHub && hub.saving;
+  const isSaveBlocked = useMemo(
+    () => hub.defaultErrors.size > 0 || countIssues(cellIssues).blocking > 0,
+    [cellIssues, hub.defaultErrors]
+  );
 
   /**
    * Applies the buffer: the cell edits as one batch per row/column, then the
@@ -796,6 +800,7 @@ function TableElement({
    * applied.
    */
   const handleSaveEdits = useCallback(() => {
+    if (isSaveBlocked) return;
     const { writes, deletedRows } = pendingEdits;
     if (!writes.length && !deletedRows.length) return;
     // With rows added since the last save, the edits go up with every column
@@ -813,13 +818,14 @@ function TableElement({
     // Nothing is provisional any more (a Hub row still without an entry is
     // tracked by the Hub source itself).
     setPendingAddRows(new Set());
-  }, [pendingEdits, handleCellsEdit, handleDeleteRow, bumpRowIdentity]);
+  }, [
+    pendingEdits,
+    handleCellsEdit,
+    handleDeleteRow,
+    bumpRowIdentity,
+    isSaveBlocked
+  ]);
 
-  // What disables the bar's Save button: a rule error on a validated row
-  const isSaveBlocked = useMemo(
-    () => countIssues(cellIssues).blocking > 0,
-    [cellIssues]
-  );
   const revision = useMemo(() => uuidv4(), [pendingEdits, pendingAddRows]);
   const getPendingEdits = useCallback(
     (): TablePendingEdits | null =>
@@ -865,7 +871,9 @@ function TableElement({
         return {
           ok: false,
           reason: 'blocked',
-          message: 'Errors on validated rows must be fixed before saving.'
+          message:
+            hub.defaultErrors.values().next().value ??
+            'Errors on validated rows must be fixed before saving.'
         };
       }
       if (!isHub) {
@@ -922,6 +930,7 @@ function TableElement({
       isHub,
       handleSaveEdits,
       hub.saveSnapshot,
+      hub.defaultErrors,
       hub.settled
     ]
   );
@@ -1120,7 +1129,8 @@ function TableElement({
     const selectionError =
       selected &&
       cellErrors[cellErrorKey(selected.rowIndex, selected.fieldKey)];
-    const ruleErrorTotal = Object.keys(cellErrors).length;
+    const ruleErrorTotal =
+      Object.keys(cellErrors).length + hub.defaultErrors.size;
     const shownFindings =
       assistantIssues.length - resolvedFindings.unresolved.length;
     return {
@@ -1198,6 +1208,7 @@ function TableElement({
     pendingEdits.writes,
     pendingEdits.deletedRows,
     cellErrors,
+    hub.defaultErrors,
     cellValue,
     getRow,
     assistantIssues,
@@ -1422,6 +1433,15 @@ function TableElement({
       });
       const answered = new Set<string>();
       const issues: TableCellIssue[] = [];
+      hub.defaultErrors.forEach((message, index) => {
+        if (rowIndex === undefined || rowIndex === index)
+          issues.push({
+            rowIndex: index,
+            message,
+            severity: 'error',
+            source: 'rule'
+          });
+      });
       Object.entries(cellIssues).forEach(([key, issue]) => {
         const cell = parseCellErrorKey(key);
         if (rowIndex !== undefined && cell.rowIndex !== rowIndex) return;
@@ -1457,6 +1477,7 @@ function TableElement({
       cellIssues,
       isHub,
       hub.entryIds,
+      hub.defaultErrors,
       publishedFieldKey
     ]
   );
@@ -1617,6 +1638,7 @@ function TableElement({
               ? {
                   count: pendingEdits.count,
                   saving: savingEdits,
+                  defaultErrors: hub.defaultErrors,
                   onSave: handleSaveEdits,
                   onDiscard: handleDiscardEdits
                 }

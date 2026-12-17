@@ -7,6 +7,7 @@ import {
   useState
 } from 'react';
 import { featheryWindow } from '../../../utils/browser';
+import internalState from '../../../utils/internalState';
 import { fieldValues } from '../../../utils/init';
 import { HubFieldSchema, HubSchema } from '../../components/dataMapping/types';
 import {
@@ -177,7 +178,7 @@ type UseHubTableSourceProps = {
   enabled: boolean;
   pendingEdits?: Pick<
     ReturnType<typeof usePendingEdits>,
-    'peek' | 'record' | 'syncRows'
+    'peek' | 'record' | 'syncRows' | 'writes'
   >;
   /**
    * Holds off background resyncs. A refetch replaces every row, so it would
@@ -203,6 +204,7 @@ type UseHubTableSourceReturn = {
   rowsStale: boolean;
   saving: boolean;
   errors: string[];
+  defaultErrors: ReadonlyMap<number, string>;
   // `${rowIndex}:${fieldKey}` -> message, for cells the Hub rejected.
   cellErrors: Record<string, string>;
   rolledBackCells: Set<string>;
@@ -947,6 +949,20 @@ export function useHubTableSource({
 
   const entryIds = useMemo(() => rows.map((row) => row.entryId), [rows]);
 
+  // Only edited provisional rows will be created. Buffered writes already
+  // follow local ids across inserts and exclude rows marked for deletion.
+  const defaultErrors = useMemo(() => {
+    const errors = new Map<number, string>();
+    if (enabled) {
+      for (const { rowIndex } of pendingEdits?.writes ?? []) {
+        const row = rows[rowIndex];
+        if (row?.defaultError && !row.entryId)
+          errors.set(rowIndex, row.defaultError);
+      }
+    }
+    return errors;
+  }, [enabled, pendingEdits?.writes, rows]);
+
   const rowVerified = useMemo(() => rows.map((row) => row.verified), [rows]);
 
   const cellRules = useMemo(
@@ -1582,33 +1598,36 @@ export function useHubTableSource({
         if (field.type !== HUB_RELATION_TYPE) continue;
         const id: unknown = defaults[field.key];
         const target = field.relation_target_hub;
-        const fromField = rowDefaults?.some(
+        const fromField = rowDefaults?.find(
           (entry) => entry.hub_field_id === field.id && entry.source === 'field'
         );
-        // A host-supplied field value cannot vouch for its own record.
-        if (
-          !target ||
-          typeof id !== 'string' ||
-          !id.trim() ||
-          (fromField &&
-            formId &&
-            isHostWrittenValue(formId, id) &&
-            !isShownRecord(formId, target, id))
-        ) {
+        const unshown =
+          fromField &&
+          formId &&
+          target &&
+          typeof id === 'string' &&
+          isHostWrittenValue(formId, id) &&
+          !isShownRecord(formId, target, id);
+        if (!target || typeof id !== 'string' || !id.trim() || unshown) {
           // No one can repair a missing link in a locked column after creation.
           if (
             hiddenHubFields?.includes(field.id) ||
             readonlyHubFields?.includes(field.id)
           ) {
             if (fromField) {
-              defaultError ??=
-                'Select a linked record, then discard this row and add it again.';
+              defaultError ??= lockedLinkError(
+                formId,
+                fromField,
+                !!target,
+                !!unshown
+              );
             } else if (
               verification === 'verified' &&
               field.required &&
               Object.prototype.hasOwnProperty.call(defaults, field.key)
             ) {
-              defaultError ??= `Configure a linked record default for the required column "${field.key}", then add this row again.`;
+              defaultError ??=
+                'Ask the form owner to configure the required linked record default, then discard this row and add it again.';
             }
           }
           continue;
@@ -1796,6 +1815,7 @@ export function useHubTableSource({
     rowsStale,
     saving,
     errors,
+    defaultErrors,
     cellErrors,
     rolledBackCells,
     pendingReplacesError,
@@ -1849,6 +1869,30 @@ function fieldsToRead(
 ): string[] | undefined {
   if (!fields?.some((field) => field.type === HUB_RELATION_TYPE)) return;
   return fields.map((field) => field.key);
+}
+
+function lockedLinkError(
+  formId: string | undefined,
+  source: TableRowDefault,
+  hasTarget: boolean,
+  unshown: boolean
+): string {
+  if (!hasTarget || !source.field_key)
+    return 'The linked record default is misconfigured. Ask the form owner to fix it, then discard this row and add it again.';
+
+  const selector =
+    formId && source.field_type !== 'hidden'
+      ? internalState[formId]?.fields?.[source.field_key]
+      : undefined;
+  const label =
+    selector && !selector.isHiddenField && selector.onThisForm
+      ? selector.displayText?.trim()
+      : undefined;
+  const selection = label ? `in "${label}"` : 'on the form';
+  const reason = unshown
+    ? 'Robin supplied a record that was not shown on the form. '
+    : '';
+  return `${reason}Select a linked record ${selection}, then discard this row and add it again.`;
 }
 
 // Both create paths retry the entire provisional row, including locked defaults.

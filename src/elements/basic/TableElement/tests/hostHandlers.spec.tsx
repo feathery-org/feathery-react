@@ -9,6 +9,7 @@ import {
   within
 } from '@testing-library/react';
 import TableElement from '../index';
+import Field from '../../../../utils/entities/Field';
 import internalState from '../../../../utils/internalState';
 import { fieldValues } from '../../../../utils/init';
 import {
@@ -1436,7 +1437,10 @@ describe('a hub spreadsheet table', () => {
   const hubWrites = (hub: jest.Mock) =>
     hub.mock.calls.filter(([options]: any) => options.operation !== 'get');
 
-  const renderDefaultRelation = async (setting = 'hidden_hub_fields') => {
+  const renderDefaultRelation = async (
+    setting = 'hidden_hub_fields',
+    fieldType = 'hidden'
+  ) => {
     const hub = jest.fn(({ operation }: { operation: string }) =>
       operation === 'create'
         ? Promise.resolve({ id: 'entry3', data: { name: 'Cara' } })
@@ -1450,7 +1454,7 @@ describe('a hub spreadsheet table', () => {
             hub_field_id: 'hf3',
             hub_field_key: 'household',
             source: 'field',
-            field_type: 'hidden',
+            field_type: fieldType,
             field_key: 'household_pick'
           }
         ]
@@ -1495,15 +1499,66 @@ describe('a hub spreadsheet table', () => {
       act(() => {
         handlers().editCells([{ rowIndex, fieldKey: 'name', value: 'Cara' }]);
       });
-      expect(await hostSave()).toMatchObject({
-        created: [],
-        rowErrors: [
-          { rowIndex, message: expect.stringContaining('linked record') }
-        ]
-      });
+      expect(handlers().getPendingEdits()).toMatchObject({ blocked: true });
+      expect(handlers().getIssues(rowIndex)).toEqual([
+        {
+          rowIndex,
+          severity: 'error',
+          source: 'rule',
+          message: expect.stringMatching(
+            source === 'missing'
+              ? /select.*linked record.*form/i
+              : /Robin.*not.*shown/i
+          )
+        }
+      ]);
+      expect(handlers().getIssues(0)).toEqual([]);
+      expect(handlers().getIssues()).toEqual(handlers().getIssues(rowIndex));
+      expect(handlers().getIssues(rowIndex)[0].message).not.toMatch(
+        /household_pick|h9/
+      );
+      expect(handlers().getLiveState().ruleErrors).toEqual({ total: 1 });
+      expect(await hostSave()).toMatchObject({ ok: false, reason: 'blocked' });
       expect(hubWrites(hub)).toHaveLength(0);
     }
   );
+
+  it('names the visible selector and clears the block when the row is replaced', async () => {
+    internalState[FORM].fields = {
+      household_pick: new Field('household_pick', FORM)
+    };
+    internalState[FORM].steps = {
+      start: {
+        servar_fields: [
+          { servar: { key: 'household_pick', name: 'Choose family' } }
+        ]
+      }
+    };
+    const hub = await renderDefaultRelation('readonly_hub_fields', 'dropdown');
+    act(() => {
+      handlers().addRow();
+    });
+    act(() => {
+      handlers().editCells([{ rowIndex: 2, fieldKey: 'name', value: 'Cara' }]);
+    });
+    expect(handlers().getIssues(2)).toMatchObject([
+      { message: expect.stringContaining('Choose family') }
+    ]);
+    Object.assign(fieldValues, { household_pick: 'h2' });
+    act(() => handlers().deleteRow(2));
+    expect(handlers().getIssues()).toEqual([]);
+    expect(handlers().getPendingEdits()).toMatchObject({ blocked: false });
+    act(() => {
+      handlers().addRow();
+    });
+    act(() => {
+      handlers().editCells([{ rowIndex: 3, fieldKey: 'name', value: 'Cara' }]);
+    });
+    expect(await hostSave()).toMatchObject({ ok: true, rowErrors: [] });
+    expect(hubWrites(hub).map(([options]) => options)).toMatchObject([
+      { operation: 'create', relations: { household: ['h2'] } }
+    ]);
+  });
 
   it.each([
     ['hidden_hub_fields', 'unknown_column'],
@@ -1670,12 +1725,10 @@ describe('a hub spreadsheet table', () => {
       });
       const result = await hostSave();
       if (verification === 'verified') {
-        expect(result).toMatchObject({
-          created: [],
-          rowErrors: [
-            { rowIndex: 2, message: expect.stringMatching(/household/i) }
-          ]
-        });
+        expect(handlers().getIssues(2)).toMatchObject([
+          { message: expect.stringMatching(/configur/i) }
+        ]);
+        expect(result).toMatchObject({ ok: false, reason: 'blocked' });
         expect(hubWrites(hub)).toHaveLength(0);
       } else {
         expect(hubWrites(hub).map(([options]) => options)).toMatchObject([
@@ -1692,7 +1745,7 @@ describe('a hub spreadsheet table', () => {
   it.each(['present', 'missing', 'untyped', 'another hub'])(
     'refuses a create without schema when a locked default is %s',
     async (value) => {
-      if (value === 'present')
+      if (value !== 'missing')
         Object.assign(fieldValues, { household_pick: 'h2' });
       const hub = jest.fn(dataHubAction);
       await renderHubTable(
@@ -1728,10 +1781,10 @@ describe('a hub spreadsheet table', () => {
           { rowIndex: 2, fieldKey: 'name', value: 'Cara' }
         ]);
       });
-      expect(await hostSave()).toMatchObject({
-        created: [],
-        rowErrors: [{ rowIndex: 2, message: expect.stringMatching(/schema/i) }]
-      });
+      expect(handlers().getIssues(2)).toMatchObject([
+        { message: expect.stringMatching(/schema/i) }
+      ]);
+      expect(await hostSave()).toMatchObject({ ok: false, reason: 'blocked' });
       expect(hubWrites(hub)).toHaveLength(0);
     }
   );
