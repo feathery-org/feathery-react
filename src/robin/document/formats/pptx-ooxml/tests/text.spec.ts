@@ -24,7 +24,6 @@ function replaceParagraph(
   return deck.write(
     {
       intent: 'Edit the subtitle.',
-      scope: { ids: [id] },
       changes: [{ kind: 'replace', id, base: deck.read(id, turnId).base, node }]
     },
     turnId
@@ -64,7 +63,6 @@ describe('PowerPoint text', () => {
     expectCard(
       deck.write({
         intent: 'Bold the client name and add the quarter under it.',
-        scope: { ids: [shape] },
         changes: [
           {
             kind: 'replace',
@@ -117,7 +115,6 @@ describe('PowerPoint text', () => {
     expectCard(
       deck.write({
         intent: 'Rename the grouped label.',
-        scope: { ids: [run.id] },
         changes: [
           {
             kind: 'replace',
@@ -140,13 +137,11 @@ describe('PowerPoint text', () => {
     expectCard(
       deck.write({
         intent: 'Bold the word Name.',
-        scope: { ids: [hit.id] },
         changes: [
           {
             kind: 'set',
             target: {
               id: hit.id,
-              shape: deck.read(hit.id).shape,
               match: { text: 'Name', span: hit.span }
             },
             props: { bold: true }
@@ -182,11 +177,10 @@ describe('PowerPoint text', () => {
     expectCard(
       deck.write({
         intent: 'Remove the highlighting.',
-        scope: { ids: [], bulk: [{ find, total: found.total }] },
         changes: [
           {
             kind: 'set',
-            target: { find, total: found.total, shape: found.shape },
+            target: { find, total: found.total },
             props: { highlight: 'none' }
           }
         ]
@@ -322,11 +316,10 @@ describe('PowerPoint text', () => {
     expectCard(
       deck.write({
         intent: 'Remove every highlight.',
-        scope: { ids: [], bulk: [{ find, total: found.total }] },
         changes: [
           {
             kind: 'set',
-            target: { find, total: found.total, shape: found.shape },
+            target: { find, total: found.total },
             props: { highlight: 'none' }
           }
         ]
@@ -347,11 +340,10 @@ describe('PowerPoint text', () => {
     expectCard(
       deck.write({
         intent: 'Remove every highlight.',
-        scope: { ids: [], bulk: [{ find, total: found.total }] },
         changes: [
           {
             kind: 'set',
-            target: { find, total: found.total, shape: found.shape },
+            target: { find, total: found.total },
             props: { highlight: 'none' }
           }
         ]
@@ -385,11 +377,10 @@ describe('PowerPoint text', () => {
     const found = deck.call('find', find) as { total: number; shape: string };
     const result = deck.write({
       intent: 'Remove the highlight.',
-      scope: { ids: [], bulk: [{ find, total: found.total }] },
       changes: [
         {
           kind: 'set',
-          target: { find, total: found.total, shape: found.shape },
+          target: { find, total: found.total },
           props: { highlight: 'none' }
         }
       ]
@@ -426,7 +417,6 @@ describe('PowerPoint text', () => {
     expectCard(
       deck.write({
         intent: 'Remove the underline.',
-        scope: { ids: [run] },
         changes: [
           {
             kind: 'replace',
@@ -458,7 +448,6 @@ describe('PowerPoint text', () => {
     expect(
       deck.write({
         intent: 'Remove the highlight.',
-        scope: { ids: [run] },
         changes: [
           {
             kind: 'replace',
@@ -473,11 +462,10 @@ describe('PowerPoint text', () => {
     expectCard(
       deck.write({
         intent: 'Remove the highlight.',
-        scope: { ids: [paragraph] },
         changes: [
           {
             kind: 'set',
-            target: { ids: [run], shape: { [run]: highlighted.shape } },
+            target: { ids: [run] },
             props: { highlight: 'none' }
           }
         ]
@@ -507,11 +495,10 @@ describe('PowerPoint text', () => {
     expectCard(
       deck.write({
         intent: 'Colour the subtitle.',
-        scope: { ids: [paragraph] },
         changes: [
           {
             kind: 'set',
-            target: { ids: [run], shape: { [run]: deck.read(run).shape } },
+            target: { ids: [run] },
             props: { color: '#FF00AA' }
           }
         ]
@@ -602,13 +589,11 @@ describe('PowerPoint text', () => {
     expectCard(
       deck.write({
         intent: 'Bold the footer.',
-        scope: { ids: [footer] },
         changes: [
           {
             kind: 'set',
             target: {
-              ids: [footer],
-              shape: { [footer]: deck.read(footer).shape }
+              ids: [footer]
             },
             props: { bold: true }
           }
@@ -633,7 +618,6 @@ describe('PowerPoint text', () => {
       return deck.write(
         {
           intent: 'Rename the client.',
-          scope: { ids: [id] },
           changes: [
             {
               kind: 'replace',
@@ -749,13 +733,11 @@ describe('PowerPoint text', () => {
       expectCard(
         deck.write({
           intent: 'Bold lp.',
-          scope: { ids: [paragraph] },
           changes: [
             {
               kind: 'set',
               target: {
                 id: paragraph,
-                shape: deck.read(paragraph).shape,
                 match: { text: 'lp', span: { start: 12, end: 14 } }
               },
               props: { bold: true }
@@ -873,7 +855,6 @@ describe('PowerPoint text', () => {
       expectCard(
         deck.write({
           intent: 'Split the subtitle.',
-          scope: { ids: [shape] },
           changes: [
             {
               kind: 'replace',
@@ -908,13 +889,11 @@ describe('PowerPoint text', () => {
       expectCard(
         deck.write({
           intent: 'Bold cs.',
-          scope: { ids: [paragraph] },
           changes: [
             {
               kind: 'set',
               target: {
                 id: paragraph,
-                shape: deck.read(paragraph).shape,
                 match: { text: 'cs', span: { start: 8, end: 10 } }
               },
               props: { bold: true }
@@ -1004,13 +983,11 @@ describe('PowerPoint text', () => {
         expectCard(
           deck.write({
             intent: 'Bold cs.',
-            scope: { ids: [paragraph] },
             changes: [
               {
                 kind: 'set',
                 target: {
                   id: paragraph,
-                  shape: deck.read(paragraph).shape,
                   match: { text: 'cs', span: { start: 8, end: 10 } }
                 },
                 props: { bold: true }
@@ -1112,7 +1089,6 @@ describe('PowerPoint text', () => {
       expectCard(
         deck.write({
           intent: 'Drop the title slide.',
-          scope: { ids: [slide] },
           changes: [{ kind: 'delete', id: slide, base: deck.read(slide).base }]
         })
       );
@@ -1180,7 +1156,6 @@ describe('PowerPoint text', () => {
     expectCard(
       deck.write({
         intent: 'Rename the client.',
-        scope: { ids: [run] },
         changes: [
           {
             kind: 'replace',
@@ -1193,73 +1168,11 @@ describe('PowerPoint text', () => {
     );
   });
 
-  it('a bulk set covers the formatting it spreads, not other edits inside what it matched', () => {
-    const deck = openDeck();
-    const { run, shape } = subtitle(deck);
-    const find = { kind: 'paragraph', within: shape };
-    const found = deck.call('find', find) as { total: number; shape: string };
-    const bulk = {
-      kind: 'set',
-      target: { find, total: found.total, shape: found.shape },
-      props: { size: 20 }
-    };
-    const result = deck.write({
-      intent: 'Bigger, and rename the client.',
-      scope: { ids: [], bulk: [{ find, total: found.total }] },
-      changes: [
-        bulk,
-        {
-          kind: 'replace',
-          id: run,
-          base: deck.read(run).base,
-          node: { ...deck.read(run), text: 'Acme' }
-        }
-      ]
-    });
-    expect(result).toEqual(
-      expect.objectContaining({
-        ok: false,
-        refusal: expect.objectContaining({ invariant: 'scope' })
-      })
-    );
-  });
-
-  it('a bulk set covers only the values it sets on what it spreads to', () => {
-    const deck = openDeck();
-    const { run, shape } = subtitle(deck);
-    const find = { kind: 'paragraph', within: shape };
-    const found = deck.call('find', find) as { total: number; shape: string };
-    const result = deck.write({
-      intent: 'Bigger, one run much bigger.',
-      scope: { ids: [], bulk: [{ find, total: found.total }] },
-      changes: [
-        {
-          kind: 'set',
-          target: { find, total: found.total, shape: found.shape },
-          props: { size: 20 }
-        },
-        {
-          kind: 'replace',
-          id: run,
-          base: deck.read(run).base,
-          node: { ...deck.read(run), size: 99 }
-        }
-      ]
-    });
-    expect(result).toEqual(
-      expect.objectContaining({
-        ok: false,
-        refusal: expect.objectContaining({ invariant: 'scope' })
-      })
-    );
-  });
-
   it('refuses text holding a control character a deck cannot hold', () => {
     const deck = openDeck();
     const { run } = subtitle(deck);
     const result = deck.write({
       intent: 'Rename the client.',
-      scope: { ids: [run] },
       changes: [
         {
           kind: 'replace',
@@ -1286,7 +1199,6 @@ describe('PowerPoint text', () => {
       refusedBy(
         deck.write({
           intent: 'Shrink the subtitle.',
-          scope: { ids: [run] },
           changes: [
             {
               kind: 'replace',
@@ -1302,11 +1214,10 @@ describe('PowerPoint text', () => {
       refusedBy(
         deck.write({
           intent: 'Colour the subtitle.',
-          scope: { ids: [paragraph] },
           changes: [
             {
               kind: 'set',
-              target: { ids: [run], shape: { [run]: deck.read(run).shape } },
+              target: { ids: [run] },
               props: { color: '#ff00aa' }
             }
           ]
@@ -1331,13 +1242,11 @@ describe('PowerPoint slide number fields', () => {
     expectCard(
       deck.write({
         intent: 'Bold the footer.',
-        scope: { ids: [paragraph] },
         changes: [
           {
             kind: 'set',
             target: {
-              ids: [paragraph],
-              shape: { [paragraph]: deck.read(paragraph).shape }
+              ids: [paragraph]
             },
             props: { bold: true }
           }

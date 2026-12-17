@@ -75,7 +75,7 @@ describe('a native text write after inlines that are not text', () => {
     const id = await lane.call<string>('idAt', ['sections', 0, 'blocks', block]);
     const para = (await dispatch('read', { ids: [id] })).nodes[0];
     const run = para.inlines.find((i: any) => i.kind === 'run' && String(i.text).includes(words[shape]));
-    const r = await dispatch('write', { intent: 'Rename.', scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: run.base, node: { kind: 'run', ...(run.style ? { style: run.style } : {}), text: run.text.replace(words[shape], 'Omega') } }] });
+    const r = await dispatch('write', { intent: 'Rename.', changes: [{ kind: 'replace', id: run.id, base: run.base, node: { kind: 'run', ...(run.style ? { style: run.style } : {}), text: run.text.replace(words[shape], 'Omega') } }] });
     expect(r).toEqual(expect.objectContaining({ ok: true, committed: true }));
     expect(r.trace.committed.seams).toEqual(['text']);
   });
@@ -89,7 +89,7 @@ describe('a word parted by a marker after it', () => {
     const id = await lane.call<string>('idAt', ['sections', 0, 'blocks', 0]);
     const para = (await dispatch('read', { ids: [id] })).nodes[0];
     const run = para.inlines.find((i: any) => i.kind === 'run' && i.text === 'Alphaf');
-    const r = await dispatch('write', { intent: 'Rename.', scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: run.base, node: { kind: 'run', text: 'Omegaf' } }] });
+    const r = await dispatch('write', { intent: 'Rename.', changes: [{ kind: 'replace', id: run.id, base: run.base, node: { kind: 'run', text: 'Omegaf' } }] });
     expect(r).toEqual(expect.objectContaining({ ok: true, committed: true }));
     expect(r.trace.committed.seams).toEqual(['text']);
     expect(await lane.call<string>('settled')).toContain('"bm3"');

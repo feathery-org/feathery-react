@@ -1,6 +1,6 @@
 import { IdTable } from './ids';
 import { renderOutline } from './outline';
-import { baseOf, shapeOf } from './tree';
+import { baseOf } from './tree';
 import { makeView } from './view';
 import { box, makeToyPack, para, toyNative } from './tests/toyPack';
 
@@ -22,19 +22,17 @@ const doc = toyNative(
 );
 
 describe('outline', () => {
-  it('renders id and kind first, the shape of a container, pack detail after, children indented under parents', () => {
+  it('renders id and kind first, pack detail after, children indented under parents', () => {
     const view = viewOf(doc);
     const r = renderOutline(view, pack);
-    const shape8 = shapeOf(view.get('n2') as never, pack.tree).slice(0, 8);
     expect(r.lines.split('\n')).toEqual([
       'n1 para "Title"',
-      `n2 box @${shape8} 2 items [name=alpha] usedBy[n5]`,
+      'n2 box 2 items [name=alpha] usedBy[n5]',
       '  n3 para "one"',
       '  n4 para "two"',
       'n5 para "Items: 2" {formula=count(alpha)}'
     ]);
     expect(r.depth).toBe(2);
-    expect(r.outlineHash).toMatch(/^[0-9a-f]{16}$/);
   });
 
   it('renders depth levels below the top level, cuts there and says how much is not shown', () => {
@@ -61,11 +59,9 @@ describe('outline', () => {
       },
       pack
     );
-    const at = (id: string) =>
-      `@${shapeOf(nested.get(id) as never, pack.tree).slice(0, 8)}`;
     expect(renderOutline(nested, pack, 1).lines.split('\n')).toEqual([
-      `n1 box ${at('n1')} 1 items`,
-      `  n2 box ${at('n2')} 1 items [+1 below]`
+      'n1 box 1 items',
+      '  n2 box 1 items [+1 below]'
     ]);
     expect(renderOutline(nested, pack, 2).lines).toContain(
       '    n3 para "deep"'
@@ -75,22 +71,6 @@ describe('outline', () => {
   it('clamps depth to 1..6', () => {
     expect(renderOutline(viewOf(doc), pack, 0).depth).toBe(1);
     expect(renderOutline(viewOf(doc), pack, 99).depth).toBe(6);
-  });
-
-  it('the hash is stable while nothing shown changes, and moves when something does', () => {
-    const a = renderOutline(viewOf(doc), pack);
-    const b = renderOutline(viewOf(doc), pack);
-    expect(b.outlineHash).toBe(a.outlineHash);
-    const changed = renderOutline(viewOf(doc.replace('"two"', '"zwei"')), pack);
-    expect(changed.outlineHash).not.toBe(a.outlineHash);
-    // a native-only field the outline does not show leaves the hash alone
-    const hidden = renderOutline(
-      viewOf(
-        doc.replace('"t":"p","text":"one"', '"t":"p","text":"one","x":"z"')
-      ),
-      pack
-    );
-    expect(hidden.outlineHash).toBe(a.outlineHash);
   });
 
   it('prints pack list labels and keeps every node line on one line', () => {
@@ -105,7 +85,7 @@ describe('outline', () => {
     const lines = renderOutline(viewOf(doc), labelled).lines.split('\n');
     expect(lines.slice(1, 5)).toEqual([
       expect.stringMatching(
-        /^n2 box @[0-9a-f]{8} 2 items \[name=alpha\] usedBy\[n5\] second line$/
+        /^n2 box 2 items \[name=alpha\] usedBy\[n5\] second line$/
       ),
       '  items:',
       '    n3 para "one" second line',
@@ -113,7 +93,7 @@ describe('outline', () => {
     ]);
   });
 
-  it('never shows a base, and a leaf carries no shape', () => {
+  it('never shows a hash', () => {
     const view = viewOf(doc);
     const text = renderOutline(view, pack).lines;
     for (const n of view.nodes())
@@ -132,9 +112,7 @@ describe('outline', () => {
     const r = renderOutline(viewOf(doc), blocks);
     expect(r.lines.split('\n')).toEqual([
       'n1 para "Title"',
-      expect.stringMatching(
-        /^n2 box @[0-9a-f]{8} 2 items \[name=alpha\] usedBy\[n5\]$/
-      ),
+      expect.stringMatching(/^n2 box 2 items \[name=alpha\] usedBy\[n5\]$/),
       'n5 para "Items: 2" {formula=count(alpha)}'
     ]);
     expect(r.depth).toBe(1);

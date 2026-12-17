@@ -1,10 +1,8 @@
 /**
  * `outline` (contract section 3): the id-annotated tree the model plans from.
  *
- * One line per node: `<id> <kind> [@<shape8>] <pack detail>`. A node with child lists (a
- * container) carries the first 8 hex of its shape, which a write accepts wherever it carries a
- * shape; a base is never shown. A child is indented deeper than its parent; a pack may print a
- * label line before a child list.
+ * One line per node: `<id> <kind> <pack detail>`; a base is never shown. A child is indented
+ * deeper than its parent; a pack may print a label line before a child list.
  *
  * With no depth, a pack that says what is below block level gets the block level: every node but
  * those, which are left out with what is under them. Otherwise the root's children are the top
@@ -13,12 +11,10 @@
  */
 import { OutlineResult } from './envelope';
 import type { DocumentView, Pack } from './pack';
-import { hash64, isPlainObject, listAt, NfNode, shapeOf } from './tree';
+import { isPlainObject, listAt, NfNode } from './tree';
 
 export const OUTLINE_DEPTH_MIN = 1;
 export const OUTLINE_DEPTH_MAX = 6;
-/** Hex digits of a shape an outline line shows; a write accepts a shape this long as a prefix. */
-export const SHAPE_PREFIX = 8;
 
 const oneLine = (s: string) => s.replace(/[\r\n]+/g, ' ').trim();
 
@@ -68,13 +64,10 @@ export function renderOutline(
   const render = (node: NfNode, level: number, indent: number) => {
     deepest = Math.max(deepest, level);
     const detail = oneLine(pack.outline.detail(node, view));
-    const shape = pack.tree.childLists(node).length
-      ? ` @${shapeOf(node, pack.tree).slice(0, SHAPE_PREFIX)}`
-      : '';
     const cut = !below && level >= resolved;
     const hidden = cut ? count(node) : 0;
     lines.push(
-      `${'  '.repeat(indent)}${node.id} ${node.kind}${shape}${
+      `${'  '.repeat(indent)}${node.id} ${node.kind}${
         detail ? ` ${detail}` : ''
       }${hidden ? ` [+${hidden} below]` : ''}`
     );
@@ -84,7 +77,6 @@ export function renderOutline(
   const text = lines.join('\n');
   return {
     ok: true,
-    outlineHash: hash64(text),
     depth: below ? deepest : resolved,
     lines: text
   };

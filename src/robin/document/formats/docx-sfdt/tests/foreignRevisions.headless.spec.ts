@@ -142,11 +142,11 @@ async function writes(): Promise<Array<{ name: string; input: any; section?: num
     run = (p.inlines ?? []).find((i: any) => i.kind === 'run' && /\w{4,}/.test(i.text ?? ''));
     if (run) break;
   }
-  out.push({ name: 'text replace', input: { intent: 'Reword.', scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: `${run.text} (reworded)` } }] } });
+  out.push({ name: 'text replace', input: { intent: 'Reword.', changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: `${run.text} (reworded)` } }] } });
   // a section no formula elsewhere reads, from the end (a delete of one that is read is refused)
   for (const doomed of [...sections].reverse()) {
     const s = (await read([doomed]))[doomed];
-    const input = { intent: 'Remove a section.', scope: { ids: [doomed] }, changes: [{ kind: 'delete', id: doomed, base: s.base }] };
+    const input = { intent: 'Remove a section.', changes: [{ kind: 'delete', id: doomed, base: s.base }] };
     if (await lane.call<boolean>('verifies', input)) {
       out.push({ name: 'section delete', input, section: sections.indexOf(doomed) });
       break;
@@ -161,10 +161,9 @@ async function writes(): Promise<Array<{ name: string; input: any; section?: num
       name: 'column insert',
       input: {
         intent: 'Add a column.',
-        scope: { ids: t.rows.map((r: any) => r.cells[r.cells.length - 1].id) },
         changes: t.rows.map((r: any) => {
           const last = r.cells[r.cells.length - 1];
-          return { kind: 'insert_after', anchor: last.id, container: r.shape, node: { kind: 'cell', style: last.style, blocks: [{ kind: 'paragraph', style: last.blocks[0]?.style, inlines: [{ kind: 'run', text: 'New' }] }] } };
+          return { kind: 'insert_after', anchor: last.id, node: { kind: 'cell', style: last.style, blocks: [{ kind: 'paragraph', style: last.blocks[0]?.style, inlines: [{ kind: 'run', text: 'New' }] }] } };
         })
       }
     });

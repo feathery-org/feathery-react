@@ -62,13 +62,7 @@ import {
   walk
 } from './tree';
 import { CheckRecord, CheckRunner, problem, runInvariants } from './verifier';
-import {
-  bulkQuery,
-  matchedShape,
-  checkBases,
-  misplacedHashes,
-  referrersOf
-} from './verifier/base';
+import { bulkQuery, checkBases } from './verifier/base';
 import {
   formatKindProblems,
   formatPropertyProblems,
@@ -76,7 +70,7 @@ import {
   propertyProblems,
   unknownFormatProblems
 } from './verifier/schema';
-import { TreeDiff, diffTrees, scopeProblems } from './verifier/scope';
+import { TreeDiff, diffTrees } from './diff';
 import { emitNode, makeView, matchQuery, referencedFormats } from './view';
 
 export interface DocumentState {
@@ -84,7 +78,6 @@ export interface DocumentState {
   view: DocumentView;
   residue: Residue;
   ids: IdTable;
-  outlineHash: string;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -254,7 +247,7 @@ export function readVerb(state: DocumentState, input: ReadInput): ReadResult {
         base: baseOf(view.nf.formats[id]),
         ...clone(view.nf.formats[id])
       };
-  return { ok: true, outlineHash: state.outlineHash, nodes, formats, missing };
+  return { ok: true, nodes, formats, missing };
 }
 
 export function findVerb(
@@ -281,11 +274,9 @@ export function findVerb(
   const limit = input.limit ?? FIND_DEFAULT_LIMIT;
   return {
     ok: true,
-    outlineHash: state.outlineHash,
     hits: hits.slice(0, limit),
     truncated: hits.length > limit,
-    total: hits.length,
-    shape: matchedShape(state.view, state.pack, input)
+    total: hits.length
   };
 }
 
@@ -346,6 +337,36 @@ const snippet = (pack: Pack, node: NfNode | undefined): string => {
   const t = text.replace(/\s+/g, ' ').trim();
   return ` ("${t.length > 60 ? `${t.slice(0, 60)}...` : t}")`;
 };
+
+/** A node named by its own text, or the text inside it (a row by its cells), else by kind and id */
+function labelOf(pack: Pack, node: NfNode): string {
+  const texts: string[] = [];
+  walk(node, pack.tree, ({ node: n }) => {
+    const text = pack.text(n);
+    if (text) texts.push(text);
+  });
+  const t = texts.join(' | ').replace(/\s+/g, ' ').trim();
+  if (!t) return `${node.kind} ${node.id}`;
+  return `"${t.length > 40 ? `${t.slice(0, 40)}...` : t}"`;
+}
+
+/** Where an inserted node landed, named by the siblings now on either side of it */
+function landing(view: DocumentView, pack: Pack, id: string): string {
+  const at = view.placement(id);
+  if (!at?.parent || at.key === null) return '';
+  const siblings = (listAt(at.parent, at.key) ?? []).filter(isPlainObject);
+  const i = siblings.findIndex((n) => n.id === id);
+  const before = siblings[i - 1] as NfNode | undefined;
+  const after = siblings[i + 1] as NfNode | undefined;
+  if (before && after)
+    return `, now after ${labelOf(pack, before)} and before ${labelOf(
+      pack,
+      after
+    )}`;
+  if (before) return `, now last, after ${labelOf(pack, before)}`;
+  if (after) return `, now first, before ${labelOf(pack, after)}`;
+  return '';
+}
 
 const describeProps = (props: Record<string, unknown>) =>
   Object.entries(props)
@@ -445,14 +466,13 @@ export function prepareWrite(
   const { pack, view, ids } = state;
   const runner = new CheckRunner();
   const warnings: Warning[] = [];
-  runner.run('envelope', () => misplacedHashes(view, pack, write));
 
   // Section 6.2: read-only keys on written nodes are stripped with a warning.
   const strippedKeys = new Set<string>();
   const residueKeys = Object.keys(pack.residueKeys ?? {});
   // A stub written back (`{id, kind}` and its hashes, as `read` with stubs returns children) stands
   // for that node as read, its whole subtree: in place it keeps the node, elsewhere it copies it.
-  const STUB_KEYS = new Set(['id', 'kind', 'base', 'shape']);
+  const STUB_KEYS = new Set(['id', 'kind', 'base']);
   const expandStubs = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(expandStubs);
     if (!isPlainObject(value)) return value;
@@ -597,12 +617,8 @@ export function prepareWrite(
   if (runner.failed) return refused();
 
   // Read before write: every carried hash against the live document.
-  const conflict = checkBases(
-    view,
-    pack,
-    { ...write, changes },
-    state.outlineHash,
-    (id) => ids.isUncertain(id)
+  const conflict = checkBases(view, pack, { ...write, changes }, (id) =>
+    ids.isUncertain(id)
   );
   runner.record('base-hashes', !conflict);
   if (conflict) {
@@ -650,8 +666,7 @@ export function prepareWrite(
 
   const written = new WeakSet<object>();
   const applyProblems: RefusalProblem[] = [];
-  const bulkHits = new Map<number, string[]>();
-  const factsFor: Array<() => Fact> = [];
+  const factsFor: Array<(after: DocumentView) => Fact> = [];
   // An id written twice (a stub copied into a new place, a kept node beside its copy) names the node
   // the document had: a later change on that id acts on the original, never on a written copy.
   const indexWorking = () => {
@@ -819,13 +834,13 @@ export function prepareWrite(
         written.add(node);
         reindex();
         const where = change.kind === 'insert_after' ? 'after' : 'before';
-        factsFor.push(() => ({
+        factsFor.push((landed) => ({
           kind: 'inserted',
           ids: [String(node.id)],
           summary: `1 ${node.kind} inserted ${where} ${change.anchor}${snippet(
             pack,
             node as NfNode
-          )}`
+          )}${landing(landed, pack, String(node.id))}`
         }));
         return;
       }
@@ -923,10 +938,9 @@ export function prepareWrite(
           return;
         }
         let targets: string[];
-        if ('find' in t) {
+        if ('find' in t)
           targets = matchQuery(view, pack, bulkQuery(t.find)).map((h) => h.id);
-          bulkHits.set(i, targets);
-        } else if ('match' in t) targets = [t.id];
+        else if ('match' in t) targets = [t.id];
         else targets = t.ids;
         const nodes: NfNode[] = [];
         for (const id of targets) {
@@ -1023,9 +1037,7 @@ export function prepareWrite(
   );
   Object.assign(mapping, minted.mapping);
 
-  // Two diffs (review findings 3, 4, 6): what the write itself changed (`ofWrite`, before the
-  // finalizers) is checked against the declared scope exactly as written, with no finalizer cover;
-  // what the finalizers then changed (`ofFinalizers`) is the engine's, never charged to scope.
+  // What the write itself changed, kept apart from what the finalizers changed after it
   const afterWrite = makeView(clone(working), pack);
   const ofWrite = diffTrees(view, afterWrite, pack);
   const reported: Array<{ name: string; ids: Set<string> }> = [];
@@ -1078,16 +1090,6 @@ export function prepareWrite(
       intendedResidue[copy] = clone(state.residue[original]);
 
   const diff = diffTrees(view, after, pack);
-  runner.run('scope', () =>
-    scopeProblems({
-      before: view,
-      after: afterWrite,
-      pack,
-      diff: ofWrite,
-      write,
-      bulkHits
-    })
-  );
   runInvariants(runner, pack, {
     before: view,
     after,
@@ -1098,7 +1100,7 @@ export function prepareWrite(
   });
   if (runner.failed) return refused();
 
-  const facts = [...factsFor.map((f) => f()), ...finalizerFacts];
+  const facts = [...factsFor.map((f) => f(after)), ...finalizerFacts];
   return {
     outcome: 'verified',
     intended: working,
@@ -1147,12 +1149,4 @@ function attributeFinalizerScope(
   return unreported.length
     ? [...scope, { name: 'unreported', ids: unreported }]
     : scope;
-}
-
-/** Count of nodes referencing a format, for callers composing scope acknowledgements. */
-export function formatReferrers(
-  state: DocumentState,
-  formatId: string
-): number {
-  return referrersOf(state.view, state.pack, formatId).length;
 }

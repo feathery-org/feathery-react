@@ -981,18 +981,17 @@ describe('liveDocument', () => {
     const d = doc.descriptor();
     expect(d).toEqual(
       expect.objectContaining({
-        protocolVersion: 2,
+        protocolVersion: 3,
         editorId: 'ed-1',
         target: { type: 'envelope', id: 'env-1' },
         readOnly: false
       })
     );
-    expect(typeof d?.outlineHash).toBe('string');
     const out = doc.write({
       turnId: 'turn-1',
       editorId: 'ed-1',
       target: { type: 'envelope', id: 'env-1' },
-      input: { intent: 'Nothing.', scope: { ids: [] }, changes: [] }
+      input: { intent: 'Nothing.', changes: [] }
     });
     expect(out.status).toBe('ok');
     expect(s.activeTurn).toBe('turn-1');

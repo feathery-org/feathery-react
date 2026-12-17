@@ -64,7 +64,6 @@ describe('console diagnostics', () => {
     const n3 = node('n3');
     call('write', {
       intent: 'Rename.',
-      scope: { ids: ['n3'] },
       changes: [
         {
           kind: 'replace',
@@ -93,7 +92,6 @@ describe('console diagnostics', () => {
     const { call } = mount();
     call('write', {
       intent: 'Rename.',
-      scope: { ids: ['n3'] },
       changes: [
         {
           kind: 'replace',
@@ -118,17 +116,14 @@ describe('console diagnostics', () => {
   });
 
   it('a failed proof warns with the proof outcome and how the rollback went, detail truncated', () => {
-    const { host, call, node } = mount();
-    const n2 = node('n2');
+    const { host, call } = mount();
     host.corruptNextSeam = true;
     call('write', {
       intent: 'Add a line.',
-      scope: { ids: [] },
       changes: [
         {
           kind: 'insert_after',
           anchor: 'n4',
-          container: n2.shape,
           node: { text: 'Cyber' }
         }
       ]
@@ -169,7 +164,6 @@ describe('console diagnostics', () => {
     const { call } = mount();
     call('write', {
       intent: 'Rename.',
-      scope: { ids: ['n3'] },
       changes: [
         {
           kind: 'replace',
