@@ -215,6 +215,22 @@ describe('relation links through the hub table source', () => {
     expect(writes()[1]).not.toHaveProperty('relations');
   });
 
+  it('keeps known relation defaults after a failed same-hub schema refresh', async () => {
+    const { hook, writes, getHubSchemas } = await mountSource({
+      hidden_hub_fields: ['hf2'],
+      row_defaults: [{ hub_field_id: 'hf2', source: 'static', value: 'h1' }]
+    });
+    getHubSchemas.mockRejectedValueOnce(new Error('Unavailable'));
+    act(() => hook.result.current.refetch());
+    await waitFor(() => expect(hook.result.current.loading).toBe(false));
+    act(() => hook.result.current.handleInsertRow(0));
+    act(() => hook.result.current.handleCellsEdit([name]));
+    await waitFor(() => expect(hook.result.current.saving).toBe(false));
+    expect(writes()).toMatchObject([
+      { operation: 'create', relations: { household: ['h1'] } }
+    ]);
+  });
+
   it('does not treat a cached schema as proof of deletion after a failed refresh', async () => {
     const { hook, writes, getHubSchemas } = await mountSource({
       row_defaults: [{ hub_field_id: 'gone', source: 'static', value: 'x' }]

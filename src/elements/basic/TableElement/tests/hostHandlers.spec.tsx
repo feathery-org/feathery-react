@@ -1523,6 +1523,53 @@ describe('a hub spreadsheet table', () => {
     }
   );
 
+  it('explains that a locked link needs a single-value source when the field holds a list', async () => {
+    Object.assign(fieldValues, { household_pick: ['h1', 'h2'] });
+    const hub = await renderDefaultRelation(
+      'readonly_hub_fields',
+      'multiselect'
+    );
+    act(() => handlers().addRow());
+    act(() => {
+      handlers().editCells([{ rowIndex: 2, fieldKey: 'name', value: 'Cara' }]);
+    });
+    expect(handlers().getIssues(2)).toMatchObject([
+      { message: expect.stringMatching(/single.value.*field/i) }
+    ]);
+    expect(await hostSave()).toMatchObject({ ok: false, reason: 'blocked' });
+    expect(hubWrites(hub)).toHaveLength(0);
+  });
+
+  it('names the field that supplied the winning locked default', async () => {
+    Object.assign(fieldValues, { name_key: 'h1', household_pick: 'h9' });
+    noteHostWrittenValues(FORM, ['h9']);
+    internalState[FORM].fields = {
+      household_pick: new Field('household_pick', FORM)
+    };
+    internalState[FORM].steps = {
+      start: {
+        servar_fields: [
+          { servar: { key: 'household_pick', name: 'Choose family' } }
+        ]
+      }
+    };
+    await renderRelationTable({
+      readonly_hub_fields: ['hf3'],
+      row_defaults: [
+        { hub_field_id: 'hf3', source: 'field', field_key: 'name_key' },
+        { hub_field_id: 'hf3', source: 'field', field_key: 'household_pick' },
+        { hub_field_id: 'hf3', source: 'field', field_key: 'age_key' }
+      ]
+    });
+    act(() => handlers().addRow());
+    act(() => {
+      handlers().editCells([{ rowIndex: 1, fieldKey: 'name', value: 'Cara' }]);
+    });
+    expect(handlers().getIssues(1)).toMatchObject([
+      { message: expect.stringContaining('Choose family') }
+    ]);
+  });
+
   it('directs the person to a table and accepts the same host-written default on a replacement row once shown', async () => {
     Object.assign(fieldValues, { household_pick: 'h9' });
     noteHostWrittenValues(FORM, ['h9']);
@@ -1721,6 +1768,59 @@ describe('a hub spreadsheet table', () => {
       expect(await hostSave()).toMatchObject({
         rowErrors: [{ rowIndex: 0, message: expect.any(String) }]
       });
+    }
+  );
+
+  it('can create an unverified row when an optional inverse default is blank', async () => {
+    const schema = await relationSchemas();
+    Object.assign(schema.hubs[0].fields[2], { relation_inverse: 'people' });
+    const hub = jest.fn(async ({ operation }: { operation: string }) =>
+      operation === 'create'
+        ? { id: 'entry3', data: { name: 'Cara' } }
+        : dataHubAction({ operation })
+    );
+    await renderHubTable(
+      {
+        hub_verification: 'all',
+        row_defaults: [
+          { hub_field_id: 'hf3', source: 'field', field_key: 'household_pick' }
+        ]
+      },
+      { dataHubAction: hub, getHubSchemas: async () => schema }
+    );
+    act(() => handlers().addRow());
+    act(() => {
+      handlers().editCells([{ rowIndex: 2, fieldKey: 'name', value: 'Cara' }]);
+    });
+    expect(await hostSave()).toMatchObject({ ok: true, rowErrors: [] });
+    expect(hubWrites(hub)[0][0]).not.toHaveProperty('relations');
+  });
+
+  it.each(['unverified', 'all'])(
+    'blocks an inverse default before creating an unverified row (verification %s)',
+    async (verification) => {
+      const schema = await relationSchemas();
+      Object.assign(schema.hubs[0].fields[2], { relation_inverse: 'people' });
+      const hub = jest.fn(dataHubAction);
+      await renderHubTable(
+        {
+          hub_verification: verification,
+          hidden_hub_fields: ['hf3'],
+          row_defaults: [{ hub_field_id: 'hf3', source: 'static', value: 'h2' }]
+        },
+        { dataHubAction: hub, getHubSchemas: async () => schema }
+      );
+      act(() => handlers().addRow());
+      act(() => {
+        handlers().editCells([
+          { rowIndex: 2, fieldKey: 'name', value: 'Cara' }
+        ]);
+      });
+      expect(handlers().getIssues(2)).toMatchObject([
+        { message: expect.stringMatching(/unverified/i) }
+      ]);
+      expect(await hostSave()).toMatchObject({ ok: false, reason: 'blocked' });
+      expect(hubWrites(hub)).toHaveLength(0);
     }
   );
 

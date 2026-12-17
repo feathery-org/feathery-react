@@ -53,24 +53,27 @@ describe('hubRowDefaults', () => {
   test('static entries copy their value; field entries copy the live field value', () => {
     expect(
       hubRowDefaults([staticOwner, fieldAccount], null, { account_id: 'a1' })
+        .data
     ).toEqual({ owner: 'acme', account: 'a1' });
   });
 
   test('an empty or missing form field leaves its column alone', () => {
-    expect(hubRowDefaults([fieldAccount], null, { account_id: '' })).toEqual(
-      {}
-    );
-    expect(hubRowDefaults([fieldAccount], null, {})).toEqual({});
+    expect(
+      hubRowDefaults([fieldAccount], null, { account_id: '' }).data
+    ).toEqual({});
+    expect(hubRowDefaults([fieldAccount], null, {}).data).toEqual({});
     // Not yet hydrated (field deleted server-side): nothing to read.
     expect(
       hubRowDefaults([{ ...fieldAccount, field_key: undefined }], null, {
         account_id: 'a1'
-      })
+      }).data
     ).toEqual({});
   });
 
   test('a static value may be empty', () => {
-    expect(hubRowDefaults([{ ...staticOwner, value: '' }], null, {})).toEqual({
+    expect(
+      hubRowDefaults([{ ...staticOwner, value: '' }], null, {}).data
+    ).toEqual({
       owner: ''
     });
   });
@@ -78,24 +81,28 @@ describe('hubRowDefaults', () => {
   test('only scalar field values are copied', () => {
     [['a1', 'a2'], [], [''], {}, { a: 1 }, [Promise.resolve()]].forEach(
       (account_id) =>
-        expect(hubRowDefaults([fieldAccount], null, { account_id })).toEqual({})
+        expect(
+          hubRowDefaults([fieldAccount], null, { account_id }).data
+        ).toEqual({})
     );
-    expect(hubRowDefaults([fieldAccount], null, { account_id: 0 })).toEqual({
+    expect(
+      hubRowDefaults([fieldAccount], null, { account_id: 0 }).data
+    ).toEqual({
       account: 0
     });
-    expect(hubRowDefaults([fieldAccount], null, { account_id: false })).toEqual(
-      { account: false }
-    );
+    expect(
+      hubRowDefaults([fieldAccount], null, { account_id: false }).data
+    ).toEqual({ account: false });
   });
 
   test('uses the live schema key: a renamed column keeps filling, a deleted one stops', () => {
     const renamed = [{ id: 'hf3', key: 'holder' }] as any;
-    expect(hubRowDefaults([staticOwner], renamed, {})).toEqual({
+    expect(hubRowDefaults([staticOwner], renamed, {}).data).toEqual({
       holder: 'acme'
     });
     const without = [{ id: 'other', key: 'other' }] as any;
-    expect(hubRowDefaults([staticOwner], without, {})).toEqual({});
-    expect(hubRowDefaults(undefined, null, {})).toEqual({});
+    expect(hubRowDefaults([staticOwner], without, {}).data).toEqual({});
+    expect(hubRowDefaults(undefined, null, {}).data).toEqual({});
   });
 });
 

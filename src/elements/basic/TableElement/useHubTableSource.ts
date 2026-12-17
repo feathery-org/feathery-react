@@ -1590,24 +1590,28 @@ export function useHubTableSource({
         if (!entry.hub_field_id) return false;
         if (
           !schemaFields ||
-          schema?.loadSeq !== loadSeq.current ||
+          !schema ||
           schema.hubId !== hubId ||
           schema.fields !== schemaFields ||
           lastLoadedHubRef.current !== hubRef
         )
           return true;
-        // The matching hub returns all columns, so an absent id was deleted.
+        // Cached fields still identify their types after a failed refresh.
+        // Only a fresh schema can confirm that a missing column was deleted.
         const field = schemaFields.find(
           (item) => item.id === entry.hub_field_id
         );
-        return field !== undefined && !(field.key && field.type);
+        if (!field) return schema.loadSeq !== loadSeq.current;
+        return !(field.key && field.type);
       });
       let defaultError = unclassified
         ? 'The Data Hub schema could not resolve the row defaults. Refresh and add this row again.'
         : undefined;
-      const defaults = unclassified
-        ? {}
-        : hubRowDefaults(rowDefaults, schemaFields, fieldValues);
+      const { data: defaults, sources } = hubRowDefaults(
+        unclassified ? undefined : rowDefaults,
+        schemaFields,
+        fieldValues
+      );
       // Seed the provisional row's links, never a cell edit. This also works
       // for hidden and read-only columns without granting permission to edit.
       const relations: Record<string, RelationCell> = Object.create(null);
@@ -1615,9 +1619,8 @@ export function useHubTableSource({
         if (field.type !== HUB_RELATION_TYPE) continue;
         const id: unknown = defaults[field.key];
         const target = field.relation_target_hub;
-        const fromField = rowDefaults?.find(
-          (entry) => entry.hub_field_id === field.id && entry.source === 'field'
-        );
+        const source = sources.get(field.key);
+        const fromField = source?.source === 'field' ? source : undefined;
         const unshown =
           fromField &&
           formId &&
@@ -1647,6 +1650,11 @@ export function useHubTableSource({
                 'Ask the form owner to configure the required linked record default, then discard this row and add it again.';
             }
           }
+          continue;
+        }
+        if (field.relation_inverse && verification !== 'verified') {
+          defaultError ??=
+            'An unverified row cannot receive an inverse link. Ask the form owner to remove this linked record default, then discard this row and add it again.';
           continue;
         }
         const label = formId ? shownLabel(formId, target, id) : null;
@@ -1905,6 +1913,10 @@ function lockedLinkError(
     selector && !selector.isHiddenField && selector.onThisForm
       ? selector.displayText?.trim()
       : undefined;
+  if (Array.isArray(fieldValues[source.field_key])) {
+    const field = label ? ` "${label}"` : '';
+    return `The linked record default cannot use a list from the field${field}. Ask the form owner to use a single-value field, then discard this row and add it again.`;
+  }
   if (unshown) {
     const field = label ? ` for "${label}"` : '';
     return `Robin supplied a record${field} that was not shown on the form. Select it from a table on this form, then discard this row and add it again. If no table lists it, ask the form owner for help.`;

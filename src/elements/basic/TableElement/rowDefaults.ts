@@ -47,8 +47,9 @@ export function hubRowDefaults(
   rowDefaults: TableRowDefault[] | undefined,
   schemaFields: HubFieldSchema[] | null,
   values: Record<string, any>
-): Record<string, any> {
-  const data: Record<string, any> = {};
+) {
+  const data: Record<string, unknown> = Object.create(null);
+  const sources = new Map<string, TableRowDefault>();
   rowDefaults?.forEach((entry) => {
     if (!entry.hub_field_id) return;
     // The live schema key once loaded (a renamed column keeps filling, a
@@ -58,7 +59,11 @@ export function hubRowDefaults(
       : entry.hub_field_key;
     if (!hubFieldKey) return;
     const value = resolveRowDefaultValue(entry, values);
+    // Keep the source of the winning value. If none resolved, use the last
+    // configured source to explain a missing locked link.
+    if (value === undefined && hubFieldKey in data) return;
+    sources.set(hubFieldKey, entry);
     if (value !== undefined) data[hubFieldKey] = value;
   });
-  return data;
+  return { data, sources };
 }
