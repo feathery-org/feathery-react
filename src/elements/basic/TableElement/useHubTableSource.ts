@@ -1888,11 +1888,12 @@ function lockedLinkError(
     selector && !selector.isHiddenField && selector.onThisForm
       ? selector.displayText?.trim()
       : undefined;
+  if (unshown) {
+    const field = label ? ` for "${label}"` : '';
+    return `Robin supplied a record${field} that was not shown on the form. Select it from a table on this form, then discard this row and add it again. If no table lists it, ask the form owner for help.`;
+  }
   const selection = label ? `in "${label}"` : 'on the form';
-  const reason = unshown
-    ? 'Robin supplied a record that was not shown on the form. '
-    : '';
-  return `${reason}Select a linked record ${selection}, then discard this row and add it again.`;
+  return `Select a linked record ${selection}, then discard this row and add it again.`;
 }
 
 // Both create paths retry the entire provisional row, including locked defaults.

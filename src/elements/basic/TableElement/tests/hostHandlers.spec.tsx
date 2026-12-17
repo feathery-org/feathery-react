@@ -1523,6 +1523,38 @@ describe('a hub spreadsheet table', () => {
     }
   );
 
+  it('directs the person to a table and accepts the same host-written default on a replacement row once shown', async () => {
+    Object.assign(fieldValues, { household_pick: 'h9' });
+    noteHostWrittenValues(FORM, ['h9']);
+    publishShownRecords(FORM, 'advisors-table', 'hub-advisors', [
+      { id: 'h9', label: 'Advisor' }
+    ]);
+    const hub = await renderDefaultRelation();
+    const addRow = () => {
+      let rowIndex = -1;
+      act(() => {
+        rowIndex = handlers().addRow();
+      });
+      act(() => {
+        handlers().editCells([{ rowIndex, fieldKey: 'name', value: 'Cara' }]);
+      });
+      return rowIndex;
+    };
+
+    const blockedRow = addRow();
+    expect(handlers().getIssues(blockedRow)[0].message).toMatch(/\btable\b/i);
+    publishShownRecords(FORM, 'households-table', 'hub-households', [
+      { id: 'h9', label: 'Nine' }
+    ]);
+    expect(await hostSave()).toMatchObject({ ok: false, reason: 'blocked' });
+    act(() => handlers().deleteRow(blockedRow));
+    addRow();
+    expect(await hostSave()).toMatchObject({ ok: true, rowErrors: [] });
+    expect(hubWrites(hub).map(([options]) => options)).toMatchObject([
+      { operation: 'create', relations: { household: ['h9'] } }
+    ]);
+  });
+
   it('names the visible selector and clears the block when the row is replaced', async () => {
     internalState[FORM].fields = {
       household_pick: new Field('household_pick', FORM)
