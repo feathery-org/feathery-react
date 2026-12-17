@@ -53,15 +53,55 @@ describe('hubFilterWhere', () => {
     ]);
   });
 
-  test('uses the live schema key for the hub column: a rename keeps filtering, a deleted column stops', () => {
-    const schema = [{ id: 'hf1', key: 'customer' }] as any;
-    expect(hubFilterWhere([equalsFilter], schema, { account_id: 'x' })).toEqual(
-      [{ fieldId: 'customer', value: 'x' }]
+  // Mirror test_form_scope.py without requiring a backend checkout.
+  test.each<
+    [string, HubFilter['operator'], unknown, Record<string, unknown>[]]
+  >([
+    [
+      'array blanks',
+      'in',
+      ['NORDEN', '', null],
+      [{ operator: 'in', value: ['NORDEN'] }]
+    ],
+    [
+      'comma string',
+      'in',
+      'NORDEN, MISSING,,',
+      [{ operator: 'in', value: ['NORDEN', 'MISSING'] }]
+    ],
+    [
+      'zero and false',
+      'in',
+      [0, false, ''],
+      [{ operator: 'in', value: [0, false] }]
+    ],
+    ['missing value', 'equals', undefined, []],
+    ['empty input', 'equals', '', []],
+    ['valueless empty', 'is_empty', undefined, [{ operator: 'is_empty' }]],
+    ['valueless filled', 'is_filled', undefined, [{ operator: 'is_filled' }]],
+    ['deleted column', 'equals', 'NORDEN', []],
+    ['renamed key', 'equals', 'NORDEN', [{ value: 'NORDEN' }]]
+  ])('matches Robin conditions for %s', (name, operator, value, expected) => {
+    const column = {
+      id: 'hf1',
+      key: 'transition',
+      type: 'text',
+      required: false,
+      unique: false
+    };
+    const schema =
+      name === 'deleted column'
+        ? [{ ...column, id: 'other', key: 'other' }]
+        : [column];
+    const filter = {
+      ...equalsFilter,
+      operator,
+      hub_field_key: name === 'renamed key' ? 'old_transition' : 'transition'
+    };
+    const inputs = value === undefined ? {} : { account_id: value };
+    expect(hubFilterWhere([filter], schema, inputs)).toEqual(
+      expected.map((condition) => ({ fieldId: 'transition', ...condition }))
     );
-    const without = [{ id: 'other', key: 'other' }] as any;
-    expect(
-      hubFilterWhere([equalsFilter], without, { account_id: 'x' })
-    ).toEqual([]);
   });
 
   test('an empty field drops its filter, so the table shows all rows', () => {
@@ -115,6 +155,8 @@ describe('hubFilterWhere', () => {
   });
 
   test('hubFilterList reads lists as-is and single values as comma-separated', () => {
+    expect(hubFilterList(['NORDEN', '', null])).toEqual(['NORDEN']);
+    expect(hubFilterList([0, false, ''])).toEqual([0, false]);
     expect(hubFilterList(['a', '', null, 'b'])).toEqual(['a', 'b']);
     expect(hubFilterList('a,b , c')).toEqual(['a', 'b', 'c']);
     expect(hubFilterList(7)).toEqual([7]);

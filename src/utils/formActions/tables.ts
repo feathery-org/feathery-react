@@ -796,7 +796,10 @@ export type GetHubTableScopesResult =
     }
   | TableActionFailure;
 
-// The hub tables the person can see right now, each with the field values its filters read
+// Report mounted, visible hub tables on this step and the inputs that select
+// their rows and dynamic hubs. These browser values scope Robin's answers.
+// The server checks the published configuration and enforces member grants
+// when row access is enabled.
 export function getHubTableScopes(formUuid: string): GetHubTableScopesResult {
   const state = internalState[formUuid];
   if (!state?.currentStep) {

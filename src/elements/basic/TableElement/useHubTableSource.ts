@@ -1992,7 +1992,7 @@ export function hubFilterFieldValues(
 
 /**
  * The `where` conditions (ANDed by the Hub) a table's row filters resolve to.
- * A filter whose form field is empty or gone is left off, so it matches all rows.
+ * An empty or missing form field drops only its own filter.
  */
 export function hubFilterWhere(
   filters: HubFilter[] | undefined,
