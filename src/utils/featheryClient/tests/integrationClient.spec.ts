@@ -184,6 +184,20 @@ describe('IntegrationClient account connect', () => {
       );
     }
   );
+
+  it.each([
+    'This connection was set up by another user. Only they can change it.',
+    undefined
+  ])('shows why a locked connection cannot change (%s)', async (message) => {
+    const client = new FeatheryClient('form-key') as any;
+    client._fetch = jest.fn().mockResolvedValue({
+      status: 403,
+      json: async () => [{ message, code: 'connection_locked' }]
+    });
+    await expect(
+      client.startAccountConnect('docusign', 'https://forms.test')
+    ).rejects.toThrow('This connection was set up by another user.');
+  });
 });
 
 describe('IntegrationClient panel_draft forwarding for workflow document overrides', () => {

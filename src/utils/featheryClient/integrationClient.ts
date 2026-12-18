@@ -478,6 +478,22 @@ export default class IntegrationClient {
       false
     );
     if (!response) throw new Error('Unable to start authorization.');
+    if (response.status === 403) {
+      // A connection locked to the user who made it: signing in won't help
+      let denied: any = null;
+      try {
+        denied = await response.json();
+      } catch {
+        // Not a coded error; fall through to the sign-in prompt
+      }
+      if (Array.isArray(denied) && denied[0]?.code === 'connection_locked') {
+        // Never empty: the modal reads an empty error as a successful connect
+        throw new Error(
+          denied[0].message ||
+            'This connection was set up by another user. Only they can change it.'
+        );
+      }
+    }
     if (response.status === 401 || response.status === 403) {
       throw new Error(
         `Please sign in to connect or manage your ${
