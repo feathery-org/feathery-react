@@ -438,15 +438,18 @@ describe('TableElement - Data Hub chosen by hidden field', () => {
     (fieldValues as any).which_hub = 'people';
     rerender(table());
     await screen.findByText('Read failed');
+    // The effect that publishes the table handlers can run after the error renders.
+    await waitFor(() =>
+      expect(
+        internalState.dynamicHub.tables?.get('table1')?.getLiveState()
+      ).toMatchObject({
+        canEditCells: false,
+        allowsRowClick: false
+      })
+    );
     fireEvent.click(screen.getByText('Acme'));
     fireEvent.click(screen.getByText('Acme').closest('tr')!);
     expect(onClick).not.toHaveBeenCalled();
-    expect(
-      internalState.dynamicHub.tables?.get('table1')?.getLiveState()
-    ).toMatchObject({
-      canEditCells: false,
-      allowsRowClick: false
-    });
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.queryByRole('button', { name: '+ Add Row' })).toBeNull();
     fireEvent.focus(window);
