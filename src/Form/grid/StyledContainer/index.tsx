@@ -139,7 +139,8 @@ export const StyledContainer = forwardRef<HTMLDivElement, StyledContainerProps>(
       breakpoint
     );
 
-    const url = replaceTextVariables(node.properties.iframe_url);
+    // Inside a repeating container, {{field}} resolves to this row's value
+    const url = replaceTextVariables(node.properties.iframe_url, node.repeat);
     const blockEditorIframe = editMode && !canEmbedInEditor(url);
     if (node.properties.iframe_url && !blockEditorIframe) {
       children.push(
@@ -177,7 +178,10 @@ export const StyledContainer = forwardRef<HTMLDivElement, StyledContainerProps>(
     }
 
     if (node.properties.custom_html) {
-      const html = replaceTextVariables(node.properties.custom_html);
+      const html = replaceTextVariables(
+        node.properties.custom_html,
+        node.repeat
+      );
       const baseStyles =
         children.length === 0 ? { height: '100%', width: '100%' } : {};
 
@@ -191,7 +195,11 @@ export const StyledContainer = forwardRef<HTMLDivElement, StyledContainerProps>(
               // Under a nonce, values are filled into the parsed template so
               // none of them can carry a script that gets the nonce
               getCspNonce()
-                ? () => createCustomHtmlFragment(node.properties.custom_html)
+                ? () =>
+                    createCustomHtmlFragment(
+                      node.properties.custom_html,
+                      node.repeat
+                    )
                 : undefined
             }
             css={baseStyles}
