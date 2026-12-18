@@ -17,7 +17,8 @@ const pkg = JSON.parse(readFileSync('./package.json', 'utf-8'));
 export default {
   input: {
     index: 'src/index.tsx',
-    'thumbnail-renderer': 'src/Form/ThumbnailRenderer.tsx'
+    'thumbnail-renderer': 'src/Form/ThumbnailRenderer.tsx',
+    'shared-code': 'src/Form/sharedCode.ts'
   },
   output: [
     {
