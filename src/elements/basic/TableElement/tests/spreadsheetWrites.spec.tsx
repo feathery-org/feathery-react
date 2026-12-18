@@ -652,11 +652,12 @@ describe('Data Hub relationship writes', () => {
   const setup = async (
     write: jest.Mock,
     many: boolean | null = true,
-    props: Record<string, unknown> = {},
+    options: Record<string, unknown> = {},
     entries: { id: string; data: { name: unknown }; verified?: boolean }[] = [
       { id: 'e', data: { name: 'Alice' } }
     ]
   ) => {
+    const { relation_inverse, unverified_enabled, ...props } = options;
     const fields = [
       { id: 'n', key: 'name', type: 'text' },
       {
@@ -665,6 +666,7 @@ describe('Data Hub relationship writes', () => {
         type: 'relation',
         relation_many: many,
         relation_target_hub: 'houses',
+        relation_inverse,
         required: !many
       }
     ];
@@ -686,7 +688,7 @@ describe('Data Hub relationship writes', () => {
             )
           : write(options),
       getHubSchemas: async () => ({
-        hubs: [{ id: 'hub', fields: [...fields] }]
+        hubs: [{ id: 'hub', unverified_enabled, fields: [...fields] }]
       }),
       searchHubRelationOptions: async () => ({
         results: [
@@ -1358,6 +1360,132 @@ describe('Data Hub relationship writes', () => {
       );
     }
   );
+
+  const duplicateName =
+    'Field `name` must be unique; value `Cara` already exists';
+
+  test.each([false, true])(
+    'a refused name keeps Jones pending for the corrected update (remove Smith while saving: %s)',
+    async (removeSmith) => {
+      const held = deferred();
+      const write = jest
+        .fn()
+        .mockReturnValueOnce(held.promise)
+        .mockResolvedValue({ updated: 1 });
+      await setup(write);
+      editName();
+      await pick('Jones');
+      fireEvent.click(save());
+      await waitFor(() =>
+        expect(write).toHaveBeenCalledWith({
+          operation: 'update',
+          hubId: 'hub',
+          where: [{ entryId: 'e' }],
+          data: { name: 'Cara' },
+          relations: { house: { add: ['x'], remove: [] } }
+        })
+      );
+      if (removeSmith) await pick('Smith');
+      await act(async () => {
+        held.reject(new Error(duplicateName));
+      });
+      expect(handlers().getIssues(0)).toMatchObject([
+        { fieldKey: 'name', message: duplicateName }
+      ]);
+      expect(cell()).toHaveTextContent(
+        removeSmith ? 'Brown, Jones, +1 more' : 'Smith, Brown, Jones, +1 more'
+      );
+      expect(screen.getByRole('status')).toHaveTextContent('1 unsaved change');
+      editName(0, 'Dana');
+      fireEvent.click(save());
+      await waitFor(() =>
+        expect(write).toHaveBeenLastCalledWith({
+          operation: 'update',
+          hubId: 'hub',
+          where: [{ entryId: 'e' }],
+          data: { name: 'Dana' },
+          relations: {
+            house: { add: ['x'], remove: removeSmith ? ['h1'] : [] }
+          }
+        })
+      );
+    }
+  );
+
+  test('a refused name rolls back an inverse link if the row was marked unvalidated while saving', async () => {
+    const held = deferred();
+    const write = jest
+      .fn()
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValueOnce({ unverified_count: 1 })
+      .mockResolvedValue({ updated: 1 });
+    await setup(write, true, {
+      relation_inverse: 'other',
+      unverified_enabled: true,
+      hub_allow_unverify: true,
+      hub_verification: 'all'
+    });
+    editName();
+    await pick('Jones');
+    fireEvent.click(save());
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { name: 'Cara' },
+          relations: { house: { add: ['x'], remove: [] } }
+        })
+      )
+    );
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Select row 1' }));
+    fireEvent.click(
+      screen.getByRole('menuitem', { name: 'Mark as unvalidated (row 1)' })
+    );
+    expect(cell()).toHaveAttribute('aria-readonly', 'true');
+    await act(async () => {
+      held.reject(new Error(duplicateName));
+    });
+    expect(handlers().getLiveState().pending?.edits).toBe(0);
+    expect(house()).toEqual(listed);
+    expect(cell()).toHaveStyle({ backgroundColor: '#fef3f2' });
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '1 rejected relationship change'
+    );
+    editName(0, 'Dana');
+    fireEvent.click(save());
+    await waitFor(() =>
+      expect(write).toHaveBeenLastCalledWith({
+        operation: 'update',
+        hubId: 'hub',
+        where: [{ entryId: 'e' }],
+        verification: 'unverified',
+        data: { name: 'Dana' }
+      })
+    );
+    expect(handlers().getIssues(0)).toMatchObject([
+      {
+        fieldKey: 'house',
+        message:
+          'This link change was not saved because the row was marked as unvalidated.'
+      }
+    ]);
+  });
+
+  test('undoing a newer single pick restores the pending link after a name refusal', async () => {
+    const held = deferred();
+    const write = jest.fn().mockReturnValueOnce(held.promise);
+    await setup(write, false);
+    editName();
+    await pick('Jones');
+    fireEvent.click(save());
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    await pick('Brown');
+    await act(async () => {
+      held.reject(new Error(duplicateName));
+    });
+    expect(house()).toEqual({ items: [second], count: 1 });
+    undo();
+    expect(house()).toEqual({ items: [extra], count: 1 });
+  });
 
   test('staged and unverifying rows lock inverse edits, and a pending inverse edit blocks unverify', async () => {
     let finish!: () => void;

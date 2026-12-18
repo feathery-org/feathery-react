@@ -31,6 +31,7 @@ import type { HubRelationWrites } from '@feathery/client-utils';
 import type FeatheryClient from '../../../utils/featheryClient';
 import { cellDisplay } from './spreadsheet/model';
 import {
+  composeEdit,
   editedCell,
   emptyCell,
   emptyEdit,
@@ -1463,26 +1464,56 @@ export function useHubTableSource({
             relationInDraft,
             failure ? undefined : result?.relations
           );
+          const identity = constraintIdentity(constraint);
+          const errorKeys = message
+            ? writeErrorFields(
+                message,
+                relationWrites,
+                identity,
+                (key) => syntheticToHubKey[syntheticKey(tableId, key)] === key
+              ) ?? changedKeys
+            : [];
+          // A refused update rolls back both halves. Keep the half the
+          // server didn't flag, without overwriting newer edits.
+          const rolledBackUpdate =
+            failure && message && row.entryId && rowIndex >= 0;
+          const keepScalars =
+            rolledBackUpdate && errorKeys.every((key) => relationKeys.has(key));
+          const keepLinks =
+            rolledBackUpdate &&
+            errorKeys.every((key) => !relationKeys.has(key));
+          const rebased: CellWrite[] = [];
+          if (keepScalars) {
+            for (const key of scalarKeys) {
+              const fieldKey = syntheticKey(tableId, key);
+              if (
+                peek?.(rowIndex, fieldKey) === undefined &&
+                !inFlight.some((batch) => key in batch.data)
+              )
+                rebased.push({ rowIndex, fieldKey, value: data[key] });
+            }
+          }
+          const errors = { ...current.errors };
           // Later writes were composed on top of this submission. Replay
           // them in order against the actual response or the restored row.
-          const rebased: CellWrite[] = [];
           for (const field of fields) {
             if (!failure)
               memberships.current.delete(membershipKey(entryId, field));
             const fieldKey = syntheticKey(tableId, field);
             const many = relationColumns[fieldKey].many;
             const rejected = failure && row.entryId ? links[field] : undefined;
+            let retry = keepLinks ? links[field] : undefined;
+            // Unverifying during the request locks inverse links immediately.
+            const lockedRetry = retry && !relationEditable(rowIndex, fieldKey);
             let base = relations[field] ?? emptyCell;
-            if (!many && links[field])
+            // Undo a later pick to the submitted link if it's still pending.
+            if (!many && links[field] && (!retry || lockedRetry))
               settledPicks.current.set(links[field], base);
             inFlight.forEach((batch, index) => {
-              if (!batch.links[field]) return;
-              const edit = rebaseRelation(
-                base,
-                batch.links[field],
-                many,
-                rejected
-              );
+              const next = batch.links[field];
+              if (!next) return;
+              if (retry) retry = remainingLinks(retry, next, many);
+              const edit = rebaseRelation(base, next, many, rejected);
               const links = Object.assign(Object.create(null), batch.links);
               if (relationDiff(edit)) links[field] = edit;
               else delete links[field];
@@ -1491,43 +1522,33 @@ export function useHubTableSource({
             });
             const pending =
               rowIndex >= 0 ? peek?.(rowIndex, fieldKey) : undefined;
+            let value = retry && rebaseRelation(base, retry, many);
             if (isRelationEdit(pending)) {
-              rebased.push({
-                rowIndex,
-                fieldKey,
-                value: rebaseRelation(base, pending, many, rejected)
-              });
+              value =
+                value && many
+                  ? composeEdit(
+                      base,
+                      value,
+                      pending,
+                      many,
+                      new Set(pending.removed)
+                    )
+                  : rebaseRelation(base, pending, many, rejected);
+            }
+            if (!value) continue;
+            if (lockedRetry && relationDiff(value)) {
+              errors[field] = {
+                message:
+                  'This link change was not saved because the row was marked as unvalidated.',
+                rolledBack: true
+              };
+            } else {
+              rebased.push({ rowIndex, fieldKey, value });
             }
           }
-          const errors = { ...current.errors };
           if (message) {
-            const identity = constraintIdentity(constraint);
             const partnerId = partnerRecord(message)?.[1];
-            const keys =
-              writeErrorFields(
-                message,
-                relationWrites,
-                identity,
-                (key) => syntheticToHubKey[syntheticKey(tableId, key)] === key
-              ) ?? changedKeys;
-            // A refused link rolls back the entire update. Keep its scalar
-            // edits pending unless a newer edit already replaced them.
-            if (
-              failure &&
-              row.entryId &&
-              rowIndex >= 0 &&
-              keys.every((key) => key in relationWrites)
-            ) {
-              for (const key of scalarKeys) {
-                const fieldKey = syntheticKey(tableId, key);
-                if (
-                  peek?.(rowIndex, fieldKey) === undefined &&
-                  !inFlight.some((batch) => key in batch.data)
-                )
-                  rebased.push({ rowIndex, fieldKey, value: data[key] });
-              }
-            }
-            for (const key of keys) {
+            for (const key of errorKeys) {
               const fieldKey = syntheticKey(tableId, key);
               const rolledBack =
                 !!failure && !!row.entryId && key in relationWrites;
@@ -1606,6 +1627,7 @@ export function useHubTableSource({
       autoVerifyRow,
       hubVerified,
       relationColumns,
+      relationKeys,
       relationEditable,
       tableId,
       peek,
@@ -1989,6 +2011,21 @@ function creationLinks(
 const touchesLink = (edit: RelationEdit | undefined, id: string) =>
   !!edit &&
   (edit.added.some((item) => item.id === id) || edit.removed.includes(id));
+
+// A queued pick replaces a single link, but only supersedes the partners
+// it touches on a many-side column.
+function remainingLinks(
+  edit: RelationEdit,
+  next: RelationEdit,
+  many: boolean
+): RelationEdit | undefined {
+  if (!many) return;
+  return {
+    kind: 'relation',
+    added: edit.added.filter(({ id }) => !touchesLink(next, id)),
+    removed: edit.removed.filter((id) => !touchesLink(next, id))
+  };
+}
 
 const partnerRecord = (message: string) =>
   message.match(/Record (\S+) (already links|would be left without)/i);
