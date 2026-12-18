@@ -35,6 +35,7 @@ type Use2dArrayTableSourceReturn = {
   handleAddRow: () => void;
   handleInsertRow: (atIndex: number) => void;
   handleDeleteRow: (rowIndex: number) => void;
+  handleSaveEdits: (writes: CellWrite[], deletedRows: number[]) => void;
 };
 
 const NO_COLUMNS: Column[] = [];
@@ -101,6 +102,10 @@ export function use2dArrayTableSource({
   // original types and only the edited cell becomes a string.
   const commit = useCallback(
     (rows: any[][], persist: boolean) => {
+      // Set before the re-render, so a second write in the same tick (a
+      // Spreadsheet Save runs edits and deletes back to back) builds on this
+      // one instead of on the stale pre-write rows.
+      rowsRef.current = rows;
       const values = {
         [fieldKey]: wasStringRef.current ? JSON.stringify(rows) : rows
       };
@@ -123,12 +128,9 @@ export function use2dArrayTableSource({
     commitRef.current(normalizeRows(rowsRef.current), true);
   }, [needsNormalizing]);
 
-  // The whole array is rewritten on every write, so a batch costs no more
-  // than a single cell and a spreadsheet save lands as one commit.
-  const handleCellsEdit = useCallback(
-    (writes: CellWrite[]) => {
-      if (!writes.length) return;
-      const rows = rowsRef.current.map((row) => [...row]);
+  // Applies cell writes to a copy of the rows; returns whether any landed.
+  const applyWrites = useCallback(
+    (rows: any[][], writes: CellWrite[]): boolean => {
       let changed = false;
       writes.forEach(({ fieldKey: key, rowIndex, value }) => {
         const columnIndex = keyToIndex[key];
@@ -140,9 +142,39 @@ export function use2dArrayTableSource({
         target[columnIndex] = value;
         changed = true;
       });
+      return changed;
+    },
+    [keyToIndex]
+  );
+
+  // The whole array is rewritten on every write, so a batch costs no more
+  // than a single cell.
+  const handleCellsEdit = useCallback(
+    (writes: CellWrite[]) => {
+      if (!writes.length) return;
+      const rows = rowsRef.current.map((row) => [...row]);
+      if (applyWrites(rows, writes)) commit(rows, true);
+    },
+    [applyWrites, commit]
+  );
+
+  // A Spreadsheet Save: the cell edits, then the row deletions from the
+  // bottom up so each index still points at the row it was taken for, all
+  // landing as one write and one submit.
+  const handleSaveEdits = useCallback(
+    (writes: CellWrite[], deletedRows: number[]) => {
+      const rows = rowsRef.current.map((row) => [...row]);
+      let changed = applyWrites(rows, writes);
+      [...deletedRows]
+        .sort((a, b) => b - a)
+        .forEach((rowIndex) => {
+          if (rowIndex < 0 || rowIndex + 1 >= rows.length) return;
+          rows.splice(rowIndex + 1, 1);
+          changed = true;
+        });
       if (changed) commit(rows, true);
     },
-    [keyToIndex, commit]
+    [applyWrites, commit]
   );
 
   const handleCellEdit = useCallback(
@@ -188,6 +220,7 @@ export function use2dArrayTableSource({
     handleCellsEdit,
     handleAddRow,
     handleInsertRow,
-    handleDeleteRow
+    handleDeleteRow,
+    handleSaveEdits
   };
 }

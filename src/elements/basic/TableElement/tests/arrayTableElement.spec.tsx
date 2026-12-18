@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import TableElement from '../index';
 import { fieldValues } from '../../../../utils/init';
+import { _clearUnsavedWorkRegistry } from '../../../../utils/unsavedWork';
 
 const FIELD_KEY = 'table_data';
 
@@ -142,17 +143,9 @@ describe('TableElement - 2d_array source', () => {
   });
 
   it('edits the right underlying row when the table is sorted', () => {
-    (fieldValues as any)[FIELD_KEY] = [
-      ['Name'],
-      ['Alice'],
-      ['Bob'],
-      ['Carol']
-    ];
+    (fieldValues as any)[FIELD_KEY] = [['Name'], ['Alice'], ['Bob'], ['Carol']];
     const updateFieldValues = jest.fn();
-    renderTable(
-      { enable_editing: true, sort: true },
-      { updateFieldValues }
-    );
+    renderTable({ enable_editing: true, sort: true }, { updateFieldValues });
 
     // Sort descending so display order (Carol, Bob, Alice) no longer matches
     // the array order.
@@ -273,5 +266,136 @@ describe('TableElement - 2d_array source', () => {
     expect(screen.getByText('Column 1')).toBeInTheDocument();
     expect(screen.getByText('Column 3')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
+describe('TableElement - 2d_array source in Spreadsheet mode', () => {
+  // jsdom lays nothing out, so the virtualizers would see a 0x0 viewport and
+  // render no cells. Give every element a viewport big enough for the fixture.
+  const originalWidth = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    'offsetWidth'
+  );
+  const originalHeight = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    'offsetHeight'
+  );
+
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+      configurable: true,
+      get: () => 900
+    });
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get: () => 600
+    });
+    (fieldValues as any)[FIELD_KEY] = [
+      ['Name', 'Email'],
+      ['Alice', 'alice@test.com'],
+      ['Bob', 'bob@test.com'],
+      ['Carol', 'carol@test.com']
+    ];
+  });
+
+  afterEach(() => {
+    if (originalWidth) {
+      Object.defineProperty(
+        HTMLElement.prototype,
+        'offsetWidth',
+        originalWidth
+      );
+    }
+    if (originalHeight) {
+      Object.defineProperty(
+        HTMLElement.prototype,
+        'offsetHeight',
+        originalHeight
+      );
+    }
+    _clearUnsavedWorkRegistry();
+    Object.keys(fieldValues).forEach((key) => {
+      if (key === FIELD_KEY || key.startsWith('__array_')) {
+        delete (fieldValues as any)[key];
+      }
+    });
+    jest.clearAllMocks();
+  });
+
+  // Applies each write to the global field values, as the form does, so a
+  // later action reads what an earlier one wrote.
+  const renderSpreadsheet = () => {
+    const updateFieldValues = jest.fn((updates: Record<string, any>) =>
+      Object.assign(fieldValues, updates)
+    );
+    const submitCustom = jest.fn();
+    render(
+      <TableElement
+        element={{
+          ...makeElement({
+            display_mode: 'spreadsheet',
+            enable_editing: true,
+            add_delete_rows: true
+          }),
+          styles: {}
+        }}
+        responsiveStyles={responsiveStyles}
+        updateFieldValues={updateFieldValues}
+        submitCustom={submitCustom}
+        editMode={false}
+      />
+    );
+    return { updateFieldValues, submitCustom };
+  };
+
+  const cell = (text: string) =>
+    screen.getByText(text).closest('[role="gridcell"]')!;
+  const editCell = (from: string, to: string) => {
+    fireEvent.doubleClick(cell(from));
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: to } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+  };
+  const deleteRow = (row: number) => {
+    fireEvent.contextMenu(
+      screen.getByRole('button', { name: `Select row ${row}` })
+    );
+    fireEvent.click(
+      screen.getByRole('menuitem', { name: `Delete row ${row}` })
+    );
+  };
+  const save = () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+  it('keeps the saved cell edits when the same Save also deletes a row', () => {
+    const { submitCustom } = renderSpreadsheet();
+    editCell('Alice', 'Alicia');
+    deleteRow(2);
+    save();
+
+    const expected = [
+      ['Name', 'Email'],
+      ['Alicia', 'alice@test.com'],
+      ['Carol', 'carol@test.com']
+    ];
+    // One Save is one write of the whole array.
+    expect(submitCustom).toHaveBeenCalledTimes(1);
+    expect(submitCustom).toHaveBeenCalledWith({ [FIELD_KEY]: expected });
+    expect((fieldValues as any)[FIELD_KEY]).toEqual(expected);
+  });
+
+  it('removes every row deleted in one Save', () => {
+    const { submitCustom } = renderSpreadsheet();
+    deleteRow(3);
+    deleteRow(2);
+    save();
+
+    const expected = [
+      ['Name', 'Email'],
+      ['Alice', 'alice@test.com']
+    ];
+    expect(submitCustom).toHaveBeenCalledTimes(1);
+    expect(submitCustom).toHaveBeenCalledWith({ [FIELD_KEY]: expected });
+    expect((fieldValues as any)[FIELD_KEY]).toEqual(expected);
   });
 });

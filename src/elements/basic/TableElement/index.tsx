@@ -774,6 +774,14 @@ function TableElement({
     const { writes, deletedRows } = pendingEdits;
     if (!writes.length && !deletedRows.length) return;
     pendingEdits.clear();
+    if (is2dArray) {
+      // The whole array is one value, so edits and deletions go up together
+      // as a single write.
+      if (deletedRows.length) bumpRowIdentity();
+      arraySource.handleSaveEdits(writes, deletedRows);
+      setPendingAddRows(new Set());
+      return;
+    }
     // With rows added since the last save, the edits go up with every column
     // in full so those rows' default and blank cells are saved too. A row
     // deletion already submits every column.
@@ -788,7 +796,14 @@ function TableElement({
     // Nothing is provisional any more (a Hub row still without an entry is
     // tracked by the Hub source itself).
     setPendingAddRows(new Set());
-  }, [pendingEdits, handleCellsEdit, handleDeleteRow, bumpRowIdentity]);
+  }, [
+    pendingEdits,
+    handleCellsEdit,
+    handleDeleteRow,
+    bumpRowIdentity,
+    is2dArray,
+    arraySource.handleSaveEdits
+  ]);
 
   // Discarding also drops the undo history: its entries describe edits that
   // no longer exist, and undoing one would re-record the pre-edit value as a
