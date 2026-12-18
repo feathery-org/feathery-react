@@ -31,6 +31,8 @@ export interface HubSchema {
   fields: HubFieldSchema[];
   // Whether the hub stages unverified rows. Older backends omit it.
   unverified_enabled?: boolean;
+  // The field a record of this hub is named by. Older backends omit it.
+  label_field_id?: string | null;
 }
 
 // Minimal client surface the modal needs (FeatheryClient satisfies this).

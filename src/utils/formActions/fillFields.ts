@@ -19,6 +19,7 @@ import {
   validateFileTypes
 } from '../../elements/fields/FileUploadField/validation';
 import { clearFilePathMapEntry } from '../formHelperFunctions';
+import { noteHostWrittenValues } from '../shownHubRecords';
 import {
   awaitPendingInlineErrors,
   diffInlineErrorSnapshots,
@@ -679,6 +680,9 @@ export async function fillFields(
     const index = write.repeatIndex ?? null;
     const fieldForChange =
       index === null ? write.field : { ...write.field, repeat: index };
+    // The host chose this value, so a field holding it shows nothing about
+    // what the person saw. Noted before the write: one that throws may have landed.
+    noteHostWrittenValues(formUuid, [write.normalized]);
     try {
       if (write.files) clearFilePathMapEntry(write.key, index);
       const changed = handlers.changeValue(

@@ -42,13 +42,12 @@ import {
   deleteTableRow,
   focusTableCell,
   getTableIssues,
+  getHubTableScopes,
+  getTablePendingEdits,
   getTableRows,
+  saveTableEdits,
   setTableCells,
   SetTableCellsInput,
-  setTableRelationCells,
-  SetTableRelationCellsInput,
-  searchTableRelationOptions,
-  RelationQuery,
   setTableFindings,
   SetTableFindingsInput,
   TableRowTarget,
@@ -214,12 +213,6 @@ export const getFormContext = (formUuid: string) => {
     ) => getTableRows(formUuid, tableId, query),
     setTableCells: (tableId: string, cells: SetTableCellsInput[]) =>
       setTableCells(formUuid, tableId, cells),
-    setTableRelationCells: (
-      tableId: string,
-      cells: SetTableRelationCellsInput[]
-    ) => setTableRelationCells(formUuid, tableId, cells),
-    searchTableRelationOptions: (tableId: string, query: RelationQuery) =>
-      searchTableRelationOptions(formUuid, tableId, query),
     addTableRow: (tableId: string) => addTableRow(formUuid, tableId),
     deleteTableRow: (tableId: string, target: TableRowTarget) =>
       deleteTableRow(formUuid, tableId, target),
@@ -239,6 +232,13 @@ export const getFormContext = (formUuid: string) => {
       tableId: string,
       query: TableRowTarget & { scope: 'table' | 'row' }
     ) => getTableIssues(formUuid, tableId, query),
+    // Reads and saves what a spreadsheet table holds in its save bar
+    getTablePendingEdits: (tableId: string) =>
+      getTablePendingEdits(formUuid, tableId),
+    saveTableEdits: (tableId: string, expectedRevision: string) =>
+      saveTableEdits(formUuid, tableId, expectedRevision),
+    // The hub tables showing now, so a data hub read can be held to their rows
+    getHubTableScopes: () => getHubTableScopes(formUuid),
     isLastStep: () => {
       const step = formState.currentStep;
       return step.next_conditions.length === 0;

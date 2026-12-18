@@ -1,8 +1,3 @@
-import type {
-  RelationCell,
-  RelationOption,
-  RelationChange
-} from '../../elements/basic/TableElement/spreadsheet/relationEdits';
 import internalState from '../internalState';
 import { getPositionKey } from '../hideAndRepeats';
 import {
@@ -20,6 +15,10 @@ import {
   maskFieldValue,
   maskFieldValues
 } from '../sensitiveFieldValues';
+import type {
+  RelationChange,
+  RelationCell
+} from '../../elements/basic/TableElement/spreadsheet/relationEdits';
 
 export const TABLE_ROWS_READ_LIMIT = 50;
 
@@ -45,8 +44,10 @@ export type TableLiveState = {
   columns: Array<{
     name: string;
     fieldKey: string;
+    // The form's host cannot write this column.
     readOnly?: boolean;
-    relation?: { many: boolean };
+    // A relation column: the hub whose records it links, and whether it links many.
+    relation?: { hubId?: string; many: boolean };
   }>;
   rowCount: number;
   canEditCells: boolean;
@@ -96,30 +97,48 @@ export type TableRowRead = {
   rowIndex: number;
   entryId?: string | null;
   values: Record<string, unknown>;
+  // The records each relation column links, by fieldKey, as far as the Hub listed them.
   relations?: Record<string, RelationCell>;
   pending?: true;
 };
 
-export type TableCellWrite = {
-  rowIndex: number;
-  fieldKey: string;
-  value: TableCellValue;
-};
-
-export type TableRelationWrite =
-  | TableCellWrite
-  | { rowIndex: number; fieldKey: string; relation: RelationChange };
-export type RelationQuery = {
-  rowIndex?: number;
-  fieldKey: string;
-  search?: string;
-};
+type CellInput = { value: TableCellValue } | { relation: RelationChange };
+export type TableCellWrite = { rowIndex: number; fieldKey: string } & CellInput;
 
 export type TableCellOutcome =
   | { ok: true; value: unknown }
   | {
       ok: false;
-      reason: 'row_deleted' | 'unknown_column' | 'read_only' | 'invalid_value';
+      reason:
+        | 'row_deleted'
+        | 'unknown_column'
+        | 'read_only'
+        | 'not_shown'
+        | 'invalid_value';
+      message: string;
+    };
+
+// What a spreadsheet table holds in its save bar
+export type TablePendingEdits = {
+  tableLabel?: string;
+  revision: string;
+  edits: number;
+  deletions: number;
+  newRows: number;
+  // Errors on validated rows hold the table's own Save back
+  blocked: boolean;
+};
+
+export type TableSaveOutcome =
+  | {
+      ok: true;
+      saved: number;
+      created: Array<{ rowIndex: number; entryId: string }>;
+      rowErrors: Array<{ rowIndex: number; message: string }>;
+    }
+  | {
+      ok: false;
+      reason: 'not_buffered' | 'nothing_to_save' | 'blocked' | 'stale_revision';
       message: string;
     };
 
@@ -132,18 +151,17 @@ export type TableHandlers = {
     rows: TableRowRead[];
   };
   editCells: (writes: TableCellWrite[]) => TableCellOutcome[];
-  setRelationCells: (writes: TableRelationWrite[]) => TableCellOutcome[];
-  searchRelationOptions: (
-    rowIndex: number | null,
-    fieldKey: string,
-    search: string
-  ) => Promise<{ results: RelationOption[] }> | null;
   addRow: () => number;
   deleteRow: (rowIndex: number) => void;
   runAction: (rowIndex: number, actionLabel?: string) => Promise<void>;
   setFindings: (findings: TableFinding[]) => TableFindingOutcome[];
   focusCell: (rowIndex: number, fieldKey?: string) => TableFocusOutcome;
   getIssues: (rowIndex?: number) => TableCellIssue[];
+  // Null when the table writes each edit through and holds nothing to save
+  getPendingEdits: () => TablePendingEdits | null;
+  // Null unless the grid is showing a completed hub read.
+  getHubScope: () => { fieldValues: Record<string, unknown> } | null;
+  saveEdits: (expectedRevision: string) => Promise<TableSaveOutcome>;
 };
 
 type TableRejectReason =
@@ -158,7 +176,11 @@ type TableRejectReason =
   | 'action_failed'
   | 'table_not_shown'
   | 'row_hidden'
-  | 'unknown_column';
+  | 'unknown_column'
+  | 'not_buffered'
+  | 'nothing_to_save'
+  | 'blocked'
+  | 'stale_revision';
 
 export type TableActionFailure = {
   ok: false;
@@ -172,12 +194,7 @@ export type GetTableRowsResult =
 
 export type SetTableCellsInput = TableRowTarget & {
   fieldKey: string;
-  value: TableCellValue;
-};
-
-export type SetTableRelationCellsInput =
-  | SetTableCellsInput
-  | (TableRowTarget & { fieldKey: string; relation: RelationChange });
+} & CellInput;
 
 type ResolvedRow = { rowIndex: number; entryId?: string | null };
 
@@ -197,6 +214,7 @@ type RejectedCell = {
     | 'row_deleted'
     | 'unknown_column'
     | 'read_only'
+    | 'not_shown'
     | 'invalid_value';
   message: string;
 };
@@ -386,72 +404,20 @@ export function getTableRows(
   };
 }
 
-export async function searchTableRelationOptions(
-  formUuid: string,
-  tableId: string,
-  { fieldKey, rowIndex, search = '' }: RelationQuery
-) {
-  const found = findTable(formUuid, tableId);
-  if (!found.ok) return found;
-  const { handlers, live } = found;
-  if (!live.canEditCells) return notAllowed(tableId, 'cell editing');
-  const column = live.columns.find((col) => col.fieldKey === fieldKey);
-  if (!column)
-    return {
-      ok: false,
-      reason: 'unknown_column',
-      message: `This table has no column with fieldKey '${fieldKey}'.`
-    };
-  if (rowIndex != null) {
-    const row = resolveRow({ rowIndex }, live);
-    if (!row.ok) return row;
-  }
-  const response =
-    column.relation &&
-    !column.readOnly &&
-    handlers.searchRelationOptions(rowIndex ?? null, fieldKey, search);
-  if (!response) return notAllowed(tableId, 'editing this relationship');
-  return { ok: true, ...(await response) };
-}
-
 export function setTableCells(
   formUuid: string,
   tableId: string,
   cells: SetTableCellsInput[]
 ): SetTableCellsResult {
-  return applyTableCells(formUuid, tableId, cells, false);
-}
-
-export function setTableRelationCells(
-  formUuid: string,
-  tableId: string,
-  cells: SetTableRelationCellsInput[]
-): SetTableCellsResult {
-  return applyTableCells(formUuid, tableId, cells, true);
-}
-
-function applyTableCells(
-  formUuid: string,
-  tableId: string,
-  cells: SetTableRelationCellsInput[],
-  allowRelations: boolean
-): SetTableCellsResult {
   const found = findTable(formUuid, tableId);
   if (!found.ok) return found;
   const { handlers, live } = found;
   if (!live.canEditCells) return notAllowed(tableId, 'cell editing');
-  if (
-    allowRelations &&
-    (!live.hubId ||
-      !live.buffersEdits ||
-      !live.columns.some((column) => column.relation && !column.readOnly))
-  )
-    return notAllowed(tableId, 'relationship editing');
   const types = fieldTypesByKey(found.state.steps);
 
   type Verdict = AppliedCell | RejectedCell;
   const verdicts: Verdict[] = new Array(cells.length);
-  const writes: TableRelationWrite[] = [];
+  const writes: TableCellWrite[] = [];
   const writeCells: number[] = [];
   cells.forEach((cell, index) => {
     const row = resolveRow(cell, live);
@@ -465,12 +431,22 @@ function applyTableCells(
       };
       return;
     }
-    if ('relation' in cell && !allowRelations) {
+    const hasValue = 'value' in cell;
+    const hasRelation = 'relation' in cell;
+    if (
+      hasValue === hasRelation ||
+      Object.keys(cell).some(
+        (key) =>
+          !['entryId', 'rowIndex', 'fieldKey', 'value', 'relation'].includes(
+            key
+          )
+      )
+    ) {
       verdicts[index] = {
         rowIndex: row.rowIndex,
         fieldKey: cell.fieldKey,
         reason: 'invalid_value',
-        message: 'Use set_table_relation_cells to link records.'
+        message: 'Provide either a scalar value or a relationship change.'
       };
       return;
     }
@@ -484,16 +460,15 @@ function applyTableCells(
       };
       return;
     }
-    const prior = handlers.getRow(row.rowIndex)?.[cell.fieldKey] ?? null;
     verdicts[index] = {
       rowIndex: row.rowIndex,
       ...('entryId' in row ? { entryId: row.entryId } : {}),
       fieldKey: cell.fieldKey,
       value: undefined,
-      priorValue:
-        'relation' in cell
-          ? prior
-          : maskFieldValue(types.get(cell.fieldKey), prior),
+      priorValue: maskFieldValue(
+        types.get(cell.fieldKey),
+        handlers.getRow(row.rowIndex)?.[cell.fieldKey] ?? null
+      ),
       ...(live.buffersEdits ? { pending: true } : {})
     };
     writes.push({
@@ -508,19 +483,13 @@ function applyTableCells(
 
   markInteraction();
   // One grid call for the whole batch, each accepted cell takes the value the grid stored
-  const outcomes = allowRelations
-    ? handlers.setRelationCells(writes)
-    : handlers.editCells(writes as TableCellWrite[]);
-  outcomes.forEach((outcome, writeIndex) => {
+  handlers.editCells(writes).forEach((outcome, writeIndex) => {
     const index = writeCells[writeIndex];
     const { rowIndex, entryId, fieldKey } = verdicts[index];
     verdicts[index] = outcome.ok
       ? {
           ...verdicts[index],
-          value:
-            'relation' in cells[index]
-              ? outcome.value
-              : maskFieldValue(types.get(fieldKey), outcome.value)
+          value: maskFieldValue(types.get(fieldKey), outcome.value)
         }
       : {
           rowIndex,
@@ -787,4 +756,78 @@ export function getTableIssues(
     total: cells.length,
     groups: [...groups.values()].sort((a, b) => b.count - a.count)
   };
+}
+
+export type GetTablePendingEditsResult =
+  | ({ ok: true } & TablePendingEdits)
+  | TableActionFailure;
+
+const notBuffered = (tableId: string): TableActionFailure => ({
+  ok: false,
+  reason: 'not_buffered',
+  message: `Table '${tableId}' saves each edit as it is made, so it has nothing waiting.`
+});
+
+export function getTablePendingEdits(
+  formUuid: string,
+  tableId: string
+): GetTablePendingEditsResult {
+  const found = findTable(formUuid, tableId);
+  if (!found.ok) return found;
+  // A classic hub without a scope must not be mistaken for an ordinary
+  // field table, where Robin may write through without a save confirmation.
+  if (
+    found.table.properties?.data_source === 'hub' &&
+    !found.handlers.getHubScope()
+  ) {
+    return {
+      ok: false,
+      reason: 'not_loaded',
+      message: 'The Data Hub table has not loaded yet.'
+    };
+  }
+  const pending = found.handlers.getPendingEdits();
+  return pending ? { ok: true, ...pending } : notBuffered(tableId);
+}
+
+// Saves what the table's save bar holds, as the person's own Save button does
+export async function saveTableEdits(
+  formUuid: string,
+  tableId: string,
+  expectedRevision: string
+): Promise<TableSaveOutcome | TableActionFailure> {
+  const found = findTable(formUuid, tableId);
+  if (!found.ok) return found;
+  markInteraction();
+  return found.handlers.saveEdits(expectedRevision);
+}
+
+export type GetHubTableScopesResult =
+  | {
+      ok: true;
+      tables: Array<{ tableId: string; fieldValues: Record<string, unknown> }>;
+    }
+  | TableActionFailure;
+
+// Report mounted, visible hub tables on this step and the inputs that select
+// their rows and dynamic hubs. These browser values scope Robin's answers.
+// The server checks the published configuration and enforces member grants
+// when row access is enabled.
+export function getHubTableScopes(formUuid: string): GetHubTableScopesResult {
+  const state = internalState[formUuid];
+  if (!state?.currentStep) {
+    return { ok: false, reason: 'not_loaded', message: NOT_LOADED_MESSAGE };
+  }
+  const tables: Array<{
+    tableId: string;
+    fieldValues: Record<string, unknown>;
+  }> = [];
+  (state.currentStep.tables ?? []).forEach((table: any) => {
+    // The same rule every table action follows: on the step, showing, rendered
+    const found = findTable(formUuid, table?.id);
+    if (!found.ok) return;
+    const scope = found.handlers.getHubScope();
+    if (scope) tables.push({ tableId: table.id, ...scope });
+  });
+  return { ok: true, tables };
 }

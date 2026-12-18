@@ -94,6 +94,7 @@ type SpreadsheetTableProps = {
   pending?: {
     count: number;
     saving: boolean;
+    defaultErrors?: ReadonlyMap<number, string>;
     onSave: () => void;
     onDiscard: () => void;
   };
@@ -348,11 +349,19 @@ export const SpreadsheetTable = forwardRef<
   // not: the bar's counts and its Save gate cover them all, so the stepper
   // must be able to reach each one.
   const issues = useMemo(() => {
-    if (!cellIssues || !Object.keys(cellIssues).length) return [];
+    if (!pending?.defaultErrors?.size && !Object.keys(cellIssues ?? {}).length)
+      return [];
     const ordered: { rank: number; rowId: string; columnId: string }[] = [];
-    rows.forEach((row) =>
+    rows.forEach((row) => {
+      if (pending?.defaultErrors?.has(row.rowIndex) && columns.length)
+        ordered.push({
+          rank: 0,
+          rowId: row.id,
+          columnId: columns[0].field_key
+        });
       columns.forEach((column) => {
-        const issue = cellIssues[cellErrorKey(row.rowIndex, column.field_key)];
+        const issue =
+          cellIssues?.[cellErrorKey(row.rowIndex, column.field_key)];
         if (issue) {
           ordered.push({
             rank: issueRank(issue),
@@ -360,14 +369,14 @@ export const SpreadsheetTable = forwardRef<
             columnId: column.field_key
           });
         }
-      })
-    );
+      });
+    });
     // Stable sort keeps reading order inside each rank.
     return ordered
       .map((issue, index) => ({ ...issue, index }))
       .sort((a, b) => a.rank - b.rank || a.index - b.index)
       .map(({ rowId, columnId }) => ({ rowId, columnId }));
-  }, [cellIssues, rows, columns]);
+  }, [cellIssues, rows, columns, pending?.defaultErrors]);
 
   // Where the stepper is in `issues`. Reset whenever the set changes, so
   // fixing a cell restarts the walk rather than skipping the next one.
@@ -515,8 +524,9 @@ export const SpreadsheetTable = forwardRef<
   );
 
   const counts = useMemo(() => countIssues(cellIssues ?? {}), [cellIssues]);
+  const blockingCount = counts.blocking + (pending?.defaultErrors?.size ?? 0);
   const issueCount =
-    counts.blocking + counts.errors + counts.rollbacks + counts.warnings;
+    blockingCount + counts.errors + counts.rollbacks + counts.warnings;
   // The bar also stays up while a save is in flight, so the write has somewhere
   // to report from after the buffer it came from is already empty.
   const showBar = Boolean(
@@ -578,9 +588,20 @@ export const SpreadsheetTable = forwardRef<
       )}
       {showBar && pending ? (
         <div ref={barRef} css={{ flex: '0 0 auto' }}>
+          {!!pending.defaultErrors?.size &&
+            rows.map((row, index) => {
+              const message = pending.defaultErrors?.get(row.rowIndex);
+              return (
+                message && (
+                  <div role='alert' key={row.id}>
+                    Row {index + 1}: {message}
+                  </div>
+                )
+              );
+            })}
           <PendingChangesBar
             pendingCount={pending.count}
-            blockingCount={counts.blocking}
+            blockingCount={blockingCount}
             errorCount={counts.errors}
             rollbackCount={counts.rollbacks}
             warningCount={counts.warnings}

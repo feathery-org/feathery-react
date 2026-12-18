@@ -158,29 +158,38 @@ export function changeRelation(
   const { add = [], remove = [], clear } = change ?? {};
   if (
     !change ||
+    typeof change !== 'object' ||
+    Object.keys(change).some(
+      (key) => !['add', 'remove', 'clear'].includes(key)
+    ) ||
+    (clear && ('add' in change || 'remove' in change)) ||
     ![add, remove].every(
       (ids) =>
-        Array.isArray(ids) && ids.every((id) => typeof id === 'string' && id)
+        Array.isArray(ids) &&
+        ids.every((id) => typeof id === 'string' && id.trim())
     ) ||
     (clear !== undefined && clear !== true) ||
+    ('add' in change && !add.length) ||
+    ('remove' in change && !remove.length) ||
+    add.some((id) => remove.includes(id)) ||
     (!clear && !add.length && !remove.length)
   )
     return 'Provide record ids or clear this relationship.';
-  if (!many && add.length > 1)
+  if (!many && new Set(add).size > 1)
     return `Column '${hubFieldKey}' links at most one record.`;
   const cell = editedCell(base, pending);
   if (cell.count > cell.items.length) {
-    if (clear)
+    if (clear || (!many && add.length))
       return `Column '${hubFieldKey}' has links that aren't listed; remove them by id.`;
     if (
-      [...add, ...remove].some(
+      remove.some(
         (id) =>
           !cell.items.some((item) => item.id === id) &&
           !pending.removed.includes(id) &&
-          !membership.has(id)
+          !membership.get(id)
       )
     ) {
-      return "Search this row's options before adding or removing unlisted links.";
+      return 'Only remove known links on a partially listed relationship.';
     }
   }
   return composeEdit(

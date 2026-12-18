@@ -8,17 +8,26 @@ import React, {
 import { nameProps } from '../../../utils/domName';
 import { stringifyWithNull } from '../../../utils/primitives';
 import internalState from '../../../utils/internalState';
+import { fieldValues } from '../../../utils/init';
+import {
+  isHostWrittenValue,
+  isShownRecord,
+  noteHostWrittenValues,
+  shownLabel
+} from '../../../utils/shownHubRecords';
+import { v4 as uuidv4 } from 'uuid';
 import type {
   TableCellIssue,
   TableCellOutcome,
   TableCellWrite,
-  TableRelationWrite,
   TableFinding,
   TableFindingOutcome,
   TableFocusOutcome,
   TableHandlers,
   TableLiveState,
-  TableRowRead
+  TablePendingEdits,
+  TableRowRead,
+  TableSaveOutcome
 } from '../../../utils/formActions/tables';
 import { Search } from './Search';
 import { SortHeader, SortIcon } from './Sort';
@@ -30,6 +39,7 @@ import { getNextEditableCell } from './utils';
 import { DeleteConfirm } from './DeleteConfirm';
 import { useTableData } from './useTableData';
 import { useTableMutations } from './useTableMutations';
+import { useNextCommit } from './useNextCommit';
 import { entryIdsShifted, useHubTableSource } from './useHubTableSource';
 import {
   SpreadsheetTable,
@@ -39,13 +49,14 @@ import { cellDisplay } from './spreadsheet/model';
 import {
   changeRelation,
   editedCell,
-  RelationEdit
+  type RelationEdit
 } from './spreadsheet/relationEdits';
 import { usePendingEdits } from './spreadsheet/usePendingEdits';
 import { editorKindFor, parseCellInput } from './spreadsheet/fieldEditors';
 import {
   buildCellIssues,
   CellIssues,
+  countIssues,
   ResolveIssuesContext,
   resolveTableIssues,
   TableIssue,
@@ -87,6 +98,16 @@ import { TABLE_CLASS } from './classNames';
 const rowHiddenMessage = (rowIndex: number) =>
   `Row ${rowIndex} is hidden by a column filter right now.`;
 
+// An entry id a form field holds as its value, alone or in a list. One the
+// form's host wrote into a field never counts, even if the person later picks
+// it too: the host cannot vouch for its own link target.
+const isHeldByField = (formUuid: string, entryId: string) =>
+  !isHostWrittenValue(formUuid, entryId) &&
+  Object.values(fieldValues).some(
+    (held: unknown) =>
+      held === entryId || (Array.isArray(held) && held.includes(entryId))
+  );
+
 function applyTableStyles(responsiveStyles: any) {
   responsiveStyles.addTargets('table', 'thead', 'tbody', 'th', 'td', 'tr');
   // A fixed pixel height caps the table so its rows scroll inside it. The
@@ -118,6 +139,12 @@ function preventEnterSubmit(event: React.KeyboardEvent<HTMLElement>) {
     event.preventDefault();
   }
 }
+
+const NOTHING_TO_SAVE: TableSaveOutcome = {
+  ok: false,
+  reason: 'nothing_to_save',
+  message: 'This table has no unsaved changes.'
+};
 
 // Warns before a step transition, a browser back/forward, or a page exit
 // throws buffered spreadsheet edits away.
@@ -168,6 +195,7 @@ function TableElement({
   const hub = useHubTableSource({
     element,
     client,
+    formId,
     enabled: isHub,
     pendingEdits,
     blockRefetch: hasPendingEdits
@@ -757,6 +785,10 @@ function TableElement({
   }, [cellIssues]);
 
   const savingEdits = isHub && hub.saving;
+  const isSaveBlocked = useMemo(
+    () => hub.defaultErrors.size > 0 || countIssues(cellIssues).blocking > 0,
+    [cellIssues, hub.defaultErrors]
+  );
 
   /**
    * Applies the buffer: the cell edits as one batch per row/column, then the
@@ -764,6 +796,7 @@ function TableElement({
    * applied.
    */
   const handleSaveEdits = useCallback(() => {
+    if (isSaveBlocked) return;
     const { writes, deletedRows } = pendingEdits;
     if (!writes.length && !deletedRows.length) return;
     // With rows added since the last save, the edits go up with every column
@@ -781,7 +814,151 @@ function TableElement({
     // Nothing is provisional any more (a Hub row still without an entry is
     // tracked by the Hub source itself).
     setPendingAddRows(new Set());
-  }, [pendingEdits, handleCellsEdit, handleDeleteRow, bumpRowIdentity]);
+  }, [
+    pendingEdits,
+    handleCellsEdit,
+    handleDeleteRow,
+    bumpRowIdentity,
+    isSaveBlocked
+  ]);
+
+  const revision = useMemo(() => uuidv4(), [pendingEdits, pendingAddRows]);
+  const getPendingEdits = useCallback(
+    (): TablePendingEdits | null =>
+      buffersEdits
+        ? {
+            revision,
+            ...(hub.hubLabel && { tableLabel: hub.hubLabel }),
+            edits: pendingEdits.writes.length,
+            deletions: pendingEdits.deletedRows.length,
+            newRows: pendingAddRows.size,
+            blocked: isSaveBlocked
+          }
+        : null,
+    [
+      buffersEdits,
+      hub.hubLabel,
+      pendingEdits.writes,
+      pendingEdits.deletedRows,
+      pendingAddRows,
+      revision,
+      isSaveBlocked
+    ]
+  );
+  const { getHubScope } = hub;
+  // Runs the save the person's button runs on what this render's buffer
+  // holds, and answers once the Hub has answered every write it queued
+  const saveBufferedEdits = useCallback(
+    async (expectedRevision: string): Promise<TableSaveOutcome> => {
+      const saved = pendingEdits.count;
+      if (!saved) return NOTHING_TO_SAVE;
+      if (expectedRevision !== revision)
+        return {
+          ok: false,
+          reason: 'stale_revision',
+          message: 'The pending edits changed. Review and confirm them again.'
+        };
+      if (isSaveBlocked) {
+        return {
+          ok: false,
+          reason: 'blocked',
+          message:
+            hub.defaultErrors.values().next().value ??
+            'Errors on validated rows must be fixed before saving.'
+        };
+      }
+      if (!isHub) {
+        handleSaveEdits();
+        return { ok: true, saved, created: [], rowErrors: [] };
+      }
+
+      const before = hub.saveSnapshot();
+      handleSaveEdits();
+      await hub.settled();
+      const after = hub.saveSnapshot();
+
+      const entryBefore = new Map(
+        before.rows.map((row) => [row.localId, row.entryId])
+      );
+      // The first error the Hub answered each row with since the save began
+      const errorByLocalId = new Map<string, string>();
+      after.writeErrors
+        .slice(before.writeErrors.length)
+        .forEach(({ localId, message }) => {
+          if (!errorByLocalId.has(localId))
+            errorByLocalId.set(localId, message);
+        });
+      return {
+        ok: true,
+        saved,
+        // A row with no entry before the save and one after it is new
+        created: after.rows.flatMap((row, rowIndex) =>
+          row.entryId && entryBefore.get(row.localId) === null
+            ? [{ rowIndex, entryId: row.entryId }]
+            : []
+        ),
+        // A deletion without a definitive response has no remaining row.
+        // Report its original index so that the host never infers success.
+        rowErrors: before.rows.flatMap((row, originalIndex) => {
+          const message = errorByLocalId.get(row.localId);
+          if (message === undefined) return [];
+          const currentIndex = after.rows.findIndex(
+            ({ localId }) => localId === row.localId
+          );
+          return [
+            {
+              rowIndex: currentIndex === -1 ? originalIndex : currentIndex,
+              message
+            }
+          ];
+        })
+      };
+    },
+    [
+      pendingEdits.count,
+      revision,
+      isSaveBlocked,
+      isHub,
+      handleSaveEdits,
+      hub.saveSnapshot,
+      hub.defaultErrors,
+      hub.settled
+    ]
+  );
+  const saveBufferedEditsRef = useRef(saveBufferedEdits);
+  saveBufferedEditsRef.current = saveBufferedEdits;
+  const nextCommit = useNextCommit();
+  // The host's save takes its turn as the bar's Save does, which is disabled
+  // while a write is out. It waits for the writes already queued, so what they
+  // created or were refused is not reported as its own. It then waits for the
+  // render that follows, since the buffer, the errors those writes left and an
+  // edit the host made just before this call reach the save only through one.
+  // Host saves also run one at a time. Two whose waits overlapped would be
+  // released by the same render and both save its buffer, the second against
+  // rows the first had already moved.
+  const lastHostSave = useRef<Promise<unknown>>(Promise.resolve());
+  const saveEdits = useCallback(
+    async (expectedRevision: string): Promise<TableSaveOutcome> => {
+      if (!buffersEdits) {
+        return {
+          ok: false,
+          reason: 'not_buffered',
+          message: 'This table saves each edit as it is made.'
+        };
+      }
+      const save = lastHostSave.current.then(async () => {
+        await hub.settled();
+        const isStillMounted = await nextCommit();
+        // The buffer went with the table
+        if (!isStillMounted) return NOTHING_TO_SAVE;
+        return saveBufferedEditsRef.current(expectedRevision);
+      });
+      // A save that throws must not hold back the ones behind it
+      lastHostSave.current = save.catch(() => undefined);
+      return save;
+    },
+    [buffersEdits, hub.settled, nextCommit]
+  );
 
   // Discarding also drops the undo history: its entries describe edits that
   // no longer exist, and undoing one would re-record the pre-edit value as a
@@ -866,9 +1043,10 @@ function TableElement({
     }) => {
       const needle = search?.toLowerCase();
       const shown: TableRowRead[] = [];
-      const links = hub.relationsEnabled
-        ? baseColumns.filter((col) => hub.relations.columns[col.field_key])
-        : [];
+      const links =
+        isHub && isSpreadsheet
+          ? baseColumns.filter((col) => hub.relations.columns[col.field_key])
+          : [];
       const shownOrder = isTransposed ? sortedBaseRowIndices : sortedRowIndices;
       for (const rowIndex of shownOrder) {
         const values = getRow(rowIndex);
@@ -892,10 +1070,19 @@ function TableElement({
           shown.length < offset + limit
             ? {
                 relations: Object.fromEntries(
-                  links.map((column) => [
-                    publishedFieldKey(column),
-                    hub.relations.state(rowIndex, column.field_key).cell
-                  ])
+                  links.map((column) => {
+                    const { items, count } = hub.relations.state(
+                      rowIndex,
+                      column.field_key
+                    ).cell;
+                    return [
+                      publishedFieldKey(column),
+                      {
+                        items: items.map(({ id, label }) => ({ id, label })),
+                        count
+                      }
+                    ];
+                  })
                 )
               }
             : {}),
@@ -914,10 +1101,10 @@ function TableElement({
       getRow,
       baseColumns,
       publishedFieldKey,
-      hub.relationsEnabled,
       hub.relations,
       isHub,
       hub.entryIds,
+      isSpreadsheet,
       buffersEdits,
       pendingEdits.writes
     ]
@@ -933,7 +1120,8 @@ function TableElement({
     const selectionError =
       selected &&
       cellErrors[cellErrorKey(selected.rowIndex, selected.fieldKey)];
-    const ruleErrorTotal = Object.keys(cellErrors).length;
+    const ruleErrorTotal =
+      Object.keys(cellErrors).length + hub.defaultErrors.size;
     const shownFindings =
       assistantIssues.length - resolvedFindings.unresolved.length;
     return {
@@ -941,9 +1129,14 @@ function TableElement({
       columns: baseColumns.map((column) => ({
         name: column.name,
         fieldKey: publishedFieldKey(column),
-        ...(hub.relationsEnabled && hub.relations.columns[column.field_key]
+        ...(isHub && isSpreadsheet && hub.relations.columns[column.field_key]
           ? {
-              relation: { many: hub.relations.columns[column.field_key].many },
+              relation: {
+                many: hub.relations.columns[column.field_key].many,
+                hubId:
+                  hub.relations.columns[column.field_key].targetHubId ??
+                  undefined
+              },
               readOnly: !hub.relations.editable(null, column.field_key)
             }
           : isColumnReadOnly(column.field_key)
@@ -990,7 +1183,6 @@ function TableElement({
   }, [
     isHub,
     hub.hubId,
-    hub.relationsEnabled,
     hub.relations,
     hub.entryIds,
     baseColumns,
@@ -1007,6 +1199,7 @@ function TableElement({
     pendingEdits.writes,
     pendingEdits.deletedRows,
     cellErrors,
+    hub.defaultErrors,
     cellValue,
     getRow,
     assistantIssues,
@@ -1014,8 +1207,8 @@ function TableElement({
   ]);
 
   // A host write takes the same column, read-only and typing rules as the person's own
-  const setRelationCells = useCallback(
-    (writes: TableRelationWrite[]): TableCellOutcome[] => {
+  const editCells = useCallback(
+    (writes: TableCellWrite[]): TableCellOutcome[] => {
       const links = new Map<
         string,
         { rowIndex: number; fieldKey: string; value: RelationEdit }
@@ -1050,8 +1243,10 @@ function TableElement({
           };
         }
         const isLink = 'relation' in write;
+        const isScalar = 'value' in write;
         if (
           Boolean(meta) !== isLink ||
+          isLink === isScalar ||
           ('value' in write &&
             write.value !== null &&
             !['string', 'number', 'boolean'].includes(typeof write.value))
@@ -1071,6 +1266,24 @@ function TableElement({
           const value = changeRelation(meta, state, pending, write.relation);
           if (typeof value === 'string')
             return { ok: false, reason: 'invalid_value', message: value };
+          // Picker membership tells us which links exist, never which records
+          // the host may add. Check every new id, even on a complete cell.
+          for (const item of value.added) {
+            if (pending.added.some(({ id }) => id === item.id)) continue;
+            const target = meta.targetHubId;
+            if (
+              !target ||
+              (!isShownRecord(formId, target, item.id) &&
+                !isHeldByField(formId, item.id))
+            ) {
+              return {
+                ok: false,
+                reason: 'not_shown',
+                message: `Record '${item.id}' is not shown on this form. Open the table that lists it first.`
+              };
+            }
+            item.label = shownLabel(formId, target, item.id) ?? item.label;
+          }
           links.set(key, { rowIndex, fieldKey: storageKey, value });
           return {
             ok: true,
@@ -1084,6 +1297,7 @@ function TableElement({
           cellValue(rowIndex, storageKey)
         );
         accepted.push({ fieldKey: storageKey, rowIndex, value: parsed });
+        noteHostWrittenValues(formId, [parsed]);
         return { ok: true, value: parsed };
       });
       accepted.push(...links.values());
@@ -1095,31 +1309,12 @@ function TableElement({
       hub.relations,
       storageKeyFor,
       isColumnReadOnly,
+      formId,
       cellRules,
       cellValue,
       spreadsheetCellsEdit
     ]
   );
-  const editCells = useCallback(
-    (writes: TableCellWrite[]) => setRelationCells(writes),
-    [setRelationCells]
-  );
-  const searchRelationOptions = useCallback<
-    TableHandlers['searchRelationOptions']
-  >(
-    (index, fieldKey, search) => {
-      const key = storageKeyFor(fieldKey);
-      if (
-        !key ||
-        (index !== null && isRowDeleted(index)) ||
-        !hub.relations.editable(index, key)
-      )
-        return null;
-      return hub.relations.search(index, key, search);
-    },
-    [hub.relations, storageKeyFor, isRowDeleted]
-  );
-
   // The row lands where the person's own add-row control puts one
   const addRow = useCallback(() => {
     if (isSpreadsheet) {
@@ -1229,6 +1424,15 @@ function TableElement({
       });
       const answered = new Set<string>();
       const issues: TableCellIssue[] = [];
+      hub.defaultErrors.forEach((message, index) => {
+        if (rowIndex === undefined || rowIndex === index)
+          issues.push({
+            rowIndex: index,
+            message,
+            severity: 'error',
+            source: 'rule'
+          });
+      });
       Object.entries(cellIssues).forEach(([key, issue]) => {
         const cell = parseCellErrorKey(key);
         if (rowIndex !== undefined && cell.rowIndex !== rowIndex) return;
@@ -1264,6 +1468,7 @@ function TableElement({
       cellIssues,
       isHub,
       hub.entryIds,
+      hub.defaultErrors,
       publishedFieldKey
     ]
   );
@@ -1278,14 +1483,15 @@ function TableElement({
       getRow,
       getRows,
       editCells,
-      setRelationCells,
-      searchRelationOptions,
       addRow,
       deleteRow: spreadsheetDeleteRow,
       runAction,
       setFindings,
       focusCell,
-      getIssues
+      getIssues,
+      getPendingEdits,
+      getHubScope,
+      saveEdits
     };
     tables.set(tableId, handlers);
     return () => {
@@ -1299,14 +1505,15 @@ function TableElement({
     getRow,
     getRows,
     editCells,
-    setRelationCells,
-    searchRelationOptions,
     addRow,
     spreadsheetDeleteRow,
     runAction,
     setFindings,
     focusCell,
-    getIssues
+    getIssues,
+    getPendingEdits,
+    getHubScope,
+    saveEdits
   ]);
 
   const showEmptyState =
@@ -1422,6 +1629,7 @@ function TableElement({
               ? {
                   count: pendingEdits.count,
                   saving: savingEdits,
+                  defaultErrors: hub.defaultErrors,
                   onSave: handleSaveEdits,
                   onDiscard: handleDiscardEdits
                 }

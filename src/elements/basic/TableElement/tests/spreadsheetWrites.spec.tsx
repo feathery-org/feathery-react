@@ -1,4 +1,8 @@
 import React from 'react';
+import {
+  publishShownRecords,
+  _clearShownHubRecords
+} from '../../../../utils/shownHubRecords';
 import TableElement from '../index';
 import {
   act,
@@ -639,6 +643,7 @@ describe('Data Hub relationship writes', () => {
       .mockReturnValue(600);
   });
   afterEach(() => {
+    _clearShownHubRecords();
     delete internalState[formId];
     jest.restoreAllMocks();
     sessionStorage.clear();
@@ -660,6 +665,7 @@ describe('Data Hub relationship writes', () => {
         key: 'house',
         type: 'relation',
         relation_many: many,
+        relation_target_hub: 'houses',
         relation_inverse,
         required: !many
       }
@@ -1201,7 +1207,8 @@ describe('Data Hub relationship writes', () => {
       )
     );
     act(() => {
-      handlers().setRelationCells([
+      publishShownRecords(formId, 'shown', 'houses', [first]);
+      handlers().editCells([
         { rowIndex: 1, fieldKey: 'house', relation: { add: ['h1'] } }
       ]);
     });

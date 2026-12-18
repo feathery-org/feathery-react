@@ -1,7 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react';
 import { featheryWindow } from '../../../utils/browser';
+import internalState from '../../../utils/internalState';
 import { fieldValues } from '../../../utils/init';
 import { HubFieldSchema, HubSchema } from '../../components/dataMapping/types';
+import {
+  isHostWrittenValue,
+  isShownRecord,
+  publishShownRecords,
+  shownLabel
+} from '../../../utils/shownHubRecords';
 import {
   CellRules,
   CellErrorConstraints,
@@ -56,6 +70,7 @@ type HubRow = {
   entryId: string | null;
   data: Record<string, any>;
   relations?: Record<string, RelationCell>;
+  defaultError?: string;
   // Each submission overlays the last confirmed row until its own response.
   inFlight?: Changes[];
   // Only meaningful when a verification filter was sent: the Hub labels each
@@ -131,6 +146,8 @@ type UseHubTableSourceProps = {
       // When set, the hub is whichever one's key or id equals this hidden
       // field's value at runtime, and `hub_id` is ignored.
       hub_dynamic?: boolean;
+      // The id of the form field named by hub_id_field_key.
+      hub_id_field?: string;
       hub_id_field_key?: string;
       hidden_hub_fields?: string[];
       readonly_hub_fields?: string[];
@@ -157,10 +174,12 @@ type UseHubTableSourceProps = {
       }
     | null
     | undefined;
+  // The form the table belongs to, so the rows it loads count as shown on it.
+  formId?: string;
   enabled: boolean;
   pendingEdits?: Pick<
     ReturnType<typeof usePendingEdits>,
-    'peek' | 'record' | 'syncRows'
+    'peek' | 'record' | 'syncRows' | 'writes'
   >;
   /**
    * Holds off background resyncs. A refetch replaces every row, so it would
@@ -169,8 +188,18 @@ type UseHubTableSourceProps = {
   blockRefetch?: boolean;
 };
 
+// Where a save stands, read before and after one to tell what it came to.
+type HubSaveSnapshot = {
+  // Each row's entry, in row order.
+  rows: Array<{ localId: string; entryId: string | null }>;
+  // Every error the Hub has answered a row's write with so far, oldest first.
+  writeErrors: Array<{ localId: string; message: string }>;
+};
+
 type UseHubTableSourceReturn = {
   hubId?: string;
+  hubLabel?: string;
+  getHubScope: () => { fieldValues: Record<string, unknown> } | null;
   hubColumns: Column[];
   hubFieldValues: Record<string, any[]>;
   entryIds: Array<string | null>;
@@ -178,6 +207,7 @@ type UseHubTableSourceReturn = {
   rowsStale: boolean;
   saving: boolean;
   errors: string[];
+  defaultErrors: ReadonlyMap<number, string>;
   // `${rowIndex}:${fieldKey}` -> message, for cells the Hub rejected.
   cellErrors: Record<string, string>;
   rolledBackCells: Set<string>;
@@ -205,6 +235,8 @@ type UseHubTableSourceReturn = {
   // Storage keys of columns the form user cannot write: the status column and
   // any hub field the builder marked read-only.
   readOnlyKeys: Set<string>;
+  settled: () => Promise<void>;
+  saveSnapshot: () => HubSaveSnapshot;
   relationsEnabled: boolean;
   relations: TableRelations;
 };
@@ -212,6 +244,14 @@ type UseHubTableSourceReturn = {
 const syntheticKey = (tableId: string, hubFieldKey: string) =>
   `__hub_${tableId}_${hubFieldKey}`;
 
+// The hub a dynamic table's form field names, by key or id: '' when it names none.
+const dynamicHubRef = (
+  fieldKey: string | undefined,
+  values: Record<string, any>
+): string => String((fieldKey && values[fieldKey]) ?? '').trim();
+
+const UNCONFIRMED_WRITE =
+  'The Data Hub did not confirm a single row change. Refresh to check the result.';
 const ROW_GONE_MESSAGE =
   'This row was changed or removed in the Data Hub. Refresh to see the latest data.';
 
@@ -240,6 +280,7 @@ const errorMessages = (error: any): string[] => {
 export function useHubTableSource({
   element,
   client,
+  formId,
   enabled,
   pendingEdits,
   blockRefetch = false
@@ -252,7 +293,7 @@ export function useHubTableSource({
   // mutated outside React, and the form re-renders its elements when a field
   // changes, so this is what makes the table follow the field.
   const hubRef: string = hubDynamic
-    ? String((hubFieldKey && fieldValues[hubFieldKey]) ?? '').trim()
+    ? dynamicHubRef(hubFieldKey, fieldValues)
     : '';
   // Dynamic mode: the id the reference resolved to, once the schema answered.
   // Every write goes to this id, never to the raw field value, since that may
@@ -276,8 +317,10 @@ export function useHubTableSource({
   // The last schema's fields and the hub they came from, read by the loader
   // without making it reload whenever the schema lands.
   const loadedSchemaRef = useRef<{
+    loadSeq: number;
     hubId: string;
     fields: HubFieldSchema[];
+    labelFieldId?: string | null;
   } | null>(null);
   // Static mode keeps its schema across loads, so a new hub must drop it.
   useEffect(() => {
@@ -605,7 +648,55 @@ export function useHubTableSource({
         if (!pendingRef.current) setSaving(false);
       });
   }, []);
+  // For a caller that has to report what a save came to.
+  const settled = useCallback(() => queueRef.current, []);
 
+  // Every error the Hub has answered a row's write with, by the row's local
+  // id: a cell write, the validation that follows it, or a delete. The row's
+  // own `errors` cannot tell an error this save drew from one an earlier write
+  // left, and a refused delete leaves none there. An unverify is never part of
+  // a save, so its refusal is not kept.
+  const writeErrors = useRef<HubSaveSnapshot['writeErrors']>([]);
+  const saveSnapshot = useCallback(
+    (): HubSaveSnapshot => ({
+      rows: rowsRef.current.map(({ localId, entryId }) => ({
+        localId,
+        entryId
+      })),
+      writeErrors: [...writeErrors.current]
+    }),
+    []
+  );
+
+  // Capture the same render as the query, including mutable list values.
+  // A blocked refetch leaves the previous rows and their inputs on screen.
+  const scopeValues = enabled
+    ? hubFilterFieldValues(element.properties, fieldValues)
+    : null;
+  const scopeKey = scopeValues && JSON.stringify(scopeValues);
+  const [loadedScope, setLoadedScope] = useState<{
+    formId?: string;
+    tableId: string;
+    hubId: string;
+    hubLabel?: string;
+    scopeKey: string;
+  } | null>(null);
+  const displayedScope =
+    enabled &&
+    loadedScope &&
+    loadedScope.formId === formId &&
+    loadedScope.tableId === tableId &&
+    loadedScope.hubId === hubId &&
+    !rowsStale
+      ? loadedScope
+      : null;
+  const getHubScope = useCallback(
+    () =>
+      displayedScope
+        ? { fieldValues: JSON.parse(displayedScope.scopeKey) }
+        : null,
+    [displayedScope]
+  );
   // The hub reference and filters the loaded rows reflect, so a change that a
   // write or an unsaved edit held back is caught up once they clear (see the
   // effect below).
@@ -614,16 +705,61 @@ export function useHubTableSource({
   // Bumped by every load, so a slower, older one (e.g. for the hub the hidden
   // field named before) cannot land on top of the current one.
   const loadSeq = useRef(0);
+  // Keep records seen on other tabs, but an unmounted grid cannot show
+  // records from a load or create that finishes after the person left.
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = enabled;
+    return () => {
+      mounted.current = false;
+      loadSeq.current++;
+    };
+  }, [enabled, formId, tableId]);
+
+  // The rows the Hub holds count as shown on this form, labelled the way the
+  // Hub labels its records; a record with no label is named by its id.
+  const publishRows = useCallback(
+    (hubId: string, loaded: HubRow[]) => {
+      if (!formId || !mounted.current) return;
+      const schema = loadedSchemaRef.current;
+      const labelKey = schema?.fields.find(
+        (field) => field.id === schema.labelFieldId
+      )?.key;
+      publishShownRecords(
+        formId,
+        tableId,
+        hubId,
+        loaded
+          .filter((row) => row.entryId)
+          .map((row) => {
+            const label = labelKey ? row.data[labelKey] : undefined;
+            return {
+              id: row.entryId as string,
+              label: label == null || label === '' ? null : String(label)
+            };
+          })
+      );
+    },
+    [formId, tableId]
+  );
 
   const loadEntries = useCallback(async () => {
     if (!enabled || !client?.dataHubAction) return;
     const seq = ++loadSeq.current;
     const isStale = () => seq !== loadSeq.current;
     loadedKey.current = loadKey;
+    // A table left with no hub shows nothing, so the rows its last hub loaded
+    // stop counting as shown. Reads the hub id that is about to be cleared.
+    const forgetShownRows = () => {
+      setLoadedScope(null);
+      const lastHubId = resolvedHubIdRef.current;
+      if (lastHubId) publishRows(lastHubId, []);
+    };
     if (hubDynamic) {
       // An empty or unknown reference is a table with no hub: clear rather
       // than keep showing the previous hub's rows.
       if (!hubRef) {
+        forgetShownRows();
         resolvedHubIdRef.current = null;
         setResolvedHubId(null);
         setSchemaFields(null);
@@ -674,6 +810,7 @@ export function useHubTableSource({
           schemas?.hubs?.find((h) => h.id === hubRef) ??
           schemas?.hubs?.find((h) => h.key === hubRef);
         if (!match) {
+          forgetShownRows();
           resolvedHubIdRef.current = null;
           setResolvedHubId(null);
           setSchemaFields(null);
@@ -725,8 +862,10 @@ export function useHubTableSource({
       }
       if (Array.isArray(hubSchema?.fields)) {
         loadedSchemaRef.current = {
+          loadSeq: seq,
           hubId: targetHubId,
-          fields: hubSchema.fields
+          fields: hubSchema.fields,
+          labelFieldId: hubSchema.label_field_id
         };
         setSchemaFields(hubSchema.fields);
       }
@@ -742,17 +881,28 @@ export function useHubTableSource({
       settledVerified.current.clear();
       memberships.current.clear();
       labels.current.clear();
-      commitRows(
-        orderLikeGrid(list, rowsRef.current).map((entry) => ({
-          localId: `entry:${entry.id}`,
-          entryId: entry.id,
-          data: { ...entry.data },
-          relations: Object.assign(Object.create(null), entry.relations),
-          // The Hub only labels entries when a verification filter was sent;
-          // with the default filter every row it returns is verified.
-          verified: entry.verified ?? true
-        }))
+      const loadedRows = orderLikeGrid(list, rowsRef.current).map((entry) => ({
+        localId: `entry:${entry.id}`,
+        entryId: entry.id,
+        data: { ...entry.data },
+        relations: Object.assign(Object.create(null), entry.relations),
+        // The Hub only labels entries when a verification filter was sent;
+        // with the default filter every row it returns is verified.
+        verified: entry.verified ?? true
+      }));
+      commitRows(loadedRows);
+      setLoadedScope(
+        scopeKey && Array.isArray(entries.list)
+          ? {
+              formId,
+              tableId,
+              hubId: targetHubId,
+              hubLabel: hubSchema?.key,
+              scopeKey
+            }
+          : null
       );
+      publishRows(targetHubId, loadedRows);
     } catch (error) {
       if (!isStale()) {
         // A failed switch leaves the old rows visible, but they cannot be written to this hub.
@@ -773,8 +923,12 @@ export function useHubTableSource({
     hubRef,
     client,
     commitRows,
+    publishRows,
     verification,
     where,
+    formId,
+    tableId,
+    scopeKey,
     loadKey
   ]);
 
@@ -842,6 +996,20 @@ export function useHubTableSource({
 
   const entryIds = useMemo(() => rows.map((row) => row.entryId), [rows]);
 
+  // Only edited provisional rows will be created. Buffered writes already
+  // follow local ids across inserts and exclude rows marked for deletion.
+  const defaultErrors = useMemo(() => {
+    const errors = new Map<number, string>();
+    if (enabled) {
+      for (const { rowIndex } of pendingEdits?.writes ?? []) {
+        const row = rows[rowIndex];
+        if (row?.defaultError && !row.entryId)
+          errors.set(rowIndex, row.defaultError);
+      }
+    }
+    return errors;
+  }, [enabled, pendingEdits?.writes, rows]);
+
   const rowVerified = useMemo(() => rows.map((row) => row.verified), [rows]);
 
   const cellRules = useMemo(
@@ -896,16 +1064,23 @@ export function useHubTableSource({
           operation: 'verify',
           where: [{ entryId }]
         });
-        if (result?.verified_count) {
-          settledVerified.current.set(localId, true);
-          updateRow(localId, (r) => ({ ...r, verified: true, errors: {} }));
-        }
+        if (
+          result?.verified_count !== 1 ||
+          result.error ||
+          result.errors?.length
+        )
+          throw new Error(
+            'The Data Hub did not confirm verification of this row.'
+          );
+        settledVerified.current.set(localId, true);
+        updateRow(localId, (r) => ({ ...r, verified: true, errors: {} }));
       } catch (error) {
         const fieldErrors = errorPayload(error)?.errors?.[0]?.field_errors;
         if (!fieldErrors || typeof fieldErrors !== 'object' || !schemaFields) {
           // Not the gate turning the row down (a network or server error), so
           // there are no cells to flag; the banner says why it stayed staged.
           const messages = errorMessages(error);
+          writeErrors.current.push({ localId, message: messages[0] });
           setErrors((prev) => [
             ...prev,
             ...messages.filter((message) => !prev.includes(message))
@@ -917,6 +1092,12 @@ export function useHubTableSource({
         Object.entries(fieldErrors).forEach(([fieldId, message]) => {
           const key = keyById.get(fieldId);
           if (key && typeof message === 'string') flagged[key] = { message };
+        });
+        const flaggedMessage = Object.values(flagged)[0]?.message;
+        writeErrors.current.push({
+          localId,
+          message:
+            flaggedMessage || 'The Data Hub refused verification of this row.'
         });
         updateRow(localId, (r) => ({
           ...r,
@@ -1001,8 +1182,14 @@ export function useHubTableSource({
               });
               // A successful request may still have matched no rows.
               if (result?.updated === 0) throw new Error(ROW_GONE_MESSAGE);
+              if (result?.updated !== 1 && !result?.error)
+                writeErrors.current.push({
+                  localId,
+                  message: UNCONFIRMED_WRITE
+                });
               // A staged update can succeed with a validation warning.
               if (result?.error) {
+                writeErrors.current.push({ localId, message: result.error });
                 updateRow(localId, (r) => ({
                   ...r,
                   errors: {
@@ -1018,11 +1205,16 @@ export function useHubTableSource({
                     )
                   }
                 }));
-              } else if (!hubVerified(row) && autoVerify) {
+              } else if (
+                result?.updated === 1 &&
+                !hubVerified(row) &&
+                autoVerify
+              ) {
                 await autoVerifyRow(localId, row.entryId);
               }
               return;
             }
+            const links = creationLinks(row, row.relations);
             // The first edit creates the provisional row in its own verification set.
             const created:
               | (HubEntry & { error?: string; constraint?: unknown })
@@ -1030,14 +1222,17 @@ export function useHubTableSource({
               hubId,
               operation: 'create',
               ...(row.verified ? {} : { verification: 'unverified' }),
-              data: row.data
+              data: row.data,
+              ...(Object.keys(links).length ? { relations: links } : {})
             });
-            if (!created?.id) {
+            if (typeof created?.id !== 'string' || !created.id.trim()) {
               throw new Error('Data Hub did not return a row ID');
             }
             // A staged row is stored even when it breaks a field rule; the
             // Hub reports the rule so the grid can flag it as a warning.
             const createdError = created.error;
+            if (createdError)
+              writeErrors.current.push({ localId, message: createdError });
             const createdErrors: HubRow['errors'] = createdError
               ? Object.fromEntries(
                   changedKeys.map((key) => [
@@ -1055,6 +1250,7 @@ export function useHubTableSource({
               data: { ...r.data, ...created.data },
               errors: { ...r.errors, ...createdErrors }
             }));
+            publishRows(hubId, rowsRef.current);
             if (!createdError && !row.verified && autoVerify) {
               await autoVerifyRow(localId, created.id);
             }
@@ -1063,6 +1259,7 @@ export function useHubTableSource({
             const message = messages[0];
             const payload = errorPayload(error);
             const constraint = constraintIdentity(payload?.constraint);
+            writeErrors.current.push({ localId, message });
             const previous = previousByLocalId.get(localId) ?? {};
             updateRow(localId, (r) => ({
               ...r,
@@ -1084,6 +1281,7 @@ export function useHubTableSource({
     [
       syntheticToHubKey,
       commitRows,
+      publishRows,
       updateRow,
       enqueue,
       hubId,
@@ -1186,21 +1384,22 @@ export function useHubTableSource({
               );
             }
           }
-          if (!row.entryId) {
-            // Retry the whole draft, including links from a rejected create.
-            for (const [key, cell] of Object.entries(relationInDraft)) {
-              if (cell.items.length)
-                relationWrites[key] = cell.items.map((item) => item.id);
-            }
-          }
-          const fields = Object.keys(relationWrites);
           const changedKeys = [...scalarKeys, ...Object.keys(links)];
           const draft = row.entryId ? row.data : submittedData(row);
           let result: any;
           let failure: string[] | undefined;
           let constraint: unknown;
           try {
-            if (!row.entryId || fields.length || scalarKeys.length) {
+            if (!row.entryId)
+              Object.assign(
+                relationWrites,
+                creationLinks(row, relationInDraft)
+              );
+            if (
+              !row.entryId ||
+              Object.keys(relationWrites).length ||
+              scalarKeys.length
+            ) {
               result = await client.dataHubAction({
                 hubId,
                 ...(hubVerified(row) ? {} : { verification: 'unverified' }),
@@ -1211,11 +1410,21 @@ export function useHubTableSource({
                       ...(scalarKeys.length ? { data } : {})
                     }
                   : { operation: 'create', data: draft }),
-                ...(fields.length ? { relations: relationWrites } : {})
+                ...(Object.keys(relationWrites).length
+                  ? { relations: relationWrites }
+                  : {})
               });
               if (row.entryId && result?.updated === 0)
                 throw new Error(ROW_GONE_MESSAGE);
-              if (!row.entryId && !result?.id)
+              if (row.entryId && result?.updated !== 1 && !result?.error)
+                writeErrors.current.push({
+                  localId,
+                  message: UNCONFIRMED_WRITE
+                });
+              if (
+                !row.entryId &&
+                (typeof result?.id !== 'string' || !result.id.trim())
+              )
                 throw new Error('Data Hub did not return a row ID');
               constraint = result?.constraint;
             }
@@ -1226,6 +1435,8 @@ export function useHubTableSource({
 
           const entryId = failure ? row.entryId : row.entryId ?? result.id;
           const message: string | undefined = failure?.[0] ?? result?.error;
+          const fields = Object.keys(relationWrites);
+          if (message) writeErrors.current.push({ localId, message });
           const rowIndex = locateRow();
           const current =
             deleting.current.get(localId) ?? rowsRef.current[rowIndex];
@@ -1244,7 +1455,7 @@ export function useHubTableSource({
               data: { ...current.data, ...data },
               inFlight
             };
-            if (!hubVerified(row) && autoVerify)
+            if (result?.updated === 1 && !hubVerified(row) && autoVerify)
               await autoVerifyRow(localId, row.entryId);
             return;
           }
@@ -1391,8 +1602,14 @@ export function useHubTableSource({
               : { ...draft, ...result.data },
             errors
           }));
+          if (!row.entryId && entryId) publishRows(hubId, rowsRef.current);
           if (failure) setErrors(failure);
-          else if (!message && !hubVerified(row) && autoVerify)
+          else if (
+            !message &&
+            (!row.entryId || result?.updated === 1) &&
+            !hubVerified(row) &&
+            autoVerify
+          )
             await autoVerifyRow(localId, entryId);
         });
       });
@@ -1400,6 +1617,7 @@ export function useHubTableSource({
     [
       syntheticToHubKey,
       commitRows,
+      publishRows,
       updateRow,
       enqueue,
       hubId,
@@ -1433,6 +1651,83 @@ export function useHubTableSource({
       // Defaults run after the blanks so they can also set a hidden column,
       // which has no grid column of its own. Field values are read now, so a
       // row keeps what the form said when it was added.
+      // A stored column key does not distinguish scalar data from a link.
+      // Keep reading fallback columns, but never create from untyped defaults.
+      const schema = loadedSchemaRef.current;
+      const unclassified = rowDefaults?.some((entry) => {
+        if (!entry.hub_field_id) return false;
+        if (
+          !schemaFields ||
+          !schema ||
+          schema.hubId !== hubId ||
+          schema.fields !== schemaFields ||
+          lastLoadedHubRef.current !== hubRef
+        )
+          return true;
+        // Cached fields still identify their types after a failed refresh.
+        // Only a fresh schema can confirm that a missing column was deleted.
+        const field = schemaFields.find(
+          (item) => item.id === entry.hub_field_id
+        );
+        if (!field) return schema.loadSeq !== loadSeq.current;
+        return !(field.key && field.type);
+      });
+      let defaultError = unclassified
+        ? 'The Data Hub schema could not resolve the row defaults. Refresh and add this row again.'
+        : undefined;
+      const { data: defaults, sources } = hubRowDefaults(
+        unclassified ? undefined : rowDefaults,
+        schemaFields,
+        fieldValues
+      );
+      // Seed the provisional row's links, never a cell edit. This also works
+      // for hidden and read-only columns without granting permission to edit.
+      const relations: Record<string, RelationCell> = Object.create(null);
+      for (const field of schemaFields ?? []) {
+        if (field.type !== HUB_RELATION_TYPE) continue;
+        const id: unknown = defaults[field.key];
+        const target = field.relation_target_hub;
+        const source = sources.get(field.key);
+        const fromField = source?.source === 'field' ? source : undefined;
+        const unshown =
+          fromField &&
+          formId &&
+          target &&
+          typeof id === 'string' &&
+          isHostWrittenValue(formId, id) &&
+          !isShownRecord(formId, target, id);
+        if (!target || typeof id !== 'string' || !id.trim() || unshown) {
+          // No one can repair a missing link in a locked column after creation.
+          if (
+            hiddenHubFields?.includes(field.id) ||
+            readonlyHubFields?.includes(field.id)
+          ) {
+            if (fromField) {
+              defaultError ??= lockedLinkError(
+                formId,
+                fromField,
+                !!target,
+                !!unshown
+              );
+            } else if (
+              verification === 'verified' &&
+              field.required &&
+              Object.prototype.hasOwnProperty.call(defaults, field.key)
+            ) {
+              defaultError ??=
+                'Ask the form owner to configure the required linked record default, then discard this row and add it again.';
+            }
+          }
+          continue;
+        }
+        if (field.relation_inverse && verification !== 'verified') {
+          defaultError ??=
+            'An unverified row cannot receive an inverse link. Ask the form owner to remove this linked record default, then discard this row and add it again.';
+          continue;
+        }
+        const label = formId ? shownLabel(formId, target, id) : null;
+        relations[field.key] = { items: [{ id, label }], count: 1 };
+      }
       // A relation key in `data` fails the create, blank or not.
       const data = Object.fromEntries(
         Object.entries({
@@ -1442,7 +1737,7 @@ export function useHubTableSource({
               ''
             ])
           ),
-          ...hubRowDefaults(rowDefaults, schemaFields, fieldValues)
+          ...defaults
         }).filter(([hubFieldKey]) => !relationKeys.has(hubFieldKey))
       );
       const rows = rowsRef.current;
@@ -1453,9 +1748,8 @@ export function useHubTableSource({
           localId: `new:${nextLocalId.current++}`,
           entryId: null,
           data,
-          relations: Object.fromEntries(
-            [...relationKeys].map((key) => [key, emptyCell])
-          ),
+          relations,
+          defaultError,
           // A row added to a table of staged data joins the staged set; only
           // a table reading verified rows creates verified ones.
           verified: verification === 'verified'
@@ -1468,8 +1762,13 @@ export function useHubTableSource({
       syntheticToHubKey,
       commitRows,
       verification,
+      hubId,
+      hubRef,
       rowDefaults,
       schemaFields,
+      formId,
+      hiddenHubFields,
+      readonlyHubFields,
       relationKeys
     ]
   );
@@ -1509,6 +1808,11 @@ export function useHubTableSource({
           // verified or removed elsewhere); the local removal has to be
           // undone so the table keeps matching the Hub.
           if (result?.deleted === 0) throw new Error(ROW_GONE_MESSAGE);
+          if (result?.deleted !== 1)
+            writeErrors.current.push({
+              localId: target.localId,
+              message: UNCONFIRMED_WRITE
+            });
         } catch (error) {
           // Put the row back so the table keeps matching the Hub.
           const restored = [...rowsRef.current];
@@ -1518,7 +1822,12 @@ export function useHubTableSource({
             : target;
           restored.splice(rowIndex, 0, { ...snapshot, verified });
           commitRows(restored);
-          setErrors(errorMessages(error));
+          const messages = errorMessages(error);
+          writeErrors.current.push({
+            localId: target.localId,
+            message: messages[0]
+          });
+          setErrors(messages);
         }
       });
     },
@@ -1592,6 +1901,8 @@ export function useHubTableSource({
 
   return {
     hubId,
+    hubLabel: displayedScope?.hubLabel,
+    getHubScope,
     hubColumns,
     hubFieldValues,
     entryIds,
@@ -1599,6 +1910,7 @@ export function useHubTableSource({
     rowsStale,
     saving,
     errors,
+    defaultErrors,
     cellErrors,
     rolledBackCells,
     pendingReplacesError,
@@ -1615,6 +1927,8 @@ export function useHubTableSource({
     canUnverify,
     handleUnverifyRows,
     readOnlyKeys,
+    settled,
+    saveSnapshot,
     relationsEnabled,
     relations
   };
@@ -1650,6 +1964,48 @@ function fieldsToRead(
 ): string[] | undefined {
   if (!fields?.some((field) => field.type === HUB_RELATION_TYPE)) return;
   return fields.map((field) => field.key);
+}
+
+function lockedLinkError(
+  formId: string | undefined,
+  source: TableRowDefault,
+  hasTarget: boolean,
+  unshown: boolean
+): string {
+  if (!hasTarget || !source.field_key)
+    return 'The linked record default is misconfigured. Ask the form owner to fix it, then discard this row and add it again.';
+
+  const selector =
+    formId && source.field_type !== 'hidden'
+      ? internalState[formId]?.fields?.[source.field_key]
+      : undefined;
+  const label =
+    selector && !selector.isHiddenField && selector.onThisForm
+      ? selector.displayText?.trim()
+      : undefined;
+  if (Array.isArray(fieldValues[source.field_key])) {
+    const field = label ? ` "${label}"` : '';
+    return `The linked record default cannot use a list from the field${field}. Ask the form owner to use a single-value field, then discard this row and add it again.`;
+  }
+  if (unshown) {
+    const field = label ? ` for "${label}"` : '';
+    return `Robin supplied a record${field} that was not shown on the form. Select it from a table on this form, then discard this row and add it again. If no table lists it, ask the form owner for help.`;
+  }
+  const selection = label ? `in "${label}"` : 'on the form';
+  return `Select a linked record ${selection}, then discard this row and add it again.`;
+}
+
+// Both create paths retry the entire provisional row, including locked defaults.
+function creationLinks(
+  row: HubRow,
+  relations: HubRow['relations']
+): HubRelationWrites {
+  if (row.defaultError) throw new Error(row.defaultError);
+  const links: HubRelationWrites = Object.create(null);
+  for (const [key, cell] of Object.entries(relations ?? {})) {
+    if (cell.items.length) links[key] = cell.items.map(({ id }) => id);
+  }
+  return links;
 }
 
 const touchesLink = (edit: RelationEdit | undefined, id: string) =>
@@ -1762,8 +2118,42 @@ export function entryIdsShifted(
 }
 
 /**
+ * The live values of the form fields a table's row filters and dynamic hub
+ * reference read, keyed by form field id. The Hub's published copy of the
+ * table names those fields by id, so this is what lets another reader load
+ * the rows this table shows.
+ */
+export function hubFilterFieldValues(
+  properties: {
+    hub_filters?: HubFilter[];
+    hub_dynamic?: boolean;
+    hub_id_field?: string;
+    hub_id_field_key?: string;
+  },
+  values: Record<string, any>
+): Record<string, unknown> | null {
+  const held: Record<string, unknown> = Object.create(null);
+  for (const filter of properties.hub_filters ?? []) {
+    if (!filter.field_key || VALUELESS_OPERATORS.includes(filter.operator))
+      continue;
+    const value = values[filter.field_key];
+    if (value == null || value === '') continue;
+    // Omitting the value of a narrowing filter could grant a broader read.
+    if (!filter.field_id) return null;
+    held[filter.field_id] = value;
+  }
+  // Sent as the table itself reads it, so another reader resolves the same hub
+  if (properties.hub_dynamic) {
+    if (!properties.hub_id_field) return null;
+    const hubRef = dynamicHubRef(properties.hub_id_field_key, values);
+    if (hubRef) held[properties.hub_id_field] = hubRef;
+  }
+  return held;
+}
+
+/**
  * The `where` conditions (ANDed by the Hub) a table's row filters resolve to.
- * A filter whose form field is empty or gone is left off, so it matches all rows.
+ * An empty or missing form field drops only its own filter.
  */
 export function hubFilterWhere(
   filters: HubFilter[] | undefined,

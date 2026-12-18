@@ -1,5 +1,9 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { fieldValues } from '../../../../utils/init';
+import {
+  _clearShownHubRecords,
+  isShownRecord
+} from '../../../../utils/shownHubRecords';
 import { useHubTableSource } from '../useHubTableSource';
 
 const HUBS = [
@@ -13,6 +17,7 @@ const element = {
     columns: [],
     hub_id: '',
     hub_dynamic: true,
+    hub_id_field: 'hub-picker',
     hub_id_field_key: 'which_hub'
   }
 };
@@ -34,6 +39,7 @@ const entriesFor = (hubId: string) => [
 describe('useHubTableSource - hub chosen by hidden field', () => {
   afterEach(() => {
     delete (fieldValues as any).which_hub;
+    _clearShownHubRecords();
   });
 
   test('a slower load for the previous hub does not replace the current one', async () => {
@@ -64,6 +70,9 @@ describe('useHubTableSource - hub chosen by hidden field', () => {
     await act(async () => pending.orgs.resolve(schemaFor('orgs')));
     expect(result.current.entryIds).toEqual(['e-people']);
     expect(result.current.loading).toBe(false);
+    expect(result.current.getHubScope()).toEqual({
+      fieldValues: { 'hub-picker': 'people' }
+    });
     expect(dataHubAction).not.toHaveBeenCalledWith(
       expect.objectContaining({ hubId: 'hub-orgs' })
     );
@@ -124,6 +133,7 @@ describe('useHubTableSource - hub chosen by hidden field', () => {
       expect(result.current.errors).toEqual(['Still offline'])
     );
     expect(result.current.rowsStale).toBe(true);
+    expect(result.current.getHubScope()).toBeNull();
     act(() => result.current.refetch());
     await waitFor(() => expect(result.current.entryIds).toEqual(['e-people']));
     expect(result.current.rowsStale).toBe(false);
@@ -155,5 +165,32 @@ describe('useHubTableSource - hub chosen by hidden field', () => {
     // Saved: catch up with the hub the field now names.
     rerender({ blockRefetch: false });
     await waitFor(() => expect(result.current.entryIds).toEqual(['e-people']));
+  });
+
+  test.each([
+    ['clearing the hub field', ''],
+    ['naming a hub that does not exist', 'no-such-hub']
+  ])('%s stops the old rows counting as shown', async (_change, nextRef) => {
+    (fieldValues as any).which_hub = 'orgs';
+    const client = {
+      dataHubAction: jest.fn(({ hubId }: any) =>
+        Promise.resolve(entriesFor(hubId))
+      ),
+      getHubSchemas: jest.fn((ids: string[]) =>
+        Promise.resolve(schemaFor(ids[0]))
+      )
+    };
+    const { result, rerender } = renderHook(() =>
+      useHubTableSource({ element, client, formId: 'form', enabled: true })
+    );
+    await waitFor(() => expect(result.current.entryIds).toEqual(['e-orgs']));
+    expect(isShownRecord('form', 'hub-orgs', 'e-orgs')).toBe(true);
+
+    (fieldValues as any).which_hub = nextRef;
+    rerender();
+    await waitFor(() => expect(result.current.entryIds).toEqual([]));
+
+    expect(isShownRecord('form', 'hub-orgs', 'e-orgs')).toBe(false);
+    expect(result.current.getHubScope()).toBeNull();
   });
 });
