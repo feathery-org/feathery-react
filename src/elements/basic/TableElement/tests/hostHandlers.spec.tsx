@@ -700,6 +700,75 @@ describe('a hub spreadsheet table', () => {
     expect(live).not.toHaveProperty('viewport');
     expect(live).not.toHaveProperty('selection');
   });
+
+  it('heads a labelled column with its label while logic still keys it by hub field key', async () => {
+    const getHubSchemas = () =>
+      Promise.resolve({
+        hubs: [
+          {
+            id: 'hub1',
+            fields: [
+              { id: 'hf1', key: 'name', type: 'text' },
+              { id: 'hf2', key: 'email', type: 'text' }
+            ]
+          }
+        ]
+      });
+    await renderHubTable(
+      { hub_field_labels: { hf1: 'Customer name', hf2: '' } },
+      { getHubSchemas }
+    );
+
+    await screen.findByRole('columnheader', { name: /Customer name/ });
+    // An empty label falls back to the hub key.
+    expect(
+      screen.getByRole('columnheader', { name: /^email/ })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: /^name/ })).toBeNull();
+    expect(handlers().getLiveState().columns).toEqual([
+      { name: 'name', fieldKey: 'name' },
+      { name: 'email', fieldKey: 'email' }
+    ]);
+    expect(handlers().getRow(0)).toEqual({
+      name: 'Alice',
+      email: 'alice@test.com'
+    });
+  });
+
+  it('shows a classic column’s label in its header and sends row data keyed by name', async () => {
+    const onClick = jest.fn();
+    render(
+      <TableElement
+        element={makeElement({
+          columns: [
+            { ...HUB_COLUMNS[0], label: 'Customer name' },
+            HUB_COLUMNS[1]
+          ],
+          data_source: 'hub',
+          hub_id: 'hub1',
+          enable_editing: false,
+          actions: [{ label: 'Send' }]
+        })}
+        formId={FORM}
+        responsiveStyles={mockStyles()}
+        client={{ dataHubAction }}
+        onClick={onClick}
+      />
+    );
+    await screen.findByText('Alice');
+
+    const headers = screen
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent);
+    expect(headers).toEqual(expect.arrayContaining(['Customer name', 'Email']));
+    expect(headers).not.toContain('Name');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Send' })[0]);
+    expect(onClick).toHaveBeenCalledWith({
+      action: 'Send',
+      rowIndex: 0,
+      rowData: { Name: 'Alice', Email: 'alice@test.com' }
+    });
+  });
 });
 
 describe('the spreadsheet handle', () => {
