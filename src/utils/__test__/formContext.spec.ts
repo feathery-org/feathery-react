@@ -92,6 +92,59 @@ describe('feathery.generateDocuments logic-rule method routing', () => {
     }
   );
 
+  describe('generationId', () => {
+    const generationId = '6f1c3a52-9b7e-4d2a-8c11-0e5f4b3a2d19';
+
+    it('rejects an id that is not a UUID before saving', async () => {
+      await expect(
+        getFormContext(uuid).generateDocuments({
+          documentIds: ['tpl-1'],
+          generationId: 'household-209'
+        })
+      ).rejects.toThrow('generationId must be a UUID');
+      expect(client.flushCustomFields).not.toHaveBeenCalled();
+      expect(flow).not.toHaveBeenCalled();
+    });
+
+    it('forwards the id and keeps a plain call a fill', async () => {
+      await getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        generationId
+      });
+      expect(flow.mock.calls[0][0]).toMatchObject({
+        generation_id: generationId,
+        envelope_action: 'fill'
+      });
+    });
+
+    it('still signs when the call asks to', async () => {
+      await getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        generationId,
+        signMethod: 'docusign'
+      });
+      expect(flow.mock.calls[0][0].envelope_action).toBeUndefined();
+      await getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        generationId,
+        envelopeAction: 'sign'
+      });
+      expect(flow.mock.calls[1][0].envelope_action).toBe('sign');
+    });
+
+    it('rejects a headless call instead of dropping the id', async () => {
+      const headlessUuid = 'formContext-headless-generationId';
+      setFormInternalState(headlessUuid, { fields: {}, client } as any);
+      await expect(
+        getFormContext(headlessUuid).generateDocuments({
+          documentIds: ['tpl-1'],
+          generationId
+        })
+      ).rejects.toThrow('generationId requires a mounted <Form />');
+      expect(client.generateDocuments).not.toHaveBeenCalled();
+    });
+  });
+
   it('forwards named mergeGroups intact next to plain ones', async () => {
     const named = { name: 'Packet A', documents: ['tpl-1', 'tpl-2'] };
     await getFormContext(uuid).generateDocuments({

@@ -917,8 +917,9 @@ export default class IntegrationClient {
       openInEditor ||
       isDocusignSignAction(action) ||
       hasPolymorphicDocument ||
-      // client-utils can't forward merge_groups either.
-      action.merge_groups?.length
+      // client-utils can't forward merge_groups or a generation id either.
+      action.merge_groups?.length ||
+      action.generation_id
     ) {
       return await this.generateEnvelopesForEditor({
         documentIds,
@@ -941,7 +942,8 @@ export default class IntegrationClient {
         sourceElementId: action.source_element_id,
         ccRecipients: action.cc_recipients,
         customFields: action.custom_fields,
-        hubAssociation: action.hub_association
+        hubAssociation: action.hub_association,
+        generationId: action.generation_id
       });
     }
 
@@ -1257,7 +1259,8 @@ export default class IntegrationClient {
     sourceElementId,
     ccRecipients,
     customFields,
-    hubAssociation
+    hubAssociation,
+    generationId: requestedGenerationId
   }: {
     documentIds: GenerateDocumentRef[];
     signers: Record<string, any>[];
@@ -1298,6 +1301,9 @@ export default class IntegrationClient {
       string | { listItems: string[]; value?: string }
     >;
     hubAssociation?: HubAssociation;
+    // A caller-chosen id scopes this generation's running lock and result, so
+    // several generations for one submission can run side by side.
+    generationId?: string;
   }) {
     const { userId } = initInfo();
     const hasExclusions = signers.some(
@@ -1357,7 +1363,8 @@ export default class IntegrationClient {
     // Derived from the request: a duplicate still hits the backend's running
     // lock, while a different grouping, visibility or draft gets its own cache.
     const generationId =
-      mergeGroups?.length && (openInEditor || reviewBeforeSend)
+      requestedGenerationId ??
+      (mergeGroups?.length && (openInEditor || reviewBeforeSend)
         ? uuidv5(
             JSON.stringify({ ...payload, draft }, (_key, value) =>
               value && typeof value === 'object' && !Array.isArray(value)
@@ -1370,7 +1377,7 @@ export default class IntegrationClient {
             ),
             GENERATION_ID_NAMESPACE
           )
-        : undefined;
+        : undefined);
     if (generationId) payload.generation_id = generationId;
 
     const url = `${getApiUrl()}document/form/generate/`;
@@ -1386,10 +1393,15 @@ export default class IntegrationClient {
     if (!response.ok)
       return { status: 'error', message: envelopeErrorMessage(data) };
     const finish = async (result: any) => {
-      if (
-        result?.status !== 'error' &&
-        generationId !== result?.generation_id
-      ) {
+      const echoed = result?.generation_id;
+      // A caller's id scopes the poll slot, so a result with no echo (a worker
+      // that predates echoing) is still this call's; only a different id isn't.
+      const mismatch =
+        requestedGenerationId && generationId
+          ? echoed != null &&
+            String(echoed).toLowerCase() !== generationId.toLowerCase()
+          : generationId !== echoed;
+      if (result?.status !== 'error' && mismatch) {
         return {
           status: 'error',
           message:
