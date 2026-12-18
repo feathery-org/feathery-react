@@ -797,6 +797,28 @@ describe('IntegrationClient', () => {
       });
       const mismatch = await integrationClient.generateEnvelopes(action);
       expect(mismatch.status).toBe('error');
+
+      // An older worker that doesn't echo the id still answered this call.
+      global.fetch.mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockResolvedValue({ files: ['doc1.pdf'] })
+      });
+      const unechoed = await integrationClient.generateEnvelopes(action);
+      expect(unechoed).toEqual({ files: ['doc1.pdf'] });
+
+      // The backend echoes ids lowercase; an uppercase id still matches.
+      global.fetch.mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockResolvedValue({
+          files: ['doc1.pdf'],
+          generation_id: generationId
+        })
+      });
+      const upper = await integrationClient.generateEnvelopes({
+        ...action,
+        generation_id: generationId.toUpperCase()
+      });
+      expect(upper.status).not.toBe('error');
     });
 
     it('does not treat a plain action as an editor action (regression)', async () => {
