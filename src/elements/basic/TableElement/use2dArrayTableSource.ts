@@ -6,9 +6,12 @@ import {
   deriveArrayColumns,
   deriveArrayFieldValues,
   isRaggedRows,
+  matchesRowsSnapshot,
   normalizeRows,
   ParsedArrayValue,
-  parseArrayTableValue
+  parseArrayTableValue,
+  RowsSnapshot,
+  snapshotRows
 } from './arrayTableSource';
 
 type Use2dArrayTableSourceProps = {
@@ -62,11 +65,20 @@ export function use2dArrayTableSource({
   // A logic rule can mutate the array in place (`value.forEach(r => r.push())`),
   // which leaves the reference untouched. The form-field source picks that up
   // because it only shallow-copies fieldValues and so shares the row arrays;
-  // this source derives new arrays, so it needs the content to be the dep.
-  const rawSignature = active ? JSON.stringify(raw ?? null) : '';
+  // this source derives new arrays, so it needs a content version as a dep.
+  // A cell-by-cell compare against a shallow snapshot costs no allocation
+  // unless something changed, and never serializes, so a value JSON cannot
+  // hold reaches parseArrayTableValue and its error banner.
+  const snapshotRef = useRef<RowsSnapshot>(snapshotRows(undefined));
+  const contentVersionRef = useRef(0);
+  if (!matchesRowsSnapshot(snapshotRef.current, raw)) {
+    snapshotRef.current = snapshotRows(raw);
+    contentVersionRef.current += 1;
+  }
+  const contentVersion = contentVersionRef.current;
   const parsed = useMemo(
     () => (active ? parseArrayTableValue(raw, fieldKey) : NO_ROWS),
-    [active, raw, rawSignature, fieldKey, dataVersion]
+    [active, raw, contentVersion, fieldKey, dataVersion]
   );
 
   const rowsRef = useRef(parsed.rows);

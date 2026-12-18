@@ -261,6 +261,34 @@ describe('TableElement - 2d_array source', () => {
     ).toEqual(['Alice', '30', 'added']);
   });
 
+  it('shows the error banner, not a crash, for a value JSON cannot hold', () => {
+    const circular: any = { a: 1 };
+    circular.self = circular;
+    for (const bad of [circular, BigInt(1)]) {
+      (fieldValues as any)[FIELD_KEY] = bad;
+      const { unmount } = renderTable();
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'table_data must be an array of arrays'
+      );
+      unmount();
+    }
+  });
+
+  it('renders cells JSON cannot hold instead of crashing', () => {
+    const circular: any = { a: 1 };
+    circular.self = circular;
+    (fieldValues as any)[FIELD_KEY] = [
+      ['Name', 'Count'],
+      [circular, BigInt(7)]
+    ];
+    renderTable();
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText('[object Object]')).toBeInTheDocument();
+    expect(screen.getByText('7')).toBeInTheDocument();
+  });
+
   it('renders placeholder columns in the builder, where the value is unknown', () => {
     renderTable({}, { editMode: true });
 

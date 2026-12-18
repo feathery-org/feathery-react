@@ -42,11 +42,50 @@ export function parseArrayTableValue(
 }
 
 // Cells render as text. Objects need JSON because they would otherwise
-// stringify to '[object Object]'.
+// stringify to '[object Object]'. A logic rule can still put in a value JSON
+// cannot hold (a circular object, a BigInt inside an object), which must not
+// throw during render.
 export function castArrayCell(value: any): string {
   if (value === null || value === undefined) return '';
-  if (typeof value === 'object') return JSON.stringify(value);
+  if (typeof value === 'object') {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return String(value);
+    }
+  }
   return stringifyWithNull(value);
+}
+
+// A shallow copy of each row: enough to tell on a later render whether a
+// logic rule changed the array in place (`value.forEach(r => r.push(x))`),
+// without serializing the whole value on every render.
+export type RowsSnapshot = { raw: any; rows: any[] | null };
+
+export const snapshotRows = (raw: any): RowsSnapshot => ({
+  raw,
+  rows: Array.isArray(raw)
+    ? raw.map((row) => (Array.isArray(row) ? [...row] : row))
+    : null
+});
+
+// Compares cell references, not content: a string is immutable, so the value
+// itself is enough; for an array, the same rows holding the same cells mean
+// nothing was changed in place. (An object cell mutated in place is not seen;
+// cells are expected to be plain values.)
+export function matchesRowsSnapshot(snapshot: RowsSnapshot, raw: any) {
+  if (snapshot.raw !== raw) return false;
+  const before = snapshot.rows;
+  if (!Array.isArray(raw) || !before) return true;
+  if (before.length !== raw.length) return false;
+  return raw.every((row, rowIndex) => {
+    const prev = before[rowIndex];
+    if (!Array.isArray(row) || !Array.isArray(prev)) return row === prev;
+    return (
+      row.length === prev.length &&
+      row.every((cell, cellIndex) => cell === prev[cellIndex])
+    );
+  });
 }
 
 export const arrayColumnKey = (tableId: string, columnIndex: number) =>

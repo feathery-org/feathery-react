@@ -3,8 +3,10 @@ import {
   deriveArrayColumns,
   deriveArrayFieldValues,
   isRaggedRows,
+  matchesRowsSnapshot,
   normalizeRows,
-  parseArrayTableValue
+  parseArrayTableValue,
+  snapshotRows
 } from '../arrayTableSource';
 
 describe('parseArrayTableValue', () => {
@@ -115,10 +117,20 @@ describe('deriveArrayColumns / deriveArrayFieldValues', () => {
 
 describe('isRaggedRows', () => {
   it('is true only when a row differs from the widest row', () => {
-    expect(isRaggedRows([['A', 'B'], ['1', '2', '3']])).toBe(true);
+    expect(
+      isRaggedRows([
+        ['A', 'B'],
+        ['1', '2', '3']
+      ])
+    ).toBe(true);
     expect(isRaggedRows([['A', 'B'], ['1']])).toBe(true);
 
-    expect(isRaggedRows([['A', 'B'], ['1', '2']])).toBe(false);
+    expect(
+      isRaggedRows([
+        ['A', 'B'],
+        ['1', '2']
+      ])
+    ).toBe(false);
     expect(isRaggedRows([['A']])).toBe(false);
     expect(isRaggedRows([])).toBe(false);
   });
@@ -134,14 +146,78 @@ describe('normalizeRows', () => {
   });
 
   it('pads without casting, so cells keep their original types', () => {
-    expect(normalizeRows([['Name', 'Age'], ['Alice', 30, true]])).toEqual([
+    expect(
+      normalizeRows([
+        ['Name', 'Age'],
+        ['Alice', 30, true]
+      ])
+    ).toEqual([
       ['Name', 'Age', ''],
       ['Alice', 30, true]
     ]);
   });
 
   it('leaves an already-rectangular array untouched', () => {
-    const rows = [['A', 'B'], ['1', '2']];
+    const rows = [
+      ['A', 'B'],
+      ['1', '2']
+    ];
     expect(normalizeRows(rows)).toEqual(rows);
+  });
+});
+
+describe('castArrayCell with values JSON cannot hold', () => {
+  it('falls back to plain text instead of throwing', () => {
+    const circular: any = { a: 1 };
+    circular.self = circular;
+    expect(castArrayCell(circular)).toBe('[object Object]');
+    expect(castArrayCell({ big: BigInt(1) })).toBe('[object Object]');
+    expect(castArrayCell(BigInt(12))).toBe('12');
+  });
+});
+
+describe('snapshotRows / matchesRowsSnapshot', () => {
+  it('matches the same untouched array', () => {
+    const rows = [
+      ['Name', 'Age'],
+      ['Alice', 30]
+    ];
+    expect(matchesRowsSnapshot(snapshotRows(rows), rows)).toBe(true);
+  });
+
+  it('sees an in-place change to a row, a cell or the row list', () => {
+    const rows: any[][] = [['Name'], ['Alice']];
+    let snapshot = snapshotRows(rows);
+    rows[1].push(30);
+    expect(matchesRowsSnapshot(snapshot, rows)).toBe(false);
+
+    snapshot = snapshotRows(rows);
+    rows[1][0] = 'Alicia';
+    expect(matchesRowsSnapshot(snapshot, rows)).toBe(false);
+
+    snapshot = snapshotRows(rows);
+    rows.push(['Bob']);
+    expect(matchesRowsSnapshot(snapshot, rows)).toBe(false);
+
+    snapshot = snapshotRows(rows);
+    rows[2] = 'not a row' as any;
+    expect(matchesRowsSnapshot(snapshot, rows)).toBe(false);
+  });
+
+  it('sees a new value replacing the old one', () => {
+    const snapshot = snapshotRows([['Name']]);
+    expect(matchesRowsSnapshot(snapshot, [['Name']])).toBe(false);
+    expect(matchesRowsSnapshot(snapshotRows('[["A"]]'), '[["B"]]')).toBe(false);
+  });
+
+  it('compares a string value by value alone', () => {
+    expect(matchesRowsSnapshot(snapshotRows('[["A"]]'), '[["A"]]')).toBe(true);
+  });
+
+  it('never serializes, so circular and BigInt values do not throw', () => {
+    const circular: any = ['x'];
+    circular.push(circular);
+    const rows = [['Name'], circular, [BigInt(1)]];
+    expect(matchesRowsSnapshot(snapshotRows(rows), rows)).toBe(true);
   });
 });
