@@ -87,6 +87,14 @@ export function canRunAction(
     return allowed.length === 0 || allowed.includes(props.trigger?.action);
   }
   if (![...stepEvents, ...elementEvents].includes(event)) return true;
+  // A table cell edit is saved after its change rules start, so a server-side
+  // rule would act on the answers from before the edit.
+  if (
+    event === 'change' &&
+    logicRule.server_side &&
+    props.trigger?.type === 'table'
+  )
+    return false;
 
   const runAfterEvent = logicRule.metadata?.after_click;
   const key = event === 'submit' ? 'beforeSubmit' : 'beforeClickActions';
@@ -113,6 +121,8 @@ export function canRunAction(
     // on every servar the event reports as changed, not just the primary one.
     const changedServarIds = [
       trigger._servarId ?? '',
+      // A table cell edit also matches rules bound to the table itself.
+      trigger._elementId ?? '',
       ...(trigger._relatedServarIds ?? [])
     ];
     if (changedServarIds.some((id) => logicRule.elements.includes(id)))

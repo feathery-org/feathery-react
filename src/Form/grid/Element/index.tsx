@@ -69,6 +69,7 @@ const Element = ({ node, form }: any) => {
     runElementActions,
     buttonOnClick,
     tableOnClick,
+    tableOnChange,
     fieldOnChange,
     inlineErrors,
     setInlineErrors,
@@ -129,6 +130,8 @@ const Element = ({ node, form }: any) => {
         submitCustom={submitCustom}
         buttonLoaders={buttonLoaders}
         client={form.client}
+        servarByKey={form.servarByKey}
+        onCellsChange={(writes: any) => tableOnChange(el, writes)}
       />
     );
   else if (type === 'tab')

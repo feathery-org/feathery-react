@@ -114,13 +114,71 @@ export function compareSortableValues(
  * Returns `null` past the last editable cell (forward) or before the first one
  * (backward) so the caller can commit-and-stay instead of wrapping around.
  */
+/**
+ * The rows each column was written at, in the order written. Change rules run
+ * once per column rather than once per cell, so a pasted block cannot start a
+ * run per cell.
+ */
+export function editedRowsByColumn(
+  writes: Array<{ fieldKey: string; rowIndex: number }>
+): Map<string, number[]> {
+  const rowsByColumn = new Map<string, number[]>();
+  writes.forEach(({ fieldKey, rowIndex }) => {
+    const rows = rowsByColumn.get(fieldKey) ?? [];
+    if (!rows.includes(rowIndex)) rows.push(rowIndex);
+    rowsByColumn.set(fieldKey, rows);
+  });
+  return rowsByColumn;
+}
+
+/**
+ * Cell writes as they sit once `deletedRows` are gone: a write to a deleted
+ * row is dropped, and each remaining write moves up by the deleted rows above
+ * it. Both use the stored row indices from before the deletions.
+ */
+export function writesAfterRowDeletes<T extends { rowIndex: number }>(
+  writes: T[],
+  deletedRows: number[]
+): T[] {
+  const deleted = new Set(deletedRows);
+  return writes
+    .filter(({ rowIndex }) => !deleted.has(rowIndex))
+    .map((write) => ({
+      ...write,
+      rowIndex:
+        write.rowIndex -
+        deletedRows.filter((row) => row < write.rowIndex).length
+    }));
+}
+
+/**
+ * The change-rule triggers for a set of cell writes: one per edited column,
+ * carrying the field, the table and every stored row that changed.
+ */
+export function tableChangeTriggers(
+  tableId: string,
+  writes: Array<{ fieldKey: string; rowIndex: number }>,
+  servarByKey: Map<string, { id: string }>
+) {
+  return Array.from(editedRowsByColumn(writes), ([fieldKey, rowIndices]) => ({
+    id: fieldKey,
+    _servarId: servarByKey.get(fieldKey)?.id,
+    _elementId: tableId,
+    repeatIndex: rowIndices[0],
+    rowIndices,
+    type: 'table'
+  }));
+}
+
 export function getNextEditableCell(
   rowIndices: number[],
   columnCount: number,
   current: CellCoord,
-  backward: boolean
+  backward: boolean,
+  // Columns before this one are never editable and are stepped over.
+  firstCol = 0
 ): CellCoord | null {
-  if (columnCount <= 0) return null;
+  if (columnCount <= firstCol) return null;
 
   const rowPos = rowIndices.indexOf(current.rowIndex);
   if (rowPos === -1) return null;
@@ -131,7 +189,7 @@ export function getNextEditableCell(
 
   if (backward) {
     colIndex -= 1;
-    if (colIndex < 0) {
+    if (colIndex < firstCol) {
       colIndex = lastCol;
       pos -= 1;
     }
@@ -139,7 +197,7 @@ export function getNextEditableCell(
   } else {
     colIndex += 1;
     if (colIndex > lastCol) {
-      colIndex = 0;
+      colIndex = firstCol;
       pos += 1;
     }
     if (pos > rowIndices.length - 1) return null;
