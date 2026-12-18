@@ -1339,6 +1339,72 @@ describe('rows inserted before a save', () => {
   const addRow = () =>
     fireEvent.click(screen.getByRole('button', { name: '+ Add row' }));
 
+  test('a missing locked link blocks a manual create through undo until discard', async () => {
+    const client = hubClient();
+    renderTable(
+      {
+        columns: HUB_COLUMNS,
+        data_source: 'hub',
+        hub_id: 'hub1',
+        hidden_hub_fields: ['link'],
+        row_defaults: [
+          {
+            hub_field_id: 'link',
+            source: 'field',
+            field_type: 'hidden',
+            field_key: 'private_pick'
+          }
+        ]
+      },
+      {
+        client: {
+          ...client,
+          getHubSchemas: async () => ({
+            hubs: [
+              {
+                id: 'hub1',
+                fields: [
+                  HUB_FIELDS[0],
+                  {
+                    id: 'link',
+                    key: 'family',
+                    type: 'relation',
+                    relation_target_hub: 'families'
+                  }
+                ]
+              }
+            ]
+          })
+        }
+      }
+    );
+    await screen.findByText('Alice');
+    addRow();
+    editCell('Alice', 'Alicia');
+    expect(saveButton()).toBeEnabled();
+    fireEvent.doubleClick(screen.getAllByRole('gridcell')[1]);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'Cara' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(saveButton()).toBeDisabled();
+    expect(status()).toHaveTextContent('1 error');
+    expect(screen.getByText(/linked record.*discard/i)).not.toHaveTextContent(
+      'private_pick'
+    );
+    fireEvent.click(saveButton());
+    expect(
+      client.dataHubAction.mock.calls.filter(
+        ([args]) => args.operation !== 'get'
+      )
+    ).toHaveLength(0);
+    fireEvent.keyDown(grid(), { key: 'z', ctrlKey: true });
+    await waitFor(() => expect(screen.queryByText('Cara')).toBeNull());
+    expect(saveButton()).toBeDisabled();
+    discard();
+    await waitFor(() => expect(rowCount()).toBe(1));
+    expect(screen.queryByText(/linked record/i)).toBeNull();
+  });
+
   test('Discard removes an inserted Hub row and lets the table refetch again', async () => {
     const client = hubClient();
     const gets = () =>

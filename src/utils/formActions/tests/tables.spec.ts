@@ -3,8 +3,11 @@ import {
   addTableRow,
   deleteTableRow,
   focusTableCell,
+  getHubTableScopes,
   getTableIssues,
+  getTablePendingEdits,
   getTableRows,
+  saveTableEdits,
   setTableCells,
   setTableFindings,
   TableCellIssue,
@@ -53,7 +56,10 @@ describe('table form actions', () => {
       }))
     })),
     editCells: jest.fn((writes) =>
-      writes.map((write) => ({ ok: true as const, value: write.value }))
+      writes.map((write) => ({
+        ok: true as const,
+        value: 'value' in write ? write.value : write.relation
+      }))
     ),
     addRow: jest.fn(() => 0),
     deleteRow: jest.fn(),
@@ -61,6 +67,13 @@ describe('table form actions', () => {
     setFindings: jest.fn(() => []),
     focusCell: jest.fn(() => ({ ok: true as const })),
     getIssues: jest.fn(() => []),
+    getPendingEdits: () => null,
+    getHubScope: () => null,
+    saveEdits: jest.fn(async () => ({
+      ok: false as const,
+      reason: 'not_buffered' as const,
+      message: ''
+    })),
     ...over
   });
 
@@ -214,7 +227,10 @@ describe('table form actions', () => {
                   reason: 'read_only' as const,
                   message: 'Read only.'
                 }
-              : { ok: true as const, value: write.value }
+              : {
+                  ok: true as const,
+                  value: 'value' in write ? write.value : write.relation
+                }
           )
         )
       });
@@ -282,6 +298,33 @@ describe('table form actions', () => {
           },
           { fieldKey: 'name', reason: 'unknown_row' }
         ]
+      });
+    });
+
+    it('passes a relation delta to a relation cell and reports a record the form has not shown', () => {
+      const editCells = jest.fn(() => [
+        { ok: true as const, value: ['h1', 'h2'] },
+        {
+          ok: false as const,
+          reason: 'not_shown' as const,
+          message: "Record 'h9' is not shown on this form."
+        }
+      ]);
+      makeState(makeHandlers(liveState(), { editCells }));
+
+      const result = setTableCells(formUuid, TABLE, [
+        { rowIndex: 0, fieldKey: 'name', relation: { add: ['h1', 'h2'] } },
+        { rowIndex: 1, fieldKey: 'name', relation: { add: ['h9'] } }
+      ]);
+
+      expect(editCells).toHaveBeenCalledWith([
+        { rowIndex: 0, fieldKey: 'name', relation: { add: ['h1', 'h2'] } },
+        { rowIndex: 1, fieldKey: 'name', relation: { add: ['h9'] } }
+      ]);
+      expect(result).toMatchObject({
+        ok: true,
+        applied: [{ rowIndex: 0, fieldKey: 'name', value: ['h1', 'h2'] }],
+        rejected: [{ rowIndex: 1, fieldKey: 'name', reason: 'not_shown' }]
       });
     });
   });
@@ -354,7 +397,11 @@ describe('table form actions', () => {
       );
 
       expect(getTableIssues(formUuid, TABLE, { scope: 'table' })).toMatchObject(
-        { groups: [{ fieldKey: 'ssn', rows: [{ rowIndex: 0, value: '••••6789' }] }] }
+        {
+          groups: [
+            { fieldKey: 'ssn', rows: [{ rowIndex: 0, value: '••••6789' }] }
+          ]
+        }
       );
     });
   });
@@ -525,7 +572,12 @@ describe('table form actions', () => {
       const result = setTableFindings(formUuid, TABLE, [
         { entryId: 'e9', message: 'gone' },
         { rowIndex: 1, message: 'deleted' },
-        { rowIndex: 0, fieldKey: 'name', message: 'Fix.', suggestedValue: 'Al' },
+        {
+          rowIndex: 0,
+          fieldKey: 'name',
+          message: 'Fix.',
+          suggestedValue: 'Al'
+        },
         { rowIndex: 0, fieldKey: 'phone', message: 'No column' },
         { rowIndex: 0, fieldKey: '', message: 'Whole row' }
       ]);
@@ -554,7 +606,11 @@ describe('table form actions', () => {
         {
           focusCell: jest.fn((rowIndex) =>
             rowIndex === 1
-              ? { ok: false as const, reason: 'row_hidden' as const, message: 'hidden' }
+              ? {
+                  ok: false as const,
+                  reason: 'row_hidden' as const,
+                  message: 'hidden'
+                }
               : { ok: true as const }
           )
         }
@@ -630,7 +686,11 @@ describe('table form actions', () => {
             source: 'rule',
             value: 1
           },
-          { message: 'Row looks wrong', severity: 'warning', source: 'assistant' }
+          {
+            message: 'Row looks wrong',
+            severity: 'warning',
+            source: 'assistant'
+          }
         ]
       });
 
@@ -654,6 +714,124 @@ describe('table form actions', () => {
       expect(
         getTableIssues(formUuid, TABLE, { scope: 'row', rowIndex: 99 })
       ).toMatchObject({ ok: false, reason: 'unknown_row' });
+    });
+  });
+
+  describe('saving a table', () => {
+    const waiting = {
+      revision: 'rev-1',
+      edits: 2,
+      deletions: 0,
+      newRows: 1,
+      blocked: false
+    };
+
+    it('reads what the save bar holds and saves it through the grid', async () => {
+      const saveEdits = jest.fn(async () => ({
+        ok: true as const,
+        saved: 2,
+        created: [{ rowIndex: 2, entryId: 'entry3' }],
+        rowErrors: []
+      }));
+      makeState(
+        makeHandlers(liveState(), { getPendingEdits: () => waiting, saveEdits })
+      );
+
+      expect(getTablePendingEdits(formUuid, TABLE)).toEqual({
+        ok: true,
+        ...waiting
+      });
+      await expect(
+        saveTableEdits(formUuid, TABLE, waiting.revision)
+      ).resolves.toMatchObject({
+        ok: true,
+        saved: 2,
+        created: [{ rowIndex: 2, entryId: 'entry3' }]
+      });
+      expect(markInteraction).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps an unloaded hub out of the classic non-hub write path', () => {
+      makeState(makeHandlers(), {
+        currentStep: {
+          tables: [
+            { id: TABLE, position: [0], properties: { data_source: 'hub' } }
+          ]
+        }
+      });
+      expect(getHubTableScopes(formUuid)).toEqual({ ok: true, tables: [] });
+      expect(getTablePendingEdits(formUuid, TABLE)).toMatchObject({
+        ok: false,
+        reason: 'not_loaded'
+      });
+    });
+
+    it('says a table that saves each edit has nothing waiting', () => {
+      makeState(makeHandlers());
+      expect(getTablePendingEdits(formUuid, TABLE)).toMatchObject({
+        ok: false,
+        reason: 'not_buffered'
+      });
+    });
+
+    it('saves nothing in a table the person cannot see', async () => {
+      const saveEdits = jest.fn();
+      makeState(makeHandlers(liveState(), { saveEdits }), {
+        visiblePositions: { '0': [false] }
+      });
+
+      await expect(
+        saveTableEdits(formUuid, TABLE, waiting.revision)
+      ).resolves.toMatchObject({
+        ok: false,
+        reason: 'hidden'
+      });
+      expect(saveEdits).not.toHaveBeenCalled();
+      expect(markInteraction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the hub tables showing', () => {
+    const hubTable = (fieldValues: Record<string, unknown>) =>
+      makeHandlers(liveState(), { getHubScope: () => ({ fieldValues }) });
+    const table = (id: string, index: number) => ({
+      id,
+      position: [index],
+      properties: {}
+    });
+
+    it('reports only the hub tables the person can see on the current step', () => {
+      makeState(undefined, {
+        currentStep: {
+          key: 'step-1',
+          tables: [
+            table('shown', 0),
+            table('hidden', 1),
+            table('plain', 2),
+            table('not-rendered', 3)
+          ]
+        },
+        visiblePositions: { '1': [false] },
+        tables: new Map([
+          ['shown', hubTable({ 'form-field-1': 'NORDEN' })],
+          ['hidden', hubTable({ 'form-field-1': 'OTHER' })],
+          ['plain', makeHandlers()]
+        ])
+      });
+
+      expect(getHubTableScopes(formUuid)).toEqual({
+        ok: true,
+        tables: [
+          { tableId: 'shown', fieldValues: { 'form-field-1': 'NORDEN' } }
+        ]
+      });
+    });
+
+    it('answers not_loaded before the form has a step', () => {
+      expect(getHubTableScopes(formUuid)).toMatchObject({
+        ok: false,
+        reason: 'not_loaded'
+      });
     });
   });
 });

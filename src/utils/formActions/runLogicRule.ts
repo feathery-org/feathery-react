@@ -2,6 +2,7 @@ import internalState from '../internalState';
 import { runLogicRuleById } from '../../Form/logic';
 import { FieldChange } from '../logicRuleResult';
 import { LogicRule, ToolRuleParameter } from '../../types/Form';
+import { noteHostWrittenValues } from '../shownHubRecords';
 import {
   awaitPendingInlineErrors,
   diffInlineErrorSnapshots,
@@ -96,6 +97,8 @@ export async function runLogicRule(
   markInteraction();
   const fromStepKey = getLiveStepKey(state) ?? '';
   const errorsBefore = snapshotInlineErrors(state);
+  // The rule's code may put a param in a field, and the host chose it.
+  noteHostWrittenValues(formUuid, Object.values(params));
   const run = await runLogicRuleById(ruleId, params, formUuid);
   if (!run.ok) {
     return {
