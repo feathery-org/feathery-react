@@ -559,3 +559,44 @@ export const confirmDeleteButtonStyle = {
     color: colors.white
   }
 } as const;
+
+export const selectionColumnStyle = {
+  width: '40px',
+  padding: '0 0 0 16px'
+} as const;
+
+export const selectionCheckboxStyle = {
+  width: '16px',
+  height: '16px',
+  margin: 0,
+  cursor: 'pointer',
+  verticalAlign: 'middle'
+} as const;
+
+export const selectionBarStyle = {
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap' as const,
+  gap: '8px',
+  padding: '8px 16px',
+  backgroundColor: colors.blue50,
+  borderBottom: `1px solid ${colors.gray200}`,
+  fontSize: '14px',
+  color: colors.gray900
+} as const;
+
+export const selectionCountStyle = {
+  fontWeight: 500,
+  marginRight: '4px'
+} as const;
+
+export const selectionClearStyle = {
+  border: 'none',
+  background: 'none',
+  padding: 0,
+  marginLeft: 'auto',
+  color: colors.blue700,
+  textDecoration: 'underline',
+  cursor: 'pointer',
+  fontSize: '14px'
+} as const;
