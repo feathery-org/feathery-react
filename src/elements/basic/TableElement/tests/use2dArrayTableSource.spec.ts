@@ -56,3 +56,14 @@ describe('use2dArrayTableSource row index guards', () => {
     });
   });
 });
+
+describe('use2dArrayTableSource with an empty header row', () => {
+  it('offers no Add Row and adds nothing, since there are no columns', () => {
+    const { result, updateFieldValues } = renderSource([[]]);
+
+    expect(result.current.canAddRow).toBe(false);
+    result.current.handleAddRow();
+    result.current.handleInsertRow(0);
+    expect(updateFieldValues).not.toHaveBeenCalled();
+  });
+});

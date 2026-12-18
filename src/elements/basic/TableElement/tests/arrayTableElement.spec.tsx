@@ -143,6 +143,14 @@ describe('TableElement - 2d_array source', () => {
     expect(screen.getByText('+ Add Row')).toBeInTheDocument();
   });
 
+  it('hides Add Row when the header row is empty, as there are no columns', () => {
+    (fieldValues as any)[FIELD_KEY] = [[]];
+    renderTable({ enable_editing: true, add_delete_rows: true });
+
+    expect(screen.queryByText('+ Add Row')).not.toBeInTheDocument();
+    expect(screen.getByText('No data available')).toBeInTheDocument();
+  });
+
   it('edits the right underlying row when the table is sorted', () => {
     (fieldValues as any)[FIELD_KEY] = [['Name'], ['Alice'], ['Bob'], ['Carol']];
     const updateFieldValues = jest.fn();

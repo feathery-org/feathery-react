@@ -206,9 +206,10 @@ export function use2dArrayTableSource({
   const handleInsertRow = useCallback(
     (atIndex: number) => {
       const rows = rowsRef.current.map((row) => [...row]);
-      // Without a header row there are no columns to shape the new row to.
-      if (!rows.length) return;
       const columnCount = arrayColumnCount(rows);
+      // Without a header row, or with an empty one (`[[]]`), there are no
+      // columns to shape the new row to.
+      if (!rows.length || !columnCount) return;
       const at = Math.min(Math.max(atIndex, 0), rows.length - 1);
       rows.splice(at + 1, 0, Array(columnCount).fill(''));
       // No submitCustom: a new row stays provisional until its first edit.
@@ -252,9 +253,9 @@ export function use2dArrayTableSource({
     arrayColumns,
     arrayFieldValues,
     errors,
-    // Without a header row nothing defines the columns, so there is no shape
-    // to add a row to.
-    canAddRow: active && !parsed.error && parsed.rows.length > 0,
+    // Without columns (no header row, or an empty one) there is no shape to
+    // add a row to.
+    canAddRow: active && !parsed.error && arrayColumns.length > 0,
     handleCellEdit,
     handleCellsEdit,
     handleAddRow,
