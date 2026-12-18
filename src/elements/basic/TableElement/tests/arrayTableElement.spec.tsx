@@ -192,6 +192,46 @@ describe('TableElement - 2d_array source', () => {
     expect(submitCustom).toHaveBeenCalledWith(normalized);
   });
 
+  it('normalizes a second ragged value that replaces a first one', () => {
+    (fieldValues as any)[FIELD_KEY] = [['A', 'B'], ['1']];
+    const updateFieldValues = jest.fn();
+    const element = makeElement();
+    const { rerender } = render(
+      <TableElement
+        element={element}
+        responsiveStyles={responsiveStyles}
+        updateFieldValues={updateFieldValues}
+        submitCustom={jest.fn()}
+        editMode={false}
+      />
+    );
+    expect(updateFieldValues).toHaveBeenLastCalledWith({
+      [FIELD_KEY]: [
+        ['A', 'B'],
+        ['1', '']
+      ]
+    });
+
+    // The mock does not apply writes, so the table is still ragged when a
+    // logic rule replaces the value with another ragged one.
+    (fieldValues as any)[FIELD_KEY] = [['X'], ['1', '2']];
+    rerender(
+      <TableElement
+        element={element}
+        responsiveStyles={responsiveStyles}
+        updateFieldValues={updateFieldValues}
+        submitCustom={jest.fn()}
+        editMode={false}
+      />
+    );
+    expect(updateFieldValues).toHaveBeenLastCalledWith({
+      [FIELD_KEY]: [
+        ['X', ''],
+        ['1', '2']
+      ]
+    });
+  });
+
   it('does not write back when the array is already rectangular', () => {
     (fieldValues as any)[FIELD_KEY] = [
       ['Name', 'Age'],

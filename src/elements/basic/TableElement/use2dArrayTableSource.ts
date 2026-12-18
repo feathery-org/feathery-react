@@ -135,11 +135,17 @@ export function use2dArrayTableSource({
   // A ragged array is padded for display, so persist that same shape. The
   // write is queued behind the SDK's interaction gate, so a page view alone
   // never writes -- it lands with the visitor's first interaction.
-  const needsNormalizing = active && !parsed.error && isRaggedRows(parsed.rows);
+  // Memoized: the scan walks every row. The effect also re-runs on new
+  // content, so a second ragged value is written back even though
+  // needsNormalizing stayed true.
+  const needsNormalizing = useMemo(
+    () => active && !parsed.error && isRaggedRows(parsed.rows),
+    [active, parsed]
+  );
   useEffect(() => {
     if (!needsNormalizing) return;
     commitRef.current(normalizeRows(rowsRef.current), true);
-  }, [needsNormalizing]);
+  }, [needsNormalizing, contentVersion, fieldKey]);
 
   // Applies cell writes to a copy of the rows; returns whether any landed.
   const applyWrites = useCallback(
