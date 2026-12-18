@@ -155,7 +155,8 @@ export function use2dArrayTableSource({
         const columnIndex = keyToIndex[key];
         if (columnIndex === undefined) return;
         // Row 0 holds the headers, so data row N lives at N + 1.
-        const target = rows[rowIndex + 1];
+        // A negative index would land on the header row.
+        const target = rowIndex < 0 ? undefined : rows[rowIndex + 1];
         if (!target) return;
         while (target.length <= columnIndex) target.push('');
         target[columnIndex] = value;
@@ -221,7 +222,8 @@ export function use2dArrayTableSource({
   const handleDeleteRow = useCallback(
     (rowIndex: number) => {
       const rows = rowsRef.current.map((row) => [...row]);
-      if (rowIndex + 1 >= rows.length) return;
+      // A negative index would splice out the header row.
+      if (rowIndex < 0 || rowIndex + 1 >= rows.length) return;
       rows.splice(rowIndex + 1, 1);
       commit(rows, true);
     },
