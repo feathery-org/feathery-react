@@ -780,7 +780,7 @@ export const getFormContext = (formUuid: string) => {
         (!signMethod && !signers?.length && !toolbarActions?.length && !redirect
           ? download
             ? 'download'
-            : mergeGroups?.length
+            : mergeGroups?.length || generationId
             ? 'fill'
             : undefined
           : undefined);
