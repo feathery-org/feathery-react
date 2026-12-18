@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import TableElement from '../index';
 import { fieldValues } from '../../../../utils/init';
+import { featheryWindow } from '../../../../utils/browser';
 import { _clearUnsavedWorkRegistry } from '../../../../utils/unsavedWork';
 
 const FIELD_KEY = 'table_data';
@@ -366,6 +367,15 @@ describe('TableElement - 2d_array source in Spreadsheet mode', () => {
   };
   const save = () =>
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const discard = () => {
+    const confirmSpy = jest
+      .spyOn(featheryWindow(), 'confirm')
+      .mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    confirmSpy.mockRestore();
+  };
+  const syntheticKeys = () =>
+    Object.keys(fieldValues).filter((key) => key.startsWith('__array_'));
 
   it('keeps the saved cell edits when the same Save also deletes a row', () => {
     const { submitCustom } = renderSpreadsheet();
@@ -397,5 +407,25 @@ describe('TableElement - 2d_array source in Spreadsheet mode', () => {
     expect(submitCustom).toHaveBeenCalledTimes(1);
     expect(submitCustom).toHaveBeenCalledWith({ [FIELD_KEY]: expected });
     expect((fieldValues as any)[FIELD_KEY]).toEqual(expected);
+  });
+
+  it('Discard removes an inserted row and leaks no column keys', () => {
+    const { submitCustom } = renderSpreadsheet();
+    fireEvent.click(screen.getByRole('button', { name: '+ Add row' }));
+    // The provisional row is in the array, but not submitted.
+    expect((fieldValues as any)[FIELD_KEY]).toHaveLength(5);
+    expect(submitCustom).not.toHaveBeenCalled();
+
+    editCell('Alice', 'Alicia');
+    discard();
+
+    expect((fieldValues as any)[FIELD_KEY]).toEqual([
+      ['Name', 'Email'],
+      ['Alice', 'alice@test.com'],
+      ['Bob', 'bob@test.com'],
+      ['Carol', 'carol@test.com']
+    ]);
+    expect(submitCustom).not.toHaveBeenCalled();
+    expect(syntheticKeys()).toEqual([]);
   });
 });

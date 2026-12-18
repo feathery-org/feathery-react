@@ -814,6 +814,9 @@ function TableElement({
     // otherwise Discard would leave an empty row (and, for a Hub, one that
     // blocks every background refetch) that nothing else can clean up.
     if (isHub) hub.discardNewRows();
+    // The rows live in one array value, not in one field per column.
+    else if (is2dArray)
+      arraySource.handleRemoveRowsLocal([...pendingAddRowsRef.current]);
     else {
       [...pendingAddRowsRef.current]
         .sort((a, b) => b - a)
@@ -826,6 +829,8 @@ function TableElement({
     bumpRowIdentity,
     isHub,
     hub.discardNewRows,
+    is2dArray,
+    arraySource.handleRemoveRowsLocal,
     fieldMutations.handleRemoveRowLocal
   ]);
 

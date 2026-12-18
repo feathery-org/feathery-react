@@ -36,6 +36,7 @@ type Use2dArrayTableSourceReturn = {
   handleInsertRow: (atIndex: number) => void;
   handleDeleteRow: (rowIndex: number) => void;
   handleSaveEdits: (writes: CellWrite[], deletedRows: number[]) => void;
+  handleRemoveRowsLocal: (rowIndices: number[]) => void;
 };
 
 const NO_COLUMNS: Column[] = [];
@@ -209,6 +210,24 @@ export function use2dArrayTableSource({
     [commit]
   );
 
+  // Takes back provisional rows (a Spreadsheet Discard). They were never
+  // submitted, so this only updates the local value.
+  const handleRemoveRowsLocal = useCallback(
+    (rowIndices: number[]) => {
+      const rows = rowsRef.current.map((row) => [...row]);
+      let changed = false;
+      [...rowIndices]
+        .sort((a, b) => b - a)
+        .forEach((rowIndex) => {
+          if (rowIndex < 0 || rowIndex + 1 >= rows.length) return;
+          rows.splice(rowIndex + 1, 1);
+          changed = true;
+        });
+      if (changed) commit(rows, false);
+    },
+    [commit]
+  );
+
   return {
     arrayColumns,
     arrayFieldValues,
@@ -221,6 +240,7 @@ export function use2dArrayTableSource({
     handleAddRow,
     handleInsertRow,
     handleDeleteRow,
-    handleSaveEdits
+    handleSaveEdits,
+    handleRemoveRowsLocal
   };
 }
