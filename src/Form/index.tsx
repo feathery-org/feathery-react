@@ -140,6 +140,7 @@ import { canPersistLinkSecret } from '../utils/accessLink';
 import type { LinkConfirmOutcome, LinkRedemption } from '../utils/accessLink';
 import Lottie from '../elements/components/Lottie';
 import Watermark from '../elements/components/Watermark';
+import { publishDocumentPacket } from '../elements/components/DocumentEditor/useDocumentPacket';
 import Grid from './grid';
 import { preloadStepFields } from '../elements/fields';
 import { DEFAULT_MOBILE_BREAKPOINT, getViewport } from '../elements/styles';
@@ -1665,10 +1666,34 @@ function Form({
                 );
             }
           };
+          const containerId = editorContainerId(action);
           await submitDocumentSourceFiles(action);
           const data = await client.generateEnvelopes(action);
           if (!data) throw new Error('Document generation failed');
           if (data.status === 'error') throw new Error(data.message);
+          if (containerId) {
+            if (data.editor_mode !== 'overlay') {
+              // Same hand-off as the button: the container loads the packet
+              // and its toolbar runs the outcome, firing document_review rules
+              // as it goes. The action rides along because no button holds
+              // it. The method resolves once the documents are in the editor.
+              publishDocumentPacket({
+                containerId,
+                documents: action.documents ?? [],
+                envelopes: data.envelopes ?? [],
+                action,
+                formKey: client.formKey
+              });
+              return { ...data, editorContainer: containerId };
+            }
+            // The server fell back to the overlay; clear the container so it
+            // doesn't keep showing an earlier packet.
+            publishDocumentPacket({
+              containerId,
+              documents: [],
+              envelopes: []
+            });
+          }
           if (action.envelope_action === 'open_in_editor') {
             return await new Promise((resolve, reject) => {
               // What the completing finalize returned, so the method resolves
@@ -1677,7 +1702,11 @@ function Form({
               let finalized: any;
               setReviewViewerPayload({
                 payload: data,
-                action,
+                // Like the button, a container that fell back opens the
+                // overlay.
+                action: containerId
+                  ? { ...action, editor_mode: 'overlay' }
+                  : action,
                 onFinalize: async ({
                   envelopes,
                   envelopeAction,
@@ -3882,41 +3911,23 @@ function Form({
 
           // The server can override a saved container target for mixed types.
           if (data.editor_mode === 'overlay' && containerId) {
-            const win = featheryWindow() as any;
-            const cleared = { containerId, documents: [], envelopes: [] };
             // Keep an explicitly empty packet so remounting the old container
             // cannot fall back to its templates' previous generated envelopes.
-            win.__featheryDocxEditorDrafts = {
-              ...(win.__featheryDocxEditorDrafts ?? {}),
-              [containerId]: cleared
-            };
-            win.dispatchEvent(
-              new CustomEvent('feathery-docx-editor-refresh', {
-                detail: cleared
-              })
-            );
+            publishDocumentPacket({
+              containerId,
+              documents: [],
+              envelopes: []
+            });
             containerId = '';
           }
           if (containerId) {
-            const refreshDetail = {
+            // Stored for a container on another step (consumed on mount) and
+            // announced to one already on screen.
+            publishDocumentPacket({
               containerId,
               documents: action.documents ?? [],
               envelopes: data.envelopes ?? []
-            };
-            const win = featheryWindow() as any;
-            win.__featheryDocxEditorDrafts = {
-              ...(win.__featheryDocxEditorDrafts ?? {}),
-              [containerId]: refreshDetail
-            };
-            // Tell any mounted document-editor container to reload the freshly
-            // generated envelope (needed when the editor is on the same step as
-            // the button; a different-step editor consumes the stored draft on
-            // mount).
-            win.dispatchEvent(
-              new CustomEvent('feathery-docx-editor-refresh', {
-                detail: refreshDetail
-              })
-            );
+            });
           } else if (action.envelope_action === 'open_in_editor') {
             // Open the review viewer with the generated envelopes instead of
             // running the download/save/sign handling immediately; it runs

@@ -10,7 +10,11 @@ import DocxEditor from '../DocxEditor';
 import EditorPreview from './EditorPreview';
 import DocumentTabs from './DocumentTabs';
 import PptxDocumentPacket from './PptxDocumentPacket';
-import { useDocumentPacket } from './useDocumentPacket';
+import {
+  pendingPacket,
+  REFRESH_EVENT,
+  useDocumentPacket
+} from './useDocumentPacket';
 import {
   EDITOR_PLACEHOLDER_ERROR_COLOR,
   EDITOR_PLACEHOLDER_STYLE
@@ -19,6 +23,7 @@ import SignedEnvelopeView from '../DocxEditor/SignedEnvelopeView';
 import FeatheryClient, { API_URL } from '../../../utils/featheryClient';
 import {
   envelopeSourceUrl,
+  type DocumentPacket,
   type EditorEnvelope as Envelope
 } from './documentPacket';
 import { featheryWindow, openTab } from '../../../utils/browser';
@@ -85,6 +90,38 @@ function resolveTargetAction(containerId?: string): {
     }
   }
   return {};
+}
+
+// The action this container shows. A packet from feathery.generateDocuments
+// carries its own action, since no button holds it; otherwise it's the button
+// that targets this container. Follows each new packet, so a later generate —
+// from the SDK or a button — swaps the toolbar, signers and sign method too.
+type TargetAction = ReturnType<typeof resolveTargetAction>;
+
+function sdkTarget(packet?: DocumentPacket): TargetAction | undefined {
+  return packet?.action
+    ? { action: packet.action, formKey: packet.formKey }
+    : undefined;
+}
+
+function useTargetAction(containerId?: string): TargetAction {
+  const [sdk, setSdk] = useState(() => sdkTarget(pendingPacket(containerId)));
+  useEffect(() => {
+    setSdk(sdkTarget(pendingPacket(containerId)));
+    if (!containerId) return;
+    const win = featheryWindow() as any;
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<DocumentPacket>).detail;
+      if (detail?.containerId !== containerId) return;
+      setSdk(sdkTarget(detail));
+    };
+    win.addEventListener?.(REFRESH_EVENT, handler);
+    return () => win.removeEventListener?.(REFRESH_EVENT, handler);
+  }, [containerId]);
+  return useMemo(
+    () => sdk ?? resolveTargetAction(containerId),
+    [sdk, containerId]
+  );
 }
 
 // How it was sent: this session's record, else the backend's.
@@ -191,7 +228,7 @@ export default function DocumentEditorContainer({
     action: targetAction,
     formKey,
     buttonId
-  } = useMemo(() => resolveTargetAction(containerId), [containerId]);
+  } = useTargetAction(containerId);
   // Carries the form key and draft flag so getCurrentEnvelope,
   // finalizeEnvelope, and finalizeEnvelopeReview scope to the workflow and
   // resolve unpublished draft document overrides in draft preview.

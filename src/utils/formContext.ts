@@ -78,6 +78,20 @@ const uploadFieldIdByKey = (steps: any, fieldKey: string): string | null => {
   return null;
 };
 
+/** The id of the document editor container named by `ref` (its id or key), or
+ * '' when no step holds one. */
+const documentEditorContainerId = (steps: any, ref: string): string => {
+  for (const step of Object.values(steps ?? {}) as any[]) {
+    const match = (step?.subgrids ?? []).find(
+      (container: any) =>
+        !!container?.properties?.document_editor &&
+        (container.id === ref || (!!container.key && container.key === ref))
+    );
+    if (match) return match.id;
+  }
+  return '';
+};
+
 /** Whether any step of the form holds a document editor container, the current step or not. */
 const formHasDocumentElement = (steps: any): boolean =>
   (Object.values(steps ?? {}) as any[]).some((step) =>
@@ -440,6 +454,7 @@ export const getFormContext = (formUuid: string) => {
       toolbarActions,
       readOnly,
       closeOnAction,
+      editorContainer,
       emailSubject,
       emailBlurb,
       notification,
@@ -508,13 +523,26 @@ export const getFormContext = (formUuid: string) => {
       toolbarActions?: ('sign' | 'download' | 'save' | 'draft' | 'print')[];
       // Only for envelopeAction 'open_in_editor': true locks the PDF fields in
       // the review viewer, like the Generate Documents action's editor "Read
-      // only" setting. Has no effect on docx or pptx documents. Defaults to
-      // false.
+      // only" setting. In the overlay it has no effect on docx or pptx
+      // documents; with editorContainer it locks the Word editor too.
+      // Defaults to false.
       readOnly?: boolean;
       // Only for envelopeAction 'open_in_editor': false keeps the editor open
       // after a toolbar action, and the flow continues once the filler closes
       // it. Defaults to true.
       closeOnAction?: boolean;
+      // Only for envelopeAction 'open_in_editor': the id or key of a Document
+      // Editor container to open the documents in, instead of the overlay —
+      // what a Generate Documents button with that container as its editor
+      // does. The container may be on any step; it shows the documents once
+      // it's on screen. The method resolves as soon as they're handed over
+      // (with `editorContainer` set to the container's id); the container's
+      // toolbar then runs Sign / Draft / Download / Save, firing
+      // document_review rules. As with the button, the server opens the
+      // overlay instead when the documents can't be edited natively (mixed or
+      // non-template sources, merge groups, PDF-converted templates); the
+      // method then resolves like an overlay review, without editorContainer.
+      editorContainer?: string;
       // Only for signMethod 'docusign': the subject and body of the envelope's
       // signing email, as sendDocusignEnvelope takes them.
       emailSubject?: string;
@@ -686,6 +714,34 @@ export const getFormContext = (formUuid: string) => {
             "generateDocuments: signer IDs require signMethod 'docusign'"
           )
         );
+      }
+      let containerId = '';
+      if (editorContainer !== undefined) {
+        if (envelopeAction !== 'open_in_editor') {
+          return Promise.reject(
+            new Error(
+              "generateDocuments: editorContainer requires envelopeAction 'open_in_editor'"
+            )
+          );
+        }
+        if (!formState.generateEnvelopeFlow) {
+          return Promise.reject(
+            new Error(
+              'generateDocuments: editorContainer requires a mounted <Form />'
+            )
+          );
+        }
+        containerId = documentEditorContainerId(
+          formState.steps,
+          editorContainer
+        );
+        if (!containerId) {
+          return Promise.reject(
+            new Error(
+              `generateDocuments: no document editor container with id or key ${editorContainer}`
+            )
+          );
+        }
       }
       if (draft) {
         if (
@@ -891,6 +947,7 @@ export const getFormContext = (formUuid: string) => {
             ...(closeOnAction !== undefined
               ? { editor_close_on_action: closeOnAction }
               : {}),
+            ...(containerId ? { editor_mode: containerId } : {}),
             email_subject: emailSubject,
             email_blurb: emailBlurb,
             notification,
