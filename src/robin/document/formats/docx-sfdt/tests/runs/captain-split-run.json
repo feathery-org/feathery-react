@@ -3,32 +3,11 @@
  "fixture": "hilb-williams.sfdt.json (private corpus)",
  "input": {
   "intent": "Split the Homeowners Coverages and Limits table: move Dwelling, Contents and Water Backup rows into a second table with the same header below the first, and keep the row shading alternating in both tables.",
-  "scope": {
-   "ids": [
-    "n757",
-    "n758",
-    "n768",
-    "n787",
-    "n823",
-    "n754",
-    "n778",
-    "n779",
-    "n782",
-    "n785",
-    "n780",
-    "n783",
-    "n786",
-    "n789",
-    "n792",
-    "n795"
-   ]
-  },
   "formats": {},
   "changes": [
    {
     "kind": "insert_after",
     "anchor": "n757",
-    "container": "c3e9b64842cea72c",
     "node": {
      "id": "n754",
      "kind": "paragraph"
@@ -37,7 +16,6 @@
    {
     "kind": "insert_after",
     "anchor": "n757",
-    "container": "c3e9b64842cea72c",
     "node": {
      "kind": "table",
      "style": "f99",

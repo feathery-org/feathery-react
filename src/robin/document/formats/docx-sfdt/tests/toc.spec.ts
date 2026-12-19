@@ -7,13 +7,12 @@
 import { WriteInput } from '../../../envelope';
 import { comparableText, toFixedPoint } from '../../../proof';
 import { DocumentSession } from '../../../session';
-import { NfNode, NormalForm, baseOf, shapeOf } from '../../../tree';
+import { NfNode, NormalForm, baseOf } from '../../../tree';
 import { makeView } from '../../../view';
 import { prepareWrite } from '../../../verbs';
 import { docxPack } from '../index';
 import { NORMALIZATIONS } from '../projections';
 import { tocField, tocSources, unsupportedSwitches } from '../toc';
-import { docxTree } from '../tree';
 import { refreshTableOfContents } from '../../../../../elements/components/DocxEditor/toc/refreshToc';
 import { TocShape, flagship, withToc } from './tocFixture';
 
@@ -22,7 +21,7 @@ function stateOf(native: string) {
   const host = { serialize: () => doc, open: (x: string) => { doc = x; }, canUndo: () => false, undo: () => {}, canRedo: () => false, redo: () => {}, readOnly: () => false };
   return new DocumentSession({ pack: docxPack, host, target: { type: 'envelope', id: 'e' } }).state;
 }
-const write = (native: string, w: Partial<WriteInput>) => prepareWrite(stateOf(native), { intent: 'test', scope: { ids: [] }, ...w } as WriteInput);
+const write = (native: string, w: Partial<WriteInput>) => prepareWrite(stateOf(native), { intent: 'test', ...w } as WriteInput);
 const normalized = (nf: NormalForm) => comparableText(docxPack, toFixedPoint(NORMALIZATIONS, nf));
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 /** The commit plan for a verified write, as the reconciler asks for it. */
@@ -52,19 +51,19 @@ describe.each<[TocShape, string, number]>([
     if (!toc) throw new Error('no contents');
     const entry = toc.paragraphs[1];
     const run = runs(entry).find((r) => /^[A-Z0-9]/.test(String(r.text)) && !/^(HYPERLINK|PAGEREF|TOC)/.test(String(r.text).trim()) && !/^\d+$/.test(String(r.text))) as NfNode;
-    const r = write(native, { scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: baseOf(run), node: { kind: 'run', text: 'Renamed' } }] });
+    const r = write(native, { changes: [{ kind: 'replace', id: run.id, base: baseOf(run), node: { kind: 'run', text: 'Renamed' } }] });
     expect(r.outcome).toBe('refused');
     if (r.outcome !== 'refused') return;
     const problem = (r.refusal.problems ?? [r.refusal]).find((p) => p.invariant === 'derived-content');
     expect(problem?.hint).toBe('the table of contents is refreshed from the headings after your change; edit the headings');
     // a paragraph inserted among the entries is refused too
     const parent = s.view.placement(entry.id)?.parent as NfNode;
-    const inside = write(native, { changes: [{ kind: 'insert_after', anchor: entry.id, container: shapeOf(parent, docxTree), node: { kind: 'paragraph', inlines: [{ kind: 'run', text: 'x' }] } } as never] });
+    const inside = write(native, { changes: [{ kind: 'insert_after', anchor: entry.id, node: { kind: 'paragraph', inlines: [{ kind: 'run', text: 'x' }] } } as never] });
     expect(inside.outcome === 'refused' && (inside.refusal.problems ?? [inside.refusal]).map((x) => x.invariant)).toEqual(['derived-content']);
     // the heading itself is the model's to edit, and the fact says what the rebuild lists
     const [heading] = tocSources(s.view.nf, toc);
     const hr = runs(heading.node)[0];
-    const ok = write(native, { scope: { ids: [hr.id] }, changes: [{ kind: 'replace', id: hr.id, base: baseOf(hr), node: { kind: 'run', ...(hr.style ? { style: hr.style } : {}), text: 'Renamed Heading' } }] });
+    const ok = write(native, { changes: [{ kind: 'replace', id: hr.id, base: baseOf(hr), node: { kind: 'run', ...(hr.style ? { style: hr.style } : {}), text: 'Renamed Heading' } }] });
     expect(ok.outcome).toBe('verified');
     if (ok.outcome !== 'verified') return;
     // what the rebuild did is the live editor's to report (the lane proves the fact): nothing is
@@ -101,7 +100,7 @@ it('a contents table whose styles no paragraph is in still ends the plan with th
   expect(toc && [...toc.styles]).toEqual(['No Such Style']);
   const p = (s.view.nf.root.sections as NfNode[])[1].blocks as NfNode[];
   const run = runs(p[1])[0];
-  const r = write(native, { scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: baseOf(run), node: { kind: 'run', text: 'Changed' } }] });
+  const r = write(native, { changes: [{ kind: 'replace', id: run.id, base: baseOf(run), node: { kind: 'run', text: 'Changed' } }] });
   expect(r.outcome).toBe('verified');
   if (r.outcome !== 'verified') return;
   expect(r.facts.map((f) => f.name)).not.toContain('toc');
@@ -114,7 +113,7 @@ it('a contents table someone typed is not a field: no rebuild, no fact, nothing 
   expect(tocField(s.view.nf)).toBeNull();
   const p = (s.view.nf.root.sections as NfNode[])[0].blocks as NfNode[];
   const run = runs(p[1]).find((r) => String(r.text).trim()) as NfNode;
-  const r = write(native, { scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: baseOf(run), node: { kind: 'run', text: 'Typed' } }] });
+  const r = write(native, { changes: [{ kind: 'replace', id: run.id, base: baseOf(run), node: { kind: 'run', text: 'Typed' } }] });
   expect(r.outcome).toBe('verified');
   if (r.outcome !== 'verified') return;
   expect(r.facts.map((f) => f.name)).not.toContain('toc');
@@ -131,7 +130,7 @@ describe('review of the rebuild (PR 1956), off the editor', () => {
     const title = runs(toc.paragraphs[0]).find((r) => r.text === 'Contents of this proposal ') as NfNode;
     expect(toc.ids.has(title.id)).toBe(false);
     expect(toc.ids.has(toc.paragraphs[0].id)).toBe(false);
-    const r = write(native, { scope: { ids: [title.id] }, changes: [{ kind: 'replace', id: title.id, base: baseOf(title), node: { kind: 'run', text: 'In this proposal ' } }] });
+    const r = write(native, { changes: [{ kind: 'replace', id: title.id, base: baseOf(title), node: { kind: 'run', text: 'In this proposal ' } }] });
     expect(invariantsOf(r)).toEqual(['verified']);
     // the title is outside what N1 admits: a changed title is a difference
     const changed = copy(s.view.nf);
@@ -144,7 +143,7 @@ describe('review of the rebuild (PR 1956), off the editor', () => {
     const s = stateOf(native);
     const toc = tocField(s.view.nf) as NonNullable<ReturnType<typeof tocField>>;
     const all = toc.paragraphs.map((p) => p.id);
-    const del = (ids: string[]) => write(native, { scope: { ids }, changes: ids.map((id) => ({ kind: 'delete', id, base: baseOf(s.view.get(id) as NfNode) })) });
+    const del = (ids: string[]) => write(native, { changes: ids.map((id) => ({ kind: 'delete', id, base: baseOf(s.view.get(id) as NfNode) })) });
     expect(invariantsOf(del(all))).toEqual(['verified']);
     expect(invariantsOf(del(all.slice(1, 3)))).toEqual(['derived-content']);
   });
@@ -160,7 +159,7 @@ describe('review of the rebuild (PR 1956), off the editor', () => {
     expect(tocField(plain.view.nf)).toBeNull();
     const p = (plain.view.nf.root.sections as NfNode[])[1].blocks as NfNode[];
     const run = runs(p[0])[0];
-    const r = prepareWrite(stateOf(flagship), { intent: 't', scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: baseOf(run), node: { kind: 'run', text: 'Changed' } }] } as WriteInput);
+    const r = prepareWrite(stateOf(flagship), { intent: 't', changes: [{ kind: 'replace', id: run.id, base: baseOf(run), node: { kind: 'run', text: 'Changed' } }] } as WriteInput);
     if (r.outcome !== 'verified') throw new Error(r.outcome);
     const planned = planOf(plain, r);
     expect(planned.steps.map((x) => x.seam)).toEqual(['text']);
@@ -170,7 +169,7 @@ describe('review of the rebuild (PR 1956), off the editor', () => {
     const toc = tocField(s.view.nf) as NonNullable<ReturnType<typeof tocField>>;
     const [heading] = tocSources(s.view.nf, toc);
     const hr = runs(heading.node)[0];
-    const w = write(native, { scope: { ids: [hr.id] }, changes: [{ kind: 'replace', id: hr.id, base: baseOf(hr), node: { kind: 'run', text: 'Renamed' } }] });
+    const w = write(native, { changes: [{ kind: 'replace', id: hr.id, base: baseOf(hr), node: { kind: 'run', text: 'Renamed' } }] });
     if (w.outcome !== 'verified') throw new Error(w.outcome);
     const withToc2 = planOf(s, w);
     expect(withToc2.steps.map((x) => x.seam)).toEqual(['text', 'toc']);
@@ -194,7 +193,7 @@ describe('review of the rebuild (PR 1956), off the editor', () => {
     const toc = tocField(s.view.nf) as NonNullable<ReturnType<typeof tocField>>;
     const code = runs(toc.paragraphs[0]).find((r) => /^\s*TOC\s/.test(String(r.text))) as NfNode;
     expect(toc.ids.has(code.id)).toBe(false);
-    const r = write(native, { scope: { ids: [code.id] }, changes: [{ kind: 'replace', id: code.id, base: baseOf(code), node: { kind: 'run', text: ' TOC \\o "1-2" \\h \\z ' } }] });
+    const r = write(native, { changes: [{ kind: 'replace', id: code.id, base: baseOf(code), node: { kind: 'run', text: ' TOC \\o "1-2" \\h \\z ' } }] });
     expect(invariantsOf(r)).toEqual(['verified']);
   });
 

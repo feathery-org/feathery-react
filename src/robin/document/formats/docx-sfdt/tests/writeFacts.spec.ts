@@ -107,10 +107,9 @@ function setup() {
     .filter((i) => i.kind === 'run')
     .map((i) => String(i.text ?? ''))
     .join('');
-  const write = (scope: string[]): WriteInput =>
+  const write = (): WriteInput =>
     ({
       intent: `Change ${field} to ${usd(now)}.`,
-      scope: { ids: scope },
       changes: fieldRuns.map((r) => ({
         kind: 'replace',
         id: r.id,
@@ -130,8 +129,6 @@ function setup() {
     totalName: binding(total).name,
     totalBefore,
     totalAfter: amount(totalBefore) - was + now,
-    fieldControls,
-    fieldRuns,
     write
   };
 }
@@ -140,27 +137,9 @@ describe('the formulas finalizer reports what it recomputed (staging c7efa827)',
   run(
     'write facts carry recomputed bound values: the total control, its binding name and its new value',
     () => {
-      const {
-        state,
-        total,
-        totalName,
-        totalBefore,
-        totalAfter,
-        fieldControls,
-        fieldRuns,
-        write
-      } = setup();
-      const totalRuns = (total.inlines as NfNode[]).map((i) => i.id);
-      // the scope that committed on staging: the model's own targets plus the total and its runs
-      const r = prepareWrite(
-        state,
-        write([
-          ...fieldRuns.map((x) => x.id),
-          ...fieldControls.map((c) => c.id),
-          total.id,
-          ...totalRuns
-        ])
-      );
+      const { state, total, totalName, totalBefore, totalAfter, write } =
+        setup();
+      const r = prepareWrite(state, write());
       expect(r.outcome).toBe('verified');
       if (r.outcome !== 'verified') return;
       const formulas = r.facts.find(
@@ -175,23 +154,13 @@ describe('the formulas finalizer reports what it recomputed (staging c7efa827)',
     }
   );
 
-  run(
-    'finalizer side effects are not charged to the declared scope: the model declares only its own targets',
-    () => {
-      const { state, total, fieldControls, fieldRuns, write } = setup();
-      const r = prepareWrite(
-        state,
-        write([
-          ...fieldRuns.map((x) => x.id),
-          ...fieldControls.map((c) => c.id)
-        ])
-      );
-      // before the fix: refused, invariant 'scope', the total's empty run removed outside the scope
-      expect(r.outcome === 'refused' ? r.refusal : null).toBeNull();
-      if (r.outcome !== 'verified') return;
-      const formulas = r.finalizerScope.find((f) => f.name === 'formulas');
-      expect(formulas?.ids).toEqual(expect.arrayContaining([total.id]));
-      expect(r.touched).toEqual(expect.arrayContaining([total.id]));
-    }
-  );
+  run("finalizer side effects are reported as the formulas finalizer's", () => {
+    const { state, total, write } = setup();
+    const r = prepareWrite(state, write());
+    expect(r.outcome === 'refused' ? r.refusal : null).toBeNull();
+    if (r.outcome !== 'verified') return;
+    const formulas = r.finalizerScope.find((f) => f.name === 'formulas');
+    expect(formulas?.ids).toEqual(expect.arrayContaining([total.id]));
+    expect(r.touched).toEqual(expect.arrayContaining([total.id]));
+  });
 });

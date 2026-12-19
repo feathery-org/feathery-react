@@ -7,7 +7,7 @@ import * as path from 'path';
 import { ReadResult, Verb, VerbResult, validateVerbResult } from '../../../envelope';
 import { conformanceProblems, packProblems } from '../../../pack';
 import { DocumentSession } from '../../../session';
-import { baseOf, NfNode, shapeOf } from '../../../tree';
+import { baseOf, NfNode } from '../../../tree';
 import { makeView } from '../../../view';
 import { prepareWrite } from '../../../verbs';
 import { docxPack } from '../index';
@@ -86,28 +86,23 @@ describe('the format pack', () => {
     expect(Object.keys(cell).indexOf('style')).toBeLessThan(Object.keys(cell).indexOf('blocks'));
   });
 
-  it('outlines at block level: every container with its shape prefix, rows and text boxes with a preview, no runs or cells', () => {
+  it('outlines at block level: rows and text boxes with a preview, no runs or cells, never a hash', () => {
     const { session, call } = mount();
     const outline = call('outline', {}) as { lines: string; depth: number };
     const lines = outline.lines.split('\n');
     const kinds = new Set(lines.map((l) => l.trim().split(' ')[1]).filter(Boolean));
     expect(kinds.has('run')).toBe(false);
     expect(kinds.has('cell')).toBe(false);
-    // the grammar: <id> <kind> [@<shape8>] <pack detail>, the shape on every container, never a base
+    // the grammar: <id> <kind> <pack detail>, never a base
     const view = session.state.view;
     for (const line of lines) {
-      const m = /^\s*(n\d+) (\w+)(?: @([0-9a-f]{8}))?/.exec(line);
+      const m = /^\s*(n\d+) (\w+)/.exec(line);
       if (!m) continue; // a story label
-      const node = view.get(m[1]) as NfNode;
-      const container = docxPack.tree.childLists(node).length > 0;
-      expect([m[1], m[3] !== undefined]).toEqual([m[1], container]);
-      if (m[3]) expect(shapeOf(node, docxPack.tree).startsWith(m[3])).toBe(true);
-      // a node with no content below its own fields has one hash for both
-      if (baseOf(node) !== shapeOf(node, docxPack.tree)) expect(line).not.toContain(baseOf(node).slice(0, 8));
+      expect(line).not.toContain(baseOf( view.get(m[1]) as NfNode).slice(0, 8));
     }
     // the cover title sits in a text box and a row's cells are joined: both findable from the outline
-    expect(lines.find((l) => / shape @\w+ text box "Commercial Combined Insurance Proposal"$/.test(l))).toBeDefined();
-    expect(lines.some((l) => / row @\w+ "Buildings \| 12 \| \$640\.50 \| \$7,686\.00"/.test(l))).toBe(true);
+    expect(lines.find((l) => / shape text box "Commercial Combined Insurance Proposal"$/.test(l))).toBeDefined();
+    expect(lines.some((l) => / row "Buildings \| 12 \| \$640\.50 \| \$7,686\.00"/.test(l))).toBe(true);
     // find still searches the full text, not the preview
     expect((call('find', { text: 'valid from' }) as { total: number }).total).toBeGreaterThan(0);
     // the flagship outline stays small: about 3.7k tokens at three characters a token
@@ -143,15 +138,15 @@ describe('the format pack', () => {
     expect(mount().session.descriptor()).not.toHaveProperty('listStyles');
   });
 
-  it('accepts the outline\'s shape prefix as a container in a write', () => {
+  it('adds a row beside an anchor named from the outline', () => {
     const { call, next } = mount();
     const lines = (call('outline', {}) as { lines: string }).lines.split('\n');
-    const [, id, shape8] = /^\s*(n\d+) table @([0-9a-f]{8})/.exec(lines.find((l) => / table @/.test(l)) as string) as RegExpExecArray;
-    const table = nodeOf(call('read', { ids: [id] }), id) as unknown as { rows: Array<Record<string, unknown>> };
+    const [, id] = /^\s*(n\d+) table/.exec(lines.find((l) => / table /.test(l)) as string) as RegExpExecArray;
+    const table = nodeOf(call('read', { ids: [id] }), id) as unknown as { rows: Array<Record<string, unknown>>; };
     const row = table.rows[1];
     const copy = JSON.parse(JSON.stringify(row, (k, v) => (k === 'id' || k === 'base' || k === 'shape' ? undefined : v)));
     next();
-    const r = call('write', { intent: 'Add a line.', scope: { ids: [String(row.id)] }, changes: [{ kind: 'insert_after', anchor: row.id, container: shape8, node: copy }] }) as { ok: boolean };
+    const r = call('write', { intent: 'Add a line.', changes: [{ kind: 'insert_after', anchor: row.id, node: copy }] }) as { ok: boolean };
     expect(r).toEqual(expect.objectContaining({ ok: true }));
   });
 
@@ -159,7 +154,7 @@ describe('the format pack', () => {
     const { session, call } = mount();
     const para = session.state.view.nodes().find((n) => n.kind === 'paragraph' && /valid from/.test(JSON.stringify(n))) as NfNode;
     const run = (para.inlines as NfNode[]).find((i) => i.kind === 'run' && /valid from/.test(String(i.text))) as NfNode;
-    const r = call('write', { intent: 'Bold it.', scope: { ids: [run.id] }, changes: [{ kind: 'set', target: { id: run.id, shape: shapeOf(run, docxPack.tree), match: { text: 'valid from', span: { start: 0, end: 10 } } }, props: { bold: true } }] }) as { ok: boolean; refusal: { hint: string } };
+    const r = call('write', { intent: 'Bold it.', changes: [{ kind: 'set', target: { id: run.id, match: { text: 'valid from', span: { start: 0, end: 10 } } }, props: { bold: true } }] }) as { ok: boolean; refusal: { hint: string } };
     expect(r.ok).toBe(false);
     expect(r.refusal.hint).toMatch(new RegExp(`${para.id} reads "valid from" at \\[\\d+, \\d+\\)`));
   });
@@ -220,7 +215,7 @@ describe('the format pack', () => {
     expect(session.descriptor()).not.toHaveProperty('bindingErrors');
     const total = session.state.view.nodes().find((n) => n.kind === 'paragraph' && JSON.stringify(n).includes('"Total"')) as NfNode;
     const node = { kind: 'paragraph', inlines: [{ kind: 'run', text: 'Total ' }, { kind: 'control', binding: { name: 'PriorTermTotalPremium', expr: 'sum(PriorTermPremium)', type: 'currency' }, inlines: [{ kind: 'run', text: '$0.00' }] }] };
-    const out = call('write', { intent: 'Add the prior term total.', scope: { ids: [total.id] }, changes: [{ kind: 'replace', id: total.id, base: baseOf(total), node }] }) as { ok: boolean };
+    const out = call('write', { intent: 'Add the prior term total.', changes: [{ kind: 'replace', id: total.id, base: baseOf(total), node }] }) as { ok: boolean };
     expect(out.ok).toBe(true);
     expect(session.descriptor()).not.toHaveProperty('bindingErrors');
   });
@@ -300,7 +295,7 @@ describe('the format pack', () => {
     const read = nodeOf(call('read', { ids: [control.id] }), control.id) as unknown as Record<string, unknown>;
     const node = JSON.parse(JSON.stringify(read, (k, v) => (['base', 'shape', 'usedBy', 'derived', 'pending'].includes(k) ? undefined : v)));
     node.binding = { ...node.binding, expr: `mul(${node.binding.expr},1)` };
-    const r = call('write', { intent: 'Write the formula out.', scope: { ids: [control.id] }, changes: [{ kind: 'replace', id: control.id, base: read.base, node }] }) as { ok: boolean };
+    const r = call('write', { intent: 'Write the formula out.', changes: [{ kind: 'replace', id: control.id, base: read.base, node }] }) as { ok: boolean };
     expect(r.ok).toBe(true);
     // both controls are in the document until the card is resolved; the bindings count the new one
     expect(count()).toBe(before);
@@ -309,7 +304,7 @@ describe('the format pack', () => {
   it('refuses deleting a bound table that formulas read, naming them (WP2 T9)', () => {
     const { call } = mount();
     const control = nodeOf(call('read', { ids: ['n534'] }), 'n534');
-    const r = call('write', { intent: 'Delete the motor table.', scope: { ids: ['n534'] }, changes: [{ kind: 'delete', id: 'n534', base: control.base }] }) as {
+    const r = call('write', { intent: 'Delete the motor table.', changes: [{ kind: 'delete', id: 'n534', base: control.base }] }) as {
       ok: boolean;
       refusal: { invariant: string; read: string[]; destroyed: string; problems?: Array<{ invariant: string }> };
     };
@@ -328,9 +323,8 @@ describe('the format pack', () => {
       Array.isArray(v) ? v.map(strip) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v as object).filter(([k]) => !['base', 'shape', 'usedBy', 'derived'].includes(k)).map(([k, x]) => [k, strip(x)])) : v;
     const result = call('write', {
       intent: 'Add another Stock line to the property premium table.',
-      scope: { ids: ['n169'] },
-      changes: [{ kind: 'insert_after', anchor: 'n169', container: table.shape, node: strip(row) }]
-    }) as { ok: boolean; committed: boolean; landed: string; facts: Array<{ kind: string; name?: string; summary: string }>; trace: { committed: { seams: string[] }; proof: { outcome: string } }; refusal?: unknown };
+      changes: [{ kind: 'insert_after', anchor: 'n169', node: strip(row) }]
+    }) as { ok: boolean; committed: boolean; landed: string; facts: Array<{ kind: string; name?: string; summary: string }>; trace: { committed: { seams: string[] }; proof: { outcome: string } }; refusal?: unknown; };
     expect(result.refusal).toBeUndefined();
     expect(result).toEqual(expect.objectContaining({ ok: true, committed: true, landed: 'card' }));
     expect(result.trace.committed.seams).toEqual(['splice']);
@@ -351,7 +345,6 @@ describe('the format pack', () => {
     const run = (control.inlines as Array<{ id: string; text: string }>)[0];
     const r = call('write', {
       intent: 'Rename the client.',
-      scope: { ids: [run.id] },
       changes: [{ kind: 'replace', id: run.id, base: (run as unknown as { base: string }).base, node: { ...JSON.parse(JSON.stringify(run)), base: undefined, shape: undefined, text: 'Contoso Foods' } }]
     }) as { ok: boolean; facts: Array<{ name?: string; ids: string[] }>; refusal?: unknown };
     expect(r.refusal).toBeUndefined();
@@ -363,7 +356,7 @@ describe('the format pack', () => {
     const { call } = mount();
     const start = nodeOf(call('read', { ids: ['n172'] }), 'n172');
     expect(start.kind).toBe('bookmark');
-    const r = call('write', { intent: 'Remove the bookmark start.', scope: { ids: ['n172'] }, changes: [{ kind: 'delete', id: 'n172', base: start.base }] }) as { refusal: { invariant: string } };
+    const r = call('write', { intent: 'Remove the bookmark start.', changes: [{ kind: 'delete', id: 'n172', base: start.base }] }) as { refusal: { invariant: string } };
     expect(r.refusal.invariant).toBe('bookmark-pair-broken');
   });
 
@@ -375,9 +368,8 @@ describe('the format pack', () => {
     const body = nodeOf(read, 'n38');
     const r = call('write', {
       intent: 'Add an introduction line and drop the conditions paragraph.',
-      scope: { ids: ['n38'] },
       changes: [
-        { kind: 'insert_after', anchor: 'n36', container: section.shape, node: { style: body.style, markStyle: body.markStyle, inlines: [{ text: 'This section covers buildings, contents and stock.' }] } },
+        { kind: 'insert_after', anchor: 'n36', node: { style: body.style, markStyle: body.markStyle, inlines: [{ text: 'This section covers buildings, contents and stock.' }] } },
         { kind: 'delete', id: 'n38', base: body.base }
       ]
     }) as { ok: boolean; trace: { proof: { outcome: string; reversible: boolean } }; refusal?: unknown };
@@ -459,8 +451,7 @@ describe('verifying a write the model got wrong', () => {
     const table = state.view.get('n119') as NfNode;
     const r = prepareWrite(state, {
       intent: 'Split the table.',
-      scope: { ids: ['n119'] },
-      changes: [{ kind: 'insert_after', anchor: 'n119', container: 'x', node: { kind: 'table', rows: (table.rows as NfNode[]).slice(0, 1).map((x) => JSON.parse(JSON.stringify(x))) } }]
+      changes: [{ kind: 'insert_after', anchor: 'n119', node: { kind: 'table', rows: (table.rows as NfNode[]).slice(0, 1).map((x) => JSON.parse(JSON.stringify(x))) } }]
     } as never);
     expect(r.outcome).not.toBe('verified');
   });
@@ -473,7 +464,6 @@ describe('verifying a write the model got wrong', () => {
     const restyled = (style: string, formats?: Record<string, unknown>) =>
       prepareWrite(state, {
         intent: 'Give the row a new look.',
-        scope: { ids: [row.id] },
         ...(formats ? { formats } : {}),
         changes: [{ kind: 'replace', id: row.id, base: baseOf(row), node: { id: row.id, kind: 'row', style, cells: cells.map((c) => ({ id: c.id, kind: c.kind })) } }]
       } as never);

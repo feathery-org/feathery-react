@@ -3,8 +3,8 @@
  * point the form dispatches to.
  *
  * The session holds the current normal form with its residue and engine ids, re-read from the
- * editor before every verb so the virtual document is the live one; the engine's history stack;
- * and the per-turn write journal. `dispatch` takes a bridge payload (contract section 10) and
+ * editor before every verb so the virtual document is the live one; and the engine's history
+ * stack. `dispatch` takes a bridge payload (contract section 10) and
  * returns the bridge response or a dispatch failure; `descriptor` is what the form sends in
  * request context (section 9).
  */
@@ -31,8 +31,6 @@ import {
 } from './envelope';
 import { ENGINE_HISTORY_LIMIT, EngineHistory, HistoryOutcome } from './history';
 import { IdTable } from './ids';
-import { WriteJournal, journalKey } from './loop';
-import { renderOutline } from './outline';
 import type {
   CommitStep,
   EditorHost,
@@ -45,7 +43,7 @@ import { logDebug, logError, logWarn, truncatedDetail } from './log';
 import { equivalentNative } from './proof';
 import { reconcile } from './reconciler';
 import { Clock, defaultClock, TraceBuilder } from './trace';
-import { baseOf, shapeOf, withoutLists } from './tree';
+import { baseOf, withoutLists } from './tree';
 import type { NormalForm } from './tree';
 import { problem } from './verifier';
 import { conflictMessage } from './verifier/base';
@@ -83,11 +81,6 @@ export interface SessionOptions {
    * redo through the engine's history. The host runs its change handling as for any edit.
    */
   onReplaced?: (by: 'robin' | 'person') => void;
-  /**
-   * The write journal (contract 10.3). The form shares one per form session, so a resent write
-   * finds its record after the editor remounted; without it the session keeps its own.
-   */
-  journal?: WriteJournal<VerbResult>;
 }
 
 export type { DispatchOutcome };
@@ -114,7 +107,7 @@ export class DocumentSession {
 
   private readonly ids = new IdTable();
 
-  private readonly journal: WriteJournal<VerbResult>;
+  private readonly commitsByTurn = new Map<string, number>();
 
   private native = '';
 
@@ -144,7 +137,6 @@ export class DocumentSession {
     this.onTurnChange = options.onTurnChange;
     this.writing = options.writing ?? ((commit) => commit());
     this.onReplaced = options.onReplaced;
-    this.journal = options.journal ?? new WriteJournal<VerbResult>();
     this.history =
       options.history ??
       new EngineHistory(ENGINE_HISTORY_LIMIT, (a, b) =>
@@ -191,8 +183,7 @@ export class DocumentSession {
       pack,
       view,
       residue: adopted.residue,
-      ids: this.ids,
-      outlineHash: renderOutline(view, pack).outlineHash
+      ids: this.ids
     };
   }
 
@@ -214,7 +205,6 @@ export class DocumentSession {
       target: { ...this.target },
       format: this.pack.format,
       readOnly: this.host.readOnly(),
-      outlineHash: state.outlineHash,
       outline: outline.ok ? outline.lines : '',
       ...(selection ? { selection } : {}),
       ...(pages ? { pageCount: pages.length } : {}),
@@ -281,8 +271,7 @@ export class DocumentSession {
         result: {
           ...result,
           editorId: this.editorId,
-          target: { ...this.target },
-          outlineHash: this.state.outlineHash
+          target: { ...this.target }
         }
       };
     } catch (e) {
@@ -326,13 +315,10 @@ export class DocumentSession {
     }
     const write: WriteInput = parsed.value;
     trace.requested(write);
-    // a resent identical write returns what it committed, whatever the editor's state now; a
-    // different one is the turn's next card
-    const key = journalKey(turnId, this.editorId, this.target);
-    const recorded = this.journal.replay(key, write);
-    if (recorded) return recorded;
     if (this.host.readOnly()) return readOnlyResult();
-    const changeSetId = this.journal.nextChangeSet(key, turnId);
+    // The turn's first card is the turn id, later ones `.2`, `.3`
+    const commits = this.commitsByTurn.get(turnId) ?? 0;
+    const changeSetId = commits ? `${turnId}.${commits + 1}` : turnId;
 
     const before = this.state;
     const prepared = prepareWrite(before, write);
@@ -421,7 +407,6 @@ export class DocumentSession {
         committed: !!rebuilt?.changed,
         cardId: null,
         landed: rebuilt?.changed ? 'immediate' : 'none',
-        outlineHash: rebuilt ? this.state.outlineHash : before.outlineHash,
         ...common,
         facts: [...common.facts, ...(rebuilt?.facts ?? [])],
         warnings: rebuilt?.changed
@@ -511,7 +496,6 @@ export class DocumentSession {
       committed: true,
       cardId: outcome.plan.landed === 'card' ? changeSetId : null,
       landed: outcome.plan.landed,
-      outlineHash: (this.current as DocumentState).outlineHash,
       fingerprints: this.fingerprintsOf([...prepared.touched, ...changed]),
       referencedFormats: this.formatsAfter(write, prepared.touched, changed),
       ...common,
@@ -525,11 +509,7 @@ export class DocumentSession {
       warnings: [...prepared.warnings, ...outcome.warnings],
       trace: trace.build()
     };
-    this.journal.record(
-      journalKey(turnId, this.editorId, this.target),
-      write,
-      result
-    );
+    this.commitsByTurn.set(turnId, commits + 1);
     return result;
   }
 
@@ -706,7 +686,6 @@ export class DocumentSession {
       ok: true,
       cards: [...new Set(cards)],
       accepted: accept,
-      outlineHash: this.state.outlineHash,
       touched,
       removed,
       fingerprints: this.fingerprintsOf(touched)
@@ -722,17 +701,15 @@ export class DocumentSession {
   }
 
   /** Fresh fingerprints of nodes and their ancestors */
-  private fingerprintsOf(
-    named: string[]
-  ): Record<string, { base: string; shape: string }> {
+  private fingerprintsOf(named: string[]): Record<string, { base: string }> {
     const { view } = this.current as DocumentState;
-    const out: Record<string, { base: string; shape: string }> = {};
+    const out: Record<string, { base: string }> = {};
     for (const start of named) {
       let id: string | undefined = start;
       while (id && !out[id]) {
         const node = id === ROOT_ID ? view.nf.root : view.get(id);
         if (!node) break;
-        out[id] = { base: baseOf(node), shape: shapeOf(node, this.pack.tree) };
+        out[id] = { base: baseOf(node) };
         id = view.placement(id)?.parent?.id;
       }
     }
