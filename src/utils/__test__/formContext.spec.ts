@@ -1175,11 +1175,11 @@ describe('feathery.dataHubAction form file references', () => {
       getNoSave: () => false
     };
     setFormInternalState(uuid, {
-        fields: {},
-        client,
-        steps,
-        generateEnvelopeFlow: undefined
-      } as any);
+      fields: {},
+      client,
+      steps,
+      generateEnvelopeFlow: undefined
+    } as any);
   });
 
   it('files form fields on create/update only', async () => {
