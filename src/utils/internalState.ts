@@ -38,6 +38,39 @@ export type GetConfig = ({
   keys,
   unique
 }: GetConfigParams) => Promise<Record<string, any>[]>;
+export type SanctionsScreenParams = {
+  name: string;
+  // Omit to match people and organizations alike
+  entityType?: 'individual' | 'entity' | 'vessel' | 'aircraft';
+  // 80-100, default 90. Higher only flags closer names.
+  threshold?: number;
+};
+export type SanctionsMatch = {
+  score: number;
+  matched_name: string;
+  matched_name_kind: 'primary' | 'alias';
+  primary_name: string;
+  list_uid: string;
+  source: 'sdn' | 'consolidated';
+  entity_type: string;
+  programs: string[];
+  addresses: string[];
+  dates_of_birth: string[];
+  remarks: string;
+};
+// As the API returns it. `matches` is empty and `match_count` null when
+// `matches_hidden`, i.e. the person filling the form may be the one screened.
+export type SanctionsScreening = {
+  screening_id: string;
+  result: 'clear' | 'potential_match' | 'unavailable';
+  reason?: 'list_missing' | 'list_stale' | 'name_unsupported' | 'error';
+  threshold: number;
+  screened_at: string;
+  list_versions: { source: string; published_at: string; version_id: string }[];
+  matches: SanctionsMatch[];
+  match_count: number | null;
+  matches_hidden: boolean;
+};
 // A phone number for an authentication method: an E.164 string, or the split
 // form ({ countryCode, number }) that identity_verification requires.
 type DocusignPhoneNumber = string | { countryCode: string; number: string };
