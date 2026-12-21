@@ -181,4 +181,58 @@ describe('writes the editor re-encodes land', () => {
 
     expect(write).toMatchObject({ ok: true, committed: true });
   });
+
+  it.each([
+    ['plain paragraph', {}, {}, {}, { bold: true }, { bold: true }, {}],
+    ['highlighted paragraph style', { styleName: 'Hi' }, {}, {
+      styles: [
+        { name: 'Normal', type: 'Paragraph', paragraphFormat: { borders: BORDERS, listFormat: {} }, characterFormat: {}, next: 'Normal' },
+        { name: 'Hi', type: 'Paragraph', paragraphFormat: { borders: BORDERS, listFormat: {} }, characterFormat: { highlightColor: 'Yellow' }, basedOn: 'Normal', next: 'Hi' }
+      ]
+    }, { bold: true }, { bold: true }, {}],
+    ['paragraph with highlighted mark', {}, { highlightColor: 'Yellow' }, {}, { bold: true }, { bold: true }, { highlightColor: 'Yellow' }],
+    ['whole-paragraph highlight', {}, {}, {}, { highlightColor: 'Yellow' }, { highlightColor: 'Yellow' }, { highlightColor: 'Yellow' }]
+  ])('whole-paragraph formatting lands via splice on %s without clobbering mark highlight (BUG-62)', async (_label, format, markFormat, extra, props, expectedRun, expectedMark) => {
+    const p0 = { ...para('Deductible: $5,000 per occurrence', format), characterFormat: markFormat };
+    await lane.call('open', doc([{ sectionFormat: page(), blocks: [p0, para('Other line')], headersFooters: {} }], extra));
+    const paragraph = await nodeAt(['sections', 0, 'blocks', 0]);
+
+    const write = await dispatch('write', { intent: 'format deductible paragraph', changes: [{ kind: 'set', target: { ids: [paragraph.id] }, props }] });
+
+    expect(write.refusal).toBeUndefined();
+    expect(write).toMatchObject({ ok: true, committed: true });
+    const block = (await native()).sections[0].blocks[0];
+    expect(block.inlines[0].characterFormat).toMatchObject(expectedRun);
+    expect(block.characterFormat).toMatchObject(expectedMark);
+  });
+
+  it('bolding a highlighted block with a blank line, highlighting an empty paragraph, and bolding a second table-cell paragraph all land via splice', async () => {
+    const blank = { paragraphFormat: { borders: BORDERS, listFormat: {} }, characterFormat: { highlightColor: 'Yellow' }, inlines: [] };
+    const hiPara = (text: string) => ({ ...para(text), characterFormat: { highlightColor: 'Yellow' }, inlines: [{ characterFormat: { highlightColor: 'Yellow' }, text }] });
+    await lane.call('open', doc([{ sectionFormat: page(), blocks: [hiPara('Line one'), blank, hiPara('Line two')], headersFooters: {} }]));
+    const ids = await Promise.all([0, 1, 2].map(async (i) => (await nodeAt(['sections', 0, 'blocks', i])).id));
+    const boldBlock = await dispatch('write', { intent: 'bold highlighted block', changes: [{ kind: 'set', target: { ids }, props: { bold: true } }] });
+    expect(boldBlock).toMatchObject({ ok: true, committed: true });
+    expect((await native()).sections[0].blocks[1].characterFormat).toMatchObject({ bold: true, highlightColor: 'Yellow' });
+
+    const emptyPara = { paragraphFormat: { borders: BORDERS, listFormat: {} }, characterFormat: {}, inlines: [] };
+    await lane.call('open', doc([{ sectionFormat: page(), blocks: [emptyPara, para('Other line')], headersFooters: {} }]));
+    const empty = await nodeAt(['sections', 0, 'blocks', 0]);
+    const hiEmpty = await dispatch('write', { intent: 'highlight empty paragraph', changes: [{ kind: 'set', target: { ids: [empty.id] }, props: { highlightColor: 'Yellow' } }] });
+    expect(hiEmpty).toMatchObject({ ok: true, committed: true });
+    expect((await native()).sections[0].blocks[0].characterFormat).toMatchObject({ highlightColor: 'Yellow' });
+
+    const table = {
+      rows: [{ cells: [{ blocks: [para('First cell line'), para('Second cell line')], cellFormat: {} }], rowFormat: {} }],
+      tableFormat: {},
+      grid: [468]
+    };
+    await lane.call('open', doc([{ sectionFormat: page(), blocks: [table, para('After')], headersFooters: {} }]));
+    const second = await nodeAt(['sections', 0, 'blocks', 0, 'rows', 0, 'cells', 0, 'blocks', 1]);
+    const boldSecond = await dispatch('write', { intent: 'bold second cell paragraph', changes: [{ kind: 'set', target: { ids: [second.id] }, props: { bold: true } }] });
+    expect(boldSecond).toMatchObject({ ok: true, committed: true });
+    const cellBlocks = (await native()).sections[0].blocks[0].rows[0].cells[0].blocks;
+    expect(cellBlocks[0].inlines[0].characterFormat.bold).toBeFalsy();
+    expect(cellBlocks[1].inlines[0].characterFormat.bold).toBe(true);
+  });
 });
