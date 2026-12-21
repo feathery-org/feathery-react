@@ -353,6 +353,13 @@ describe('plan: paragraph, table, row and cell properties', () => {
     expect(p.warnings?.find((w) => w.code === 'undo-history-cleared')?.message).not.toMatch(/card/);
   });
 
+  it('whole-paragraph character formatting falls back to splice so the editor selection API cannot overwrite mark highlight (BUG-62)', () => {
+    const p = planFor(paragraph.id, { bold: true });
+    expect(p.steps.map((x) => x.seam)).toEqual(['splice']);
+    expect(p.landed).toBe('immediate');
+    expect(p.history).toBe('engine');
+  });
+
   it('a deletion card does not warn of immediate changes for what a finalizer derived (a restripe)', () => {
     const st = state();
     const bound = arr<NfNode>(arr<NfNode>(arr<NfNode>(st.view.nf.root.sections)[1].blocks)[10].blocks)[0];
