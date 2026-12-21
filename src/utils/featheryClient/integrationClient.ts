@@ -16,6 +16,7 @@ import {
   UploadFileToEgnyteParams
 } from '../internalState';
 import { featheryWindow } from '../browser';
+import { ConnectionLockedError } from '../../integrations/connectAccount/errors';
 import { isFetchNetworkError } from '../error';
 import {
   PROVIDER_LABELS,
@@ -488,7 +489,7 @@ export default class IntegrationClient {
       }
       if (Array.isArray(denied) && denied[0]?.code === 'connection_locked') {
         // Never empty: the modal reads an empty error as a successful connect
-        throw new Error(
+        throw new ConnectionLockedError(
           denied[0].message ||
             'This connection was set up by another user. Only they can change it.'
         );

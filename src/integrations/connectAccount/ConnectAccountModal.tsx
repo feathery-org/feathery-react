@@ -3,6 +3,7 @@ import CloseIcon from '../../elements/components/icons/Close';
 import { featheryDoc, featheryWindow } from '../../utils/browser';
 import { MODAL_Z_INDEX } from '../../utils/styles';
 import { CONFIG_COMPONENTS, PROVIDER_LABELS } from './providers';
+import { ConnectionLockedError } from './errors';
 import type { ProviderFooterAction } from './providers';
 
 const MODAL_TITLE_ID = 'feathery-connect-account-modal-title';
@@ -80,7 +81,9 @@ type ConnectAccountModalProps = {
   // rejected, etc.) so handleChangeAccount can surface it, or undefined on
   // success. Must never reject: this is called fire-and-forget from a click
   // handler, so an unhandled rejection would fail silently.
-  onChangeAccount: (saveCredential?: boolean) => Promise<string | void>;
+  onChangeAccount: (
+    saveCredential?: boolean
+  ) => Promise<string | ConnectionLockedError | void>;
   onSaved: (values: Record<string, string>) => void;
   onClose: () => void;
 };
@@ -108,6 +111,8 @@ function ConnectAccountModal({
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(!chooseCredential);
   const [locked, setLocked] = useState(lockedByOwner);
+  // Only the user who made this connection may change it
+  const [changeRefused, setChangeRefused] = useState(false);
   const [selectedCredential, setSelectedCredential] = useState('');
   const [pendingDelete, setPendingDelete] = useState('');
   const [deletingCredential, setDeletingCredential] = useState(false);
@@ -136,6 +141,7 @@ function ConnectAccountModal({
   // changes, so a message from a previous account/provider never reappears.
   useEffect(() => {
     setError('');
+    setChangeRefused(false);
   }, [show, provider]);
 
   useEffect(() => {
@@ -222,10 +228,13 @@ function ConnectAccountModal({
     // user-gesture chain the popup relies on.
     setChangingAccount(true);
     try {
-      const errorMessage = await onChangeAccount(
+      const failure = await onChangeAccount(
         canSaveCredential && rememberCredential
       );
-      if (errorMessage) setError(errorMessage);
+      if (failure instanceof ConnectionLockedError) {
+        setError(failure.message);
+        setChangeRefused(true);
+      } else if (failure) setError(failure);
       else {
         setConnected(true);
         setLocked(false);
@@ -464,6 +473,8 @@ function ConnectAccountModal({
                   } to use your own instead.`
                 : offersSavedAccounts
                 ? 'Select a saved account or connect a new one.'
+                : changeRefused
+                ? 'This connection was set up by another user.'
                 : connected
                 ? 'Change the account this form uses.'
                 : 'Connect an account to continue.'}
@@ -483,7 +494,7 @@ function ConnectAccountModal({
                   : `Your ${providerLabel} account is connected.`}
               </p>
             )}
-            {!offersSavedAccounts && (
+            {!offersSavedAccounts && !changeRefused && (
               <button
                 type='button'
                 onClick={handleChangeAccount}
