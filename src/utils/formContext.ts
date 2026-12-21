@@ -42,7 +42,10 @@ import {
   deleteTableRow,
   focusTableCell,
   getTableIssues,
+  getHubTableScopes,
+  getTablePendingEdits,
   getTableRows,
+  saveTableEdits,
   setTableCells,
   SetTableCellsInput,
   setTableFindings,
@@ -229,6 +232,13 @@ export const getFormContext = (formUuid: string) => {
       tableId: string,
       query: TableRowTarget & { scope: 'table' | 'row' }
     ) => getTableIssues(formUuid, tableId, query),
+    // Reads and saves what a spreadsheet table holds in its save bar
+    getTablePendingEdits: (tableId: string) =>
+      getTablePendingEdits(formUuid, tableId),
+    saveTableEdits: (tableId: string, expectedRevision: string) =>
+      saveTableEdits(formUuid, tableId, expectedRevision),
+    // The hub tables showing now, so a data hub read can be held to their rows
+    getHubTableScopes: () => getHubTableScopes(formUuid),
     isLastStep: () => {
       const step = formState.currentStep;
       return step.next_conditions.length === 0;

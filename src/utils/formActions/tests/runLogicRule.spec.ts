@@ -2,6 +2,10 @@ import internalState from '../../internalState';
 import { runLogicRuleById } from '../../../Form/logic';
 import { runLogicRule } from '../runLogicRule';
 import * as formActionUtils from '../utils';
+import {
+  _clearShownHubRecords,
+  isHostWrittenValue
+} from '../../shownHubRecords';
 
 // The real first-interaction release needs a configured client, covered in utils.spec
 let markInteraction: jest.SpyInstance;
@@ -56,6 +60,7 @@ describe('runLogicRule', () => {
 
   afterEach(() => {
     delete (internalState as any)[formUuid];
+    _clearShownHubRecords();
     jest.clearAllMocks();
   });
 
@@ -123,6 +128,21 @@ describe('runLogicRule', () => {
       fieldChanges,
       navigated: null
     });
+  });
+
+  it('counts a param as a value the host wrote by the time the rule runs, and not one of a refused call', async () => {
+    makeState([toolRule()]);
+    let recordedWhenRuleRan = false;
+    runRule.mockImplementationOnce(async () => {
+      recordedWhenRuleRan = isHostWrittenValue(formUuid, 'entry-9');
+      return ran();
+    });
+
+    await runLogicRule(formUuid, 'r1', { phone: 'entry-9' });
+    await runLogicRule(formUuid, 'r1', { phone: 'entry-7', extra: 'x' });
+
+    expect(recordedWhenRuleRan).toBe(true);
+    expect(isHostWrittenValue(formUuid, 'entry-7')).toBe(false);
   });
 
   it('treats a rule that threw as an action that may have partly run', async () => {
