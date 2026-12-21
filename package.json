@@ -148,6 +148,7 @@
     "lodash.debounce": "^4.0.8",
     "lodash.throttle": "^4.1.1",
     "mtx-decompressor": "1.8.0",
+    "qrcode-generator": "^1.4.4",
     "quill-delta": "^4.2.2",
     "react-datepicker": "7.6.0",
     "react-ga4": "^1.4.1",

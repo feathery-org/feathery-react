@@ -1,4 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, {
+  ComponentType,
+  lazy,
+  LazyExoticComponent,
+  Suspense,
+  useEffect,
+  useRef,
+  useState
+} from 'react';
 import { useThumbnailData } from '../../../utils/image';
 import { isEmptyArray, justRemove, toList } from '../../../utils/array';
 import {
@@ -9,7 +17,12 @@ import {
 import { hasIconGlyph, IconGlyph } from '../../components/icons/iconGlyph';
 import { imgMaxSizeStyles } from '../../styles';
 import { FORM_Z_INDEX } from '../../../utils/styles';
-import { downloadFile, iosScrollOnFocus } from '../../../utils/browser';
+import { hasLiveFileWrite } from '../../../utils/pendingFileWrites';
+import {
+  downloadFile,
+  featheryWindow,
+  iosScrollOnFocus
+} from '../../../utils/browser';
 import {
   fileSizeLimitFor,
   NUM_FILES_LIMIT,
@@ -17,6 +30,58 @@ import {
   validateFileSizes,
   validateFileTypes
 } from './validation';
+import {
+  appendsPickedFiles,
+  offersPhoneCapture,
+  PHONE_CAPTURE_MEDIA,
+  PhoneCaptureFile
+} from './phoneCapture';
+import type { PhoneCaptureModalProps } from './PhoneCaptureModal';
+
+type PhoneCaptureComponent = ComponentType<
+  PhoneCaptureModalProps & { onUnavailable?: () => void }
+>;
+
+const PHONE_CAPTURE_UNAVAILABLE_ERROR =
+  "Couldn't open phone upload. Check your connection and try again.";
+const PHONE_CAPTURE_UPLOAD_PENDING_ERROR =
+  'Finish the upload in progress first.';
+const TOO_MANY_FILES_ERROR = `Too many files; the limit is ${NUM_FILES_LIMIT}.`;
+
+// Only forms that open the panel load it. A chunk that fails to load closes
+// the panel instead of throwing past the form, and the next open retries it.
+let phoneCaptureModal: LazyExoticComponent<PhoneCaptureComponent> | null = null;
+function loadPhoneCaptureModal() {
+  if (!phoneCaptureModal) {
+    phoneCaptureModal = lazy(() =>
+      import(
+        /* webpackChunkName: "PhoneCaptureModal" */ './PhoneCaptureModal'
+      ).catch(() => {
+        phoneCaptureModal = null;
+        return { default: PhoneCaptureUnavailable };
+      })
+    );
+  }
+  return phoneCaptureModal;
+}
+
+function PhoneCaptureUnavailable({
+  onClose,
+  onUnavailable
+}: {
+  onClose: (receivedAny: boolean, silent: boolean) => void;
+  onUnavailable?: () => void;
+}) {
+  // StrictMode runs the effect twice; close and report once
+  const reported = useRef(false);
+  useEffect(() => {
+    if (reported.current) return;
+    reported.current = true;
+    onClose(false, false);
+    onUnavailable?.();
+  }, []);
+  return <></>;
+}
 
 function FileUploadField({
   element,
@@ -28,17 +93,41 @@ function FileUploadField({
   initialFiles = [],
   elementProps = {},
   errorAttributes = {},
+  phoneCaptureClient,
+  onPhoneFiles = () => {},
+  onPhoneCaptureClose = () => {},
+  setFieldError = () => {},
+  isActionRunning = () => false,
+  hasPhoneFiles = () => false,
   children
 }: any) {
   const servar = element.servar;
   const showLabel = servar.name !== '';
   const isMultiple = servar.metadata.multiple;
   const fileInput = useRef<HTMLInputElement>(null);
+  const phoneButton = useRef<HTMLButtonElement>(null);
+  // Set while the pending-upload check runs, so a double click opens once
+  const checkingPhoneCapture = useRef(false);
 
   const [rawFiles, setRawFiles] = useState<Promise<File>[]>([]);
   const [hoverDownload, setHoverDownload] = useState(-1);
   const [failedThumbnails, setFailedThumbnails] = useState<Set<number>>(
     new Set()
+  );
+  // Picked when the panel opens, so a retry after a failed load is per open
+  const [PhoneCaptureModal, setPhoneCaptureModal] =
+    useState<PhoneCaptureComponent | null>(null);
+  // The panel renders outside the form, so it borrows the field's font
+  const [phoneCaptureFont, setPhoneCaptureFont] = useState<string>();
+  // The device is checked once; the field settings on every render, so the
+  // builder shows the button as soon as the option is turned on
+  const [pointerQuery] = useState(() => {
+    const win = featheryWindow();
+    return win?.matchMedia?.(PHONE_CAPTURE_MEDIA) ?? null;
+  });
+  const phoneCaptureOffered = offersPhoneCapture(
+    servar,
+    pointerQuery ? () => pointerQuery : undefined
   );
 
   useEffect(() => {
@@ -58,6 +147,43 @@ function FileUploadField({
   const hasFiles = rawFiles.length > 0;
   const allowMoreFiles = isMultiple || !hasFiles;
   const hidePreview = element.styles.hide_file_preview;
+  // Shown wherever the dropzone is, and in the builder so its layout matches
+  const showPhoneButton =
+    phoneCaptureOffered &&
+    !disabled &&
+    (allowMoreFiles || hidePreview) &&
+    (editMode || !!phoneCaptureClient);
+
+  const openPhoneCapture = async () => {
+    if (disabled || editMode || !phoneCaptureClient) return;
+    if (checkingPhoneCapture.current) return;
+    // A pending desktop upload names the files it keeps, so landing after the
+    // phone's would delete them. A running action may be about to start one.
+    let pending = !!isActionRunning();
+    if (!pending) {
+      checkingPhoneCapture.current = true;
+      try {
+        pending = !!(await phoneCaptureClient.hasPendingFileUpload?.(
+          servar.key
+        ));
+      } catch {
+        pending = true;
+      } finally {
+        checkingPhoneCapture.current = false;
+      }
+    }
+    // A submit or action can start while the queue is read
+    if (!pending) pending = !!isActionRunning() || hasLiveFileWrite(servar.key);
+    if (pending) {
+      setFieldError(PHONE_CAPTURE_UPLOAD_PENDING_ERROR);
+      return;
+    }
+    const button = phoneButton.current;
+    const win = featheryWindow();
+    if (button && win?.getComputedStyle)
+      setPhoneCaptureFont(win.getComputedStyle(button).fontFamily || undefined);
+    setPhoneCaptureModal(() => loadPhoneCaptureModal());
+  };
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -104,15 +230,18 @@ function FileUploadField({
       validateFileTypes(files, allowedFileTypes);
       validateFileSizes(files, fileSizeLimit);
 
-      const existingCount = hidePreview ? 0 : rawFiles.length;
-      if (files.length + existingCount > NUM_FILES_LIMIT) {
-        // Splice off the uploaded files past the upload limit
-        files.splice(NUM_FILES_LIMIT - existingCount);
-      }
+      // Phone files stay when a hidden preview would otherwise replace them
+      const append = appendsPickedFiles(servar, hidePreview, hasPhoneFiles());
+      const existingCount = append ? rawFiles.length : 0;
+      // A field can already hold the limit or more, e.g. files from a phone
+      const room = Math.max(0, NUM_FILES_LIMIT - existingCount);
+      if (room === 0) throw new Error(TOO_MANY_FILES_ERROR);
+      // Splice off the uploaded files past the upload limit
+      if (files.length > room) files.splice(room);
 
       const uploadedFiles = files.map((file) => Promise.resolve(file));
       let newRawFiles, length;
-      if (hidePreview) {
+      if (!append) {
         newRawFiles = uploadedFiles;
         length = 0;
       } else {
@@ -345,6 +474,68 @@ function FileUploadField({
             <div css={responsiveStyles.getTarget('add')}>{servar.name}</div>
           )}
         </div>
+      )}
+      {showPhoneButton && (
+        <button
+          ref={phoneButton}
+          type='button'
+          disabled={editMode}
+          onClick={openPhoneCapture}
+          css={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '6px',
+            width: '100%',
+            padding: '8px 0 0',
+            background: 'none',
+            border: 'none',
+            color: 'inherit',
+            font: 'inherit',
+            fontSize: '13px',
+            opacity: 0.75,
+            cursor: 'pointer',
+            transition: 'opacity 0.15s ease',
+            '&:hover:not(:disabled)': { opacity: 1 }
+          }}
+        >
+          <svg width='14' height='14' viewBox='0 0 24 24' aria-hidden>
+            <rect
+              x='6.5'
+              y='2.5'
+              width='11'
+              height='19'
+              rx='2.5'
+              fill='none'
+              stroke='currentColor'
+              strokeWidth='1.8'
+            />
+            <path
+              d='M10.5 18.5h3'
+              stroke='currentColor'
+              strokeWidth='1.8'
+              strokeLinecap='round'
+            />
+          </svg>
+          Upload from your phone
+        </button>
+      )}
+      {PhoneCaptureModal && (
+        <Suspense fallback={null}>
+          <PhoneCaptureModal
+            client={phoneCaptureClient}
+            servar={servar}
+            fontFamily={phoneCaptureFont}
+            onFiles={(files: PhoneCaptureFile[]) => onPhoneFiles(files)}
+            onClose={(receivedAny: boolean, silent: boolean) => {
+              setPhoneCaptureModal(null);
+              // Back where the user was, unless a submit is moving on
+              if (!silent) phoneButton.current?.focus();
+              onPhoneCaptureClose(receivedAny, silent);
+            }}
+            onUnavailable={() => setFieldError(PHONE_CAPTURE_UNAVAILABLE_ERROR)}
+          />
+        </Suspense>
       )}
       {/* Input component must be hidden, and it also remains empty since we track files in state here */}
       {/* Since the input is always empty, we have to check for existing data and ignore the required attribute */}

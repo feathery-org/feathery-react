@@ -3,6 +3,7 @@
  * every file it sends, so a file uploaded into row 3 is stored at row 3.
  */
 import FeatheryClient from '../featheryClient';
+import { hasLiveFileWrite, resetFileWrites } from '../pendingFileWrites';
 
 // init.ts constructs a FeatheryClient at module load, so pulling in the real
 // module from here would be circular. Stub it with the same mutable stores the
@@ -40,6 +41,11 @@ function newClient() {
   return client;
 }
 
+const waitFor = async (done: () => boolean) => {
+  for (let i = 0; i < 50 && !done(); i++)
+    await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
 const bodyOf = (client: any) => client._fetch.mock.calls[0][1].body as FormData;
 const indicesOf = (body: FormData) => body.get('__feathery_file_indices');
 
@@ -50,6 +56,7 @@ beforeEach(() => {
     (k) => delete fileDeduplicationCount[k]
   );
   jest.restoreAllMocks();
+  resetFileWrites();
 });
 
 describe('repeatable file upload wire format', () => {
@@ -79,6 +86,100 @@ describe('repeatable file upload wire format', () => {
     expect(client._fetch).not.toHaveBeenCalled();
     expect(fileRetryStatus.f).toBe(false);
     expect(fileDeduplicationCount.f).toBeUndefined();
+    // Pending only while the store still holds its row
+    const queued = jest
+      .spyOn(client.offlineRequestHandler, 'hasQueuedFileWrite')
+      .mockResolvedValue(true);
+    await expect(client.hasPendingFileUpload('f')).resolves.toBe(true);
+    expect(queued).toHaveBeenCalledWith('f');
+    queued.mockResolvedValue(false);
+    await expect(client.hasPendingFileUpload('f')).resolves.toBe(false);
+  });
+
+  it('counts concurrent live writes of a field until the last one settles', async () => {
+    const client = newClient();
+    jest
+      .spyOn(client.offlineRequestHandler, 'hasQueuedFileWrite')
+      .mockResolvedValue(false);
+    const answers: ((value: any) => void)[] = [];
+    client._fetch.mockImplementation(
+      () => new Promise((resolve) => answers.push(resolve))
+    );
+    const first = client._submitFileData(
+      { ...servar, file_upload: [new Blob(['one'])] },
+      'Insurance'
+    );
+    const second = client._submitFileData(
+      { ...servar, file_upload: [new Blob(['one']), new Blob(['two'])] },
+      'Insurance'
+    );
+    await waitFor(() => answers.length === 2);
+    await expect(client.hasPendingFileUpload('f')).resolves.toBe(true);
+    answers[0]({});
+    await first;
+    await expect(client.hasPendingFileUpload('f')).resolves.toBe(true);
+    answers[1]({});
+    await second;
+    await expect(client.hasPendingFileUpload('f')).resolves.toBe(false);
+  });
+
+  describe('a step submit', () => {
+    const step = { key: 'Insurance', buttons: [], subgrids: [] };
+    const upload = { ...servar, file_upload: [new Blob(['one'])] };
+
+    function stubSubmit(client: any) {
+      let resetDone: () => void = () => {};
+      jest
+        .spyOn(client.offlineRequestHandler, 'resetAnswerWriteRetries')
+        .mockReturnValue(
+          new Promise<void>((resolve) => {
+            resetDone = resolve;
+          })
+        );
+      jest.spyOn(client, '_submitJSONData').mockResolvedValue(undefined);
+      jest.spyOn(client, 'submitCustom').mockResolvedValue(undefined);
+      return () => resetDone();
+    }
+
+    it('counts its file write from the call, before its first await', async () => {
+      const client = newClient();
+      const resetDone = stubSubmit(client);
+      const answers: ((value: any) => void)[] = [];
+      client._fetch.mockImplementation(
+        () => new Promise((resolve) => answers.push(resolve))
+      );
+
+      const submission = client.submitStep([upload], step, false);
+      expect(hasLiveFileWrite('f')).toBe(true);
+      resetDone();
+      await waitFor(() => answers.length === 1);
+      expect(hasLiveFileWrite('f')).toBe(true);
+      answers[0]({});
+      await submission;
+      expect(hasLiveFileWrite('f')).toBe(false);
+    });
+
+    it('stops counting when the file write fails to start', async () => {
+      const client = newClient();
+      const resetDone = stubSubmit(client);
+      jest.spyOn(client, '_submitFileData').mockImplementation(() => {
+        throw new Error('boom');
+      });
+
+      const submission = client.submitStep([upload], step, false);
+      expect(hasLiveFileWrite('f')).toBe(true);
+      resetDone();
+      await expect(submission).rejects.toThrow('boom');
+      expect(hasLiveFileWrite('f')).toBe(false);
+    });
+  });
+
+  it('treats an unreadable queue as pending', async () => {
+    const client = newClient();
+    jest
+      .spyOn(client.offlineRequestHandler, 'hasQueuedFileWrite')
+      .mockRejectedValue(new Error('Saved answers could not be read'));
+    await expect(client.hasPendingFileUpload('f')).resolves.toBe(true);
   });
 
   it('sends a file and preserves its acknowledged status when resetting stored retries fails', async () => {
@@ -93,6 +194,10 @@ describe('repeatable file upload wire format', () => {
     );
     expect(client._fetch).toHaveBeenCalledTimes(1);
     expect(jest.requireMock('../init').fileRetryStatus.f).toBe(true);
+    jest
+      .spyOn(client.offlineRequestHandler, 'hasQueuedFileWrite')
+      .mockResolvedValue(false);
+    await expect(client.hasPendingFileUpload('f')).resolves.toBe(false);
     await client._submitFileData(upload, 'Insurance');
     expect(client._fetch).toHaveBeenCalledTimes(1);
   });

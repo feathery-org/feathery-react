@@ -1305,6 +1305,56 @@ describe('OfflineRequestHandler - Integration Tests', () => {
         expect(store.rows()).toEqual([]);
       });
 
+      describe('queued file writes a phone capture waits on', () => {
+        const queuedUpload = {
+          ...queuedAnswer,
+          url: '/panel/step/submit/file/user-1/',
+          metadata: { fieldKey: 'card' },
+          body: 'card'
+        };
+
+        it('stays pending while the row is stored, through failed replays', async () => {
+          store.seed(queuedUpload);
+          serveReplay(() => 503);
+
+          await queue.replayRequests();
+
+          // Retries ran out, but the row is still queued and can land later
+          expect(mockFileRetryStatus.card).toBe(false);
+          expect(await queue.hasQueuedFileWrite('card')).toBe(true);
+          expect(await queue.hasQueuedFileWrite('other')).toBe(false);
+        });
+
+        it('clears once a replay lands and removes the row', async () => {
+          store.seed(queuedUpload);
+          serveReplay();
+
+          await queue.replayRequests();
+
+          expect(store.rows()).toEqual([]);
+          expect(await queue.hasQueuedFileWrite('card')).toBe(false);
+        });
+
+        it('finds the field in an older row saved without metadata', async () => {
+          store.seed({
+            ...queuedUpload,
+            metadata: undefined,
+            bodyType: 'formData',
+            body: { card: 'card.png' }
+          });
+
+          expect(await queue.hasQueuedFileWrite('card')).toBe(true);
+          expect(await queue.hasQueuedFileWrite('other')).toBe(false);
+        });
+
+        it('ignores rows that are never sent again or belong to another user', async () => {
+          store.seed({ ...queuedUpload, rejected: true });
+          store.seed({ ...queuedUpload, userId: 'user-2' });
+
+          expect(await queue.hasQueuedFileWrite('card')).toBe(false);
+        });
+      });
+
       it('supersedes an older upload for a user id its stored URL percent-encodes', async () => {
         mockInitInfo.userId = 'user one';
         store.seed({

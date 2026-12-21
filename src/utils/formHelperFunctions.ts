@@ -1,5 +1,5 @@
 import { getWeightedBoolean } from './random';
-import { justRemove } from './array';
+import { justRemove, toList } from './array';
 import {
   applyInlineError,
   inlineEntryHasMessage,
@@ -383,6 +383,62 @@ export function processFileValues(fileValues: Record<string, any>) {
   Object.keys(fileValues).forEach((key) => restoredFileKeys.add(key));
 }
 
+// File fields that have taken stored files from a phone. Only these keep their
+// stored paths when the user edits them; every other field clears as before.
+const phoneStoredKeys = new Set<string>();
+
+export function hasPhoneStoredFiles(key: string) {
+  return phoneStoredKeys.has(key);
+}
+
+export function resetPhoneStoredKeys() {
+  phoneStoredKeys.clear();
+}
+
+/**
+ * Add files the server already stored, e.g. sent from a phone, to a file
+ * field's value. Their paths are recorded so the next submit keeps them rather
+ * than uploading them again; a single-file field keeps only the newest. Empty
+ * slots in the current value are dropped together with their paths so the
+ * remaining paths stay aligned with their files.
+ *
+ * The new files go after the files already stored and before any not uploaded
+ * yet. That is the order the server holds them in once the step is submitted:
+ * kept files stay where they were and uploads go on the end.
+ */
+export function addStoredFiles(
+  key: string,
+  current: (Promise<File> | null | undefined)[],
+  stored: { url: string; path: string }[],
+  multiple: boolean
+): (Promise<File> | null | undefined)[] {
+  if (stored.length === 0) return current;
+  phoneStoredKeys.add(key);
+  // The server holds these files now, so emptying the field has to clear it
+  restoredFileKeys.add(key);
+  const added = stored.map((file) => fetchS3File(file.url));
+  const addedPaths = stored.map((file) => file.path);
+  delete fileDeduplicationCount[key];
+  if (!multiple) {
+    filePathMap[key] = addedPaths.slice(-1);
+    return added.slice(-1);
+  }
+  const prev = filePathMap[key];
+  const kept: Promise<File>[] = [];
+  const keptPaths: string[] = [];
+  const unsaved: Promise<File>[] = [];
+  current.forEach((file, i) => {
+    if (!file) return;
+    const path = Array.isArray(prev) ? prev[i] : null;
+    if (path) {
+      kept.push(file);
+      keptPaths.push(path);
+    } else unsaved.push(file);
+  });
+  filePathMap[key] = [...keptPaths, ...addedPaths, ...unsaved.map(() => null)];
+  return [...kept, ...added, ...unsaved];
+}
+
 // Drop one repeat row's entry so the remaining paths stay aligned with their
 // rows. Deduplication is reset so the corrected file list is actually resent.
 export function removeFilePathMapEntry(key: any, index: number) {
@@ -414,6 +470,26 @@ export function realignFilePathMap(
     filePathMap[key] = null;
   }
   delete fileDeduplicationCount[key];
+}
+
+/**
+ * A file the user added to or removed from a non-repeated multi-file field.
+ * Files that were already in the field keep their stored paths, e.g. ones a
+ * phone sent, so only the new local files are uploaded on the next submit.
+ * Without known paths this is the same as clearing the entry.
+ */
+export function updateMultiFilePaths(
+  key: string,
+  prevValue: any,
+  nextValue: any[]
+) {
+  if (!Array.isArray(filePathMap[key])) {
+    clearFilePathMapEntry(key);
+    return;
+  }
+  realignFilePathMap(key, toList(prevValue), nextValue);
+  delete fileDeduplicationCount[key];
+  if (key in fileRetryStatus) fileRetryStatus[key] = false;
 }
 
 // Update the map we maintain to track files that have already been uploaded to S3
