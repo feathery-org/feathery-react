@@ -1,3 +1,5 @@
+import { cspNonceAttr } from '../../../utils/csp';
+
 // Extract package names and URLs imported in the custom component
 const extractImports = (code: string) => {
   const lines = code.split('\n');
@@ -54,13 +56,17 @@ const createImportMap = (imports: string[]) => {
 export const createTemplate = (
   code: string,
   initialValue: string,
-  elementId: string
+  elementId: string,
+  // srcdoc iframes inherit the host page's CSP, so every inline and external
+  // tag below carries the host nonce. Module imports (esm.sh packages and the
+  // compiled component's blob URL) inherit it from the module script.
+  nonceAttr = cspNonceAttr()
 ) => `
 <!DOCTYPE html>
 <html>
   <head>
-    <script src="https://cdn.jsdelivr.net/npm/@babel/standalone/babel.min.js"></script>
-    <style>
+    <script${nonceAttr} src="https://cdn.jsdelivr.net/npm/@babel/standalone/babel.min.js"></script>
+    <style${nonceAttr}>
       * {
         margin: 0;
         padding: 0;
@@ -78,10 +84,10 @@ export const createTemplate = (
         width: 100%;
       }
     </style>
-    <script type="importmap">
+    <script${nonceAttr} type="importmap">
       ${createImportMap(extractImports(code))}
     </script>
-    <script type="module">
+    <script${nonceAttr} type="module">
       import React from 'react';
       import { createRoot } from 'react-dom/client';
 

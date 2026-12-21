@@ -1,3 +1,4 @@
+import { v5 as uuidv5 } from 'uuid';
 import { fieldValues, initFormsPromise, initInfo, initState } from '../init';
 import { encodeGetParams } from '../primitives';
 import { API_URL, STATIC_URL } from '.';
@@ -49,12 +50,11 @@ import {
   parseEnvelopeDocument,
   parseVersionList
 } from '../../elements/components/DocxEditor/history/validation';
+import { isDocusignSignAction, signsViaDocusign } from '../document';
 import {
-  editorContainerId,
-  isDocusignSignAction,
-  signsViaDocusign
-} from '../document';
-import { withLinkRequestHeaders } from '../accessLinkRequest';
+  withActiveRequestFormKey,
+  withLinkRequestHeaders
+} from '../accessLinkRequest';
 
 export type ReviewSignerExclusion = {
   email: string;
@@ -140,6 +140,8 @@ const envelopeErrorMessage = (payload: any) => {
 };
 
 const QUIK_DYNAMIC_ATTACHMENTS_OPTION = '__quik_dynamic_attachments__';
+// Fixed namespace for request-derived grouped review generation IDs.
+const GENERATION_ID_NAMESPACE = '86d04536-b824-4b8f-8cd1-a6d3d78fdb2e';
 // Backend 400s meaning another tab closed, superseded or finalized the session.
 const SESSION_CONFLICT =
   /session is (no longer current|already closed)|artifacts are already finalized/i;
@@ -231,6 +233,23 @@ export interface EnvelopeClosePayload {
 }
 
 // THIRD-PARTY INTEGRATIONS
+// The backend's code for a failed DocuSign envelope lookup
+const DOCUSIGN_LOOKUP_FAILED = 'docusign_lookup_failed';
+
+/** A failed envelope lookup; `errorCode` is DocuSign's, e.g. ENVELOPE_DOES_NOT_EXIST */
+export class DocusignEnvelopeError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly errorCode: string | null
+  ) {
+    super(message);
+    // The es5 build otherwise returns a plain Error, so instanceof is false
+    Object.setPrototypeOf(this, DocusignEnvelopeError.prototype);
+    this.name = 'DocusignEnvelopeError';
+  }
+}
+
 export default class IntegrationClient {
   formKey: string;
   version?: string;
@@ -269,22 +288,27 @@ export default class IntegrationClient {
     url: any,
     options?: any,
     parseResponse = true,
-    propagateNetworkErrors = false
+    propagateNetworkErrors = false,
+    suppressAuthError = false
   ) {
     const { sdkKey } = initInfo();
     // Stop making requests if authentication error has occurred
     if (initState.authenticationError) {
       return Promise.resolve(undefined);
     }
-    const requestOptions = withLinkRequestHeaders(url, options);
-    return apiFetch(sdkKey, url, requestOptions, parseResponse).catch((e) => {
+    const requestOptions = withLinkRequestHeaders(url, options, this.formKey);
+    return withActiveRequestFormKey(this.formKey, () =>
+      apiFetch(sdkKey, url, requestOptions, parseResponse)
+    ).catch((e) => {
       if (e instanceof FormConflictError) {
         handleFormConflict();
         return;
       }
 
       if (e instanceof FormAuthenticationError) {
-        handleFormAuthenticationError(e.message);
+        if (!suppressAuthError) {
+          handleFormAuthenticationError(e.message);
+        }
         return;
       }
 
@@ -786,11 +810,9 @@ export default class IntegrationClient {
     }
     const { userId, sdkKey } = initInfo();
     const openInEditor = action.envelope_action === 'open_in_editor';
-    // The server resolves container eligibility before suppressing signers;
-    // mixed selections need them when falling back to the PDF overlay.
-    const isDraftView =
-      !openInEditor &&
-      (!!editorContainerId(action) || !!action.view_draft_container);
+    // Only the legacy draft-view key blanks signers. Open in Editor keeps them,
+    // because the server can fall back from a container to the PDF overlay.
+    const isDraftView = !openInEditor && !!action.view_draft_container;
     // The configured field names whoever signs inline, in the form. Nobody does
     // on a DocuSign action - every recipient is mailed by DocuSign, and the
     // per-role mappings are what name them - so the field is ignored there
@@ -891,47 +913,12 @@ export default class IntegrationClient {
     );
 
     if (
-      !openInEditor &&
-      editorContainerId(action) &&
-      templateIdOrNull.includes(null)
-    ) {
-      return {
-        status: 'error',
-        message:
-          'A document editor container can only open template documents. ' +
-          'Remove the Quik or file upload sources from this action.'
-      };
-    }
-
-    // The usual container action (open_in_editor) is handled above via
-    // generateEnvelopesForEditor, which forwards these. This catches the
-    // leftover case — a container with a non-overlay editor_mode that isn't
-    // open_in_editor — which falls through to client-utils and would silently
-    // drop them; error rather than deliver unmerged/unchunked copies.
-    if (
-      editorContainerId(action) &&
-      (action.merge_groups?.length ||
-        documentIds.some(
-          (doc: GenerateDocumentRef) =>
-            typeof doc !== 'string' &&
-            (doc as Record<string, any>).repeat_start !== undefined
-        ))
-    ) {
-      return {
-        status: 'error',
-        message:
-          'Merge groups and repeat_start are not supported with a document ' +
-          'editor container action.'
-      };
-    }
-
-    if (
+      this.draft ||
       openInEditor ||
-      ((isDocusignSignAction(action) ||
-        hasPolymorphicDocument ||
-        // client-utils can't forward merge_groups either.
-        action.merge_groups?.length) &&
-        !editorContainerId(action))
+      isDocusignSignAction(action) ||
+      hasPolymorphicDocument ||
+      // client-utils can't forward merge_groups either.
+      action.merge_groups?.length
     ) {
       return await this.generateEnvelopesForEditor({
         documentIds,
@@ -958,12 +945,11 @@ export default class IntegrationClient {
       });
     }
 
-    // client-utils interpolates ids into its poll URL, so template objects
-    // are sent as their plain ids.
+    // Only plain ids reach client-utils; any object entry took the direct call.
     return await apiGenerateFormDocuments({
       sdkKey,
       formId: this.formKey,
-      documentIds: templateIdOrNull as string[],
+      documentIds: documentIds as string[],
       userId,
       signers: signers.map((signer) => {
         const legacySigner = { ...signer };
@@ -1196,7 +1182,8 @@ export default class IntegrationClient {
       body: JSON.stringify({
         fuser_key: userId ?? '',
         signers,
-        ...(signMethod ? { sign_method: signMethod } : {})
+        ...(signMethod ? { sign_method: signMethod } : {}),
+        ...(this.draft ? { panel_draft: true } : {})
       }),
       keepalive: false
     };
@@ -1237,7 +1224,8 @@ export default class IntegrationClient {
     const params = encodeGetParams({
       fuser_key: userId,
       document_id: documentId,
-      ...(this.formKey ? { form_key: this.formKey } : {})
+      ...(this.formKey ? { form_key: this.formKey } : {}),
+      ...(this.draft ? { panel_draft: 'true' } : {})
     });
     const url = `${API_URL}document/current-envelope/?${params}`;
     return this._fetch(url, {}, false).then(async (response) => {
@@ -1248,7 +1236,7 @@ export default class IntegrationClient {
     });
   }
 
-  private async generateEnvelopesForEditor({
+  protected async generateEnvelopesForEditor({
     documentIds,
     signers,
     repeatable,
@@ -1341,6 +1329,7 @@ export default class IntegrationClient {
       // document and pressed a button that finalize would then refuse.
       merge_docs: mergeDocs
     };
+    if (this.draft) payload.panel_draft = true;
     if (mergeGroups?.length) payload.merge_groups = mergeGroups;
     if (mergedFileName) payload.merged_file_name = mergedFileName;
     if (openInEditor || reviewBeforeSend) {
@@ -1365,11 +1354,30 @@ export default class IntegrationClient {
     if (repeatable) payload.repeatable = repeatable;
     if (hubAssociation)
       payload.hub_association = hubAssociationPayload(hubAssociation);
+    // Derived from the request: a duplicate still hits the backend's running
+    // lock, while a different grouping, visibility or draft gets its own cache.
+    const generationId =
+      mergeGroups?.length && (openInEditor || reviewBeforeSend)
+        ? uuidv5(
+            JSON.stringify({ ...payload, draft }, (_key, value) =>
+              value && typeof value === 'object' && !Array.isArray(value)
+                ? Object.fromEntries(
+                    Object.keys(value)
+                      .sort()
+                      .map((key) => [key, value[key]])
+                  )
+                : value
+            ),
+            GENERATION_ID_NAMESPACE
+          )
+        : undefined;
+    if (generationId) payload.generation_id = generationId;
 
     const url = `${getApiUrl()}document/form/generate/`;
     const options = {
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
+      keepalive: false,
       body: JSON.stringify(payload)
     };
     const response = await this._fetch(url, options, false);
@@ -1378,6 +1386,16 @@ export default class IntegrationClient {
     if (!response.ok)
       return { status: 'error', message: envelopeErrorMessage(data) };
     const finish = async (result: any) => {
+      if (
+        result?.status !== 'error' &&
+        generationId !== result?.generation_id
+      ) {
+        return {
+          status: 'error',
+          message:
+            'Document review did not match this generation request. Nothing was sent. Generate the documents again.'
+        };
+      }
       if (
         hasExclusions &&
         result?.status !== 'error' &&
@@ -1405,12 +1423,18 @@ export default class IntegrationClient {
         }
       );
     };
-    if (!runAsync || data.documents) return finish(data);
+    // A duplicate of a running grouped request gets {}; poll the shared result.
+    const duplicate =
+      !!generationId && !data.documents && !Object.keys(data).length;
+    if ((!runAsync && !duplicate) || data.documents || data.files)
+      return finish(data);
 
     // Interpolating the raw array would stringify an object entry to
     // "[object Object]" and never match the backend's cache keys.
     const dids = documentIds.map(documentRefCacheKey).join(',');
-    const pollUrl = `${getApiUrl()}document/form/generate/poll/?fid=${userId}&dids=${dids}`;
+    const pollUrl = `${getApiUrl()}document/form/generate/poll/?fid=${userId}&dids=${dids}${
+      generationId ? `&generation_id=${generationId}` : ''
+    }`;
     return finish(
       await this.pollUntilComplete(
         pollUrl,
@@ -1469,6 +1493,7 @@ export default class IntegrationClient {
     if (action.merged_file_name)
       payload.merged_file_name = action.merged_file_name;
     if (action.sign_method) payload.sign_method = action.sign_method;
+    if (this.draft) payload.panel_draft = true;
     // Omitted unless set, so a backend without the flag sees the old body.
     if (refreshDraft) payload.refresh_draft = true;
     if (envelopeAction === 'sign' && signerExclusions !== undefined)
@@ -1483,7 +1508,26 @@ export default class IntegrationClient {
     if (action.source_element_id)
       payload.source_element_id = action.source_element_id;
     if (action.cc_recipients !== undefined)
-      payload.cc_recipients = action.cc_recipients;
+      // Named packet exclusions were persisted with the reviewed source PDFs.
+      // Finalize restores their positions from that saved grouping.
+      payload.cc_recipients = action.merge_groups?.length
+        ? action.cc_recipients.map(
+            (
+              cc:
+                | string
+                | {
+                    email: string;
+                    name?: string;
+                    excluded_packets?: string[];
+                  }
+            ) => {
+              if (typeof cc === 'string') return cc;
+              const recipient = { ...cc };
+              delete recipient.excluded_packets;
+              return recipient;
+            }
+          )
+        : action.cc_recipients;
     if (action.custom_fields !== undefined)
       payload.custom_fields = action.custom_fields;
 
@@ -1491,6 +1535,7 @@ export default class IntegrationClient {
     const options = {
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
+      keepalive: false,
       body: JSON.stringify(payload)
     };
     const response = await this._fetch(url, options, false);
@@ -1623,6 +1668,7 @@ export default class IntegrationClient {
       body: JSON.stringify({
         fuser_key: userId,
         form_key: this.formKey,
+        ...(this.draft ? { panel_draft: true } : {}),
         // Polymorphic: plain UUID strings pass through; object entries are
         // sent with snake_case keys for multi-instance envelopes.
         documents: documents?.map((doc) =>
@@ -1708,7 +1754,7 @@ export default class IntegrationClient {
     });
   }
 
-  getDocusignEnvelope({
+  async getDocusignEnvelope({
     envelopeId,
     includeDocuments = true
   }: GetDocusignEnvelopeParams) {
@@ -1720,12 +1766,28 @@ export default class IntegrationClient {
       include_documents: includeDocuments
     });
     const url = `${API_URL}docusign/envelope/?${params}`;
-    return this._fetch(url, {}, false).then(async (response) => {
-      if (response) {
-        if (response.ok) return await response.json();
-        else throw Error(parseAPIError(await response.json()));
-      }
-    });
+    // Network failures reject, so a rule never mistakes them for an empty result
+    const response = await this._fetch(url, {}, false, true);
+    if (!response) return;
+    if (response.ok) return await response.json();
+    let payload: any = null;
+    try {
+      payload = JSON.parse(await response.text());
+    } catch {
+      // A proxy's HTML error page falls back to the status below
+    }
+    const error = Array.isArray(payload) ? payload[0] : payload;
+    const message =
+      typeof error?.message === 'string' && error.message
+        ? error.message
+        : `HTTP ${response.status}`;
+    // Only the backend's DocuSign lookup errors carry DocuSign's code
+    const errorCode =
+      error?.code === DOCUSIGN_LOOKUP_FAILED &&
+      typeof error.error_code === 'string'
+        ? error.error_code
+        : null;
+    throw new DocusignEnvelopeError(message, response.status, errorCode);
   }
 
   getDocusignBrands() {
@@ -1746,7 +1808,8 @@ export default class IntegrationClient {
   updateDocusignEnvelope({
     envelopeId,
     status,
-    voidedReason
+    voidedReason,
+    notification
   }: UpdateDocusignEnvelopeParams) {
     const { userId } = initInfo();
     const url = `${API_URL}docusign/envelope/`;
@@ -1758,7 +1821,8 @@ export default class IntegrationClient {
         form_key: this.formKey,
         docusign_envelope_id: envelopeId,
         status,
-        voided_reason: voidedReason
+        voided_reason: voidedReason,
+        ...(notification && { notification })
       })
     };
     return this._fetch(url, options, false).then(async (response) => {

@@ -394,3 +394,313 @@ it('preserves a chart relationship and its chart XML after moving and exporting 
     )
   ).toHaveLength(6);
 });
+
+it('keeps chart background and doughnut hole transparent by default and places negative bar labels at zero axis', () => {
+  const deck = importDeck(
+    new Uint8Array(readFileSync(resolve(__dirname, 'fixtures/charts.pptx')))
+  );
+  const slide = deck.slides[0];
+  const shape = slide.shapes[0];
+  const chartPart = shape.chartPart!;
+
+  // 1. Doughnut chart with no c:spPr must render transparent background + annular slices (no white hole circle)
+  deck.pkg.setXmlPart(chartPart, [
+    el('c:chartSpace', undefined, [
+      el('c:chart', undefined, [
+        el('c:plotArea', undefined, [
+          el('c:doughnutChart', undefined, [
+            el('c:holeSize', { val: '72' }),
+            el('c:ser', undefined, [
+              el('c:idx', { val: '0' }),
+              el('c:order', { val: '0' }),
+              el('c:dLbls', undefined, [
+                el('c:numFmt', { formatCode: '0%', sourceLinked: '0' }),
+                el('c:showVal', { val: '1' })
+              ]),
+              el('c:cat', undefined, [
+                el('c:strRef', undefined, [
+                  el('c:strCache', undefined, [
+                    el('c:pt', { idx: '0' }, [el('c:v', undefined, [{ '#text': 'Equity' }])]),
+                    el('c:pt', { idx: '1' }, [el('c:v', undefined, [{ '#text': 'Bonds' }])])
+                  ])
+                ])
+              ]),
+              el('c:val', undefined, [
+                el('c:numRef', undefined, [
+                  el('c:numCache', undefined, [
+                    el('c:pt', { idx: '0' }, [el('c:v', undefined, [{ '#text': '0.6' }])]),
+                    el('c:pt', { idx: '1' }, [el('c:v', undefined, [{ '#text': '0.4' }])])
+                  ])
+                ])
+              ])
+            ])
+          ])
+        ])
+      ])
+    ])
+  ]);
+  const svgDoughnut = renderSlideSvg(deck, slide);
+  const chartG = svgDoughnut.querySelector(`[data-shape-id="${shape.id}"] [data-chart]`)!;
+  const bgRect = chartG.querySelector(':scope > rect')!;
+  expect(bgRect.getAttribute('fill')).toBe('none');
+  // Doughnut center hole must NOT be painted as an opaque white circle
+  expect(chartG.querySelector('circle[fill="#ffffff"]')).toBeNull();
+  expect(chartG.textContent).toContain('60%');
+  expect(chartG.textContent).toContain('40%');
+
+  // 2. Negative horizontal bar chart with tickLblPos="nextTo" must place category label near zero axis (right edge), not plot.left
+  deck.pkg.setXmlPart(chartPart, [
+    el('c:chartSpace', undefined, [
+      el('c:chart', undefined, [
+        el('c:plotArea', undefined, [
+          el('c:barChart', undefined, [
+            el('c:barDir', { val: 'bar' }),
+            el('c:grouping', { val: 'clustered' }),
+            el('c:ser', undefined, [
+              el('c:idx', { val: '0' }),
+              el('c:order', { val: '0' }),
+              el('c:cat', undefined, [
+                el('c:strRef', undefined, [
+                  el('c:strCache', undefined, [
+                    el('c:pt', { idx: '0' }, [
+                      el('c:v', undefined, [{ '#text': '2008 global financial crisis' }])
+                    ])
+                  ])
+                ])
+              ]),
+              el('c:val', undefined, [
+                el('c:numRef', undefined, [
+                  el('c:numCache', undefined, [
+                    el('c:pt', { idx: '0' }, [el('c:v', undefined, [{ '#text': '-36.6' }])])
+                  ])
+                ])
+              ])
+            ]),
+            el('c:axId', { val: '1' }),
+            el('c:axId', { val: '2' })
+          ]),
+          el('c:catAx', undefined, [
+            el('c:axId', { val: '1' }),
+            el('c:delete', { val: '0' }),
+            el('c:axPos', { val: 'l' }),
+            el('c:tickLblPos', { val: 'nextTo' }),
+            el('c:crossAx', { val: '2' })
+          ]),
+          el('c:valAx', undefined, [
+            el('c:axId', { val: '2' }),
+            el('c:delete', { val: '0' }),
+            el('c:axPos', { val: 'b' }),
+            el('c:majorGridlines'),
+            el('c:crossAx', { val: '1' })
+          ])
+        ])
+      ])
+    ])
+  ]);
+  const svgBar = renderSlideSvg(deck, slide);
+  const catLabel = [...svgBar.querySelectorAll(`[data-shape-id="${shape.id}"] g[transform]`)].find(
+    (elNode) => elNode.textContent === '2008 global financial crisis'
+  )!;
+  const xPos = Number(catLabel.getAttribute('transform')!.match(/translate\(([-\d.]+)/)![1]);
+  // Zero axis is at right side of plot (~95% of chart width), well past 50% of chart width
+  expect(xPos).toBeGreaterThan(shape.xfrm!.cx * 0.5);
+});
+
+it('formats escaped percent number codes without multiplying by 100 while scaling unescaped percent codes', () => {
+  const deck = importDeck(
+    new Uint8Array(readFileSync(resolve(__dirname, 'fixtures/charts.pptx')))
+  );
+  const slide = deck.slides[0];
+  const shape = slide.shapes[0];
+  const chartPart = shape.chartPart!;
+
+  const renderPieLabel = (value: number, formatCode: string) => {
+    deck.pkg.setXmlPart(chartPart, [
+      el('c:chartSpace', undefined, [
+        el('c:chart', undefined, [
+          el('c:plotArea', undefined, [
+            el('c:pieChart', undefined, [
+              el('c:ser', undefined, [
+                el('c:idx', { val: '0' }),
+                el('c:order', { val: '0' }),
+                el('c:dLbls', undefined, [
+                  el('c:numFmt', { formatCode, sourceLinked: '0' }),
+                  el('c:showVal', { val: '1' })
+                ]),
+                el('c:cat', undefined, [
+                  el('c:strRef', undefined, [
+                    el('c:strCache', undefined, [
+                      el('c:pt', { idx: '0' }, [el('c:v', undefined, [{ '#text': 'A' }])])
+                    ])
+                  ])
+                ]),
+                el('c:val', undefined, [
+                  el('c:numRef', undefined, [
+                    el('c:numCache', undefined, [
+                      el('c:pt', { idx: '0' }, [
+                        el('c:v', undefined, [{ '#text': String(value) }])
+                      ])
+                    ])
+                  ])
+                ])
+              ])
+            ])
+          ])
+        ])
+      ])
+    ]);
+    const svg = renderSlideSvg(deck, slide);
+    const texts = [
+      ...svg.querySelectorAll(`[data-shape-id="${shape.id}"] [data-chart] text`)
+    ].map((node) => node.textContent);
+    return texts;
+  };
+
+  expect(renderPieLabel(25, '0\\%')).toContain('25%');
+  expect(renderPieLabel(25, '0\\%')).not.toContain('2500%');
+  expect(renderPieLabel(25, '0.0"%"')).toContain('25.0%');
+  expect(renderPieLabel(0.25, '0%')).toContain('25%');
+
+  // Conditional multi-section format: select matching section before percent scaling
+  expect(renderPieLabel(25, '[>=1]0\\%;0%')).toContain('25%');
+  expect(renderPieLabel(25, '[>=1]0\\%;0%')).not.toContain('2500%');
+  expect(renderPieLabel(0.25, '[>=1]0\\%;0%')).toContain('25%');
+  expect(renderPieLabel(25, '[>=1.0]0\\%;0.0%')).toContain('25%');
+  expect(renderPieLabel(0.255, '[>=1.0]0\\%;0.0%')).toContain('25.5%');
+
+  const renderBarLabels = (formatCode: string, values: number[]) => {
+    deck.pkg.setXmlPart(chartPart, [
+      el('c:chartSpace', undefined, [
+        el('c:chart', undefined, [
+          el('c:plotArea', undefined, [
+            el('c:barChart', undefined, [
+              el('c:barDir', { val: 'col' }),
+              el('c:grouping', { val: 'clustered' }),
+              el('c:ser', undefined, [
+                el('c:idx', { val: '0' }),
+                el('c:order', { val: '0' }),
+                el('c:dLbls', undefined, [
+                  el('c:numFmt', { formatCode, sourceLinked: '0' }),
+                  el('c:showVal', { val: '1' })
+                ]),
+                el('c:cat', undefined, [
+                  el('c:strRef', undefined, [
+                    el('c:strCache', undefined, values.map((_, idx) =>
+                      el('c:pt', { idx: String(idx) }, [
+                        el('c:v', undefined, [{ '#text': `Item ${idx}` }])
+                      ])
+                    ))
+                  ])
+                ]),
+                el('c:val', undefined, [
+                  el('c:numRef', undefined, [
+                    el('c:numCache', undefined, values.map((val, idx) =>
+                      el('c:pt', { idx: String(idx) }, [
+                        el('c:v', undefined, [{ '#text': String(val) }])
+                      ])
+                    ))
+                  ])
+                ])
+              ]),
+              el('c:axId', { val: '1' }),
+              el('c:axId', { val: '2' })
+            ]),
+            el('c:catAx', undefined, [
+              el('c:axId', { val: '1' }),
+              el('c:delete', { val: '0' }),
+              el('c:axPos', { val: 'b' }),
+              el('c:crossAx', { val: '2' })
+            ]),
+            el('c:valAx', undefined, [
+              el('c:axId', { val: '2' }),
+              el('c:delete', { val: '0' }),
+              el('c:axPos', { val: 'l' }),
+              el('c:crossAx', { val: '1' })
+            ])
+          ])
+        ])
+      ])
+    ]);
+    return [
+      ...renderSlideSvg(deck, slide).querySelectorAll(
+        `[data-shape-id="${shape.id}"] [data-chart] text`
+      )
+    ].map((node) => node.textContent);
+  };
+
+  // Positional multi-section format (positive;negative;zero) on a bar chart
+  const barLabels = renderBarLabels('0%;0\\%;0', [0.25, -25, 0]);
+  expect(barLabels).toContain('25%');
+  expect(barLabels).toContain('-25%');
+  expect(barLabels).not.toContain('-2500%');
+  expect(barLabels).toContain('0');
+  expect(barLabels).not.toContain('0%');
+
+  // Trailing text section (`@`) must be excluded when counting numeric sections
+  const textSectionLabels = renderBarLabels('0.0%;@', [0.25, -0.25]);
+  expect(textSectionLabels).toContain('25.0%');
+  expect(textSectionLabels).toContain('-25.0%');
+  expect(textSectionLabels).not.toContain('-0.25');
+});
+
+it('renders both value and percentage on pie data labels using the configured or default separator', () => {
+  const deck = importDeck(
+    new Uint8Array(readFileSync(resolve(__dirname, 'fixtures/charts.pptx')))
+  );
+  const slide = deck.slides[0];
+  const shape = slide.shapes[0];
+  const chartPart = shape.chartPart!;
+
+  const buildPie = (separator?: string) => {
+    const dLblsChildren = [
+      el('c:showVal', { val: '1' }),
+      el('c:showPercent', { val: '1' })
+    ];
+    if (separator !== undefined) {
+      dLblsChildren.push(el('c:separator', undefined, [{ '#text': separator }]));
+    }
+    deck.pkg.setXmlPart(chartPart, [
+      el('c:chartSpace', undefined, [
+        el('c:chart', undefined, [
+          el('c:plotArea', undefined, [
+            el('c:pieChart', undefined, [
+              el('c:ser', undefined, [
+                el('c:idx', { val: '0' }),
+                el('c:order', { val: '0' }),
+                el('c:dLbls', undefined, dLblsChildren),
+                el('c:cat', undefined, [
+                  el('c:strRef', undefined, [
+                    el('c:strCache', undefined, [
+                      el('c:pt', { idx: '0' }, [el('c:v', undefined, [{ '#text': 'Small' }])]),
+                      el('c:pt', { idx: '1' }, [el('c:v', undefined, [{ '#text': 'Large' }])])
+                    ])
+                  ])
+                ]),
+                el('c:val', undefined, [
+                  el('c:numRef', undefined, [
+                    el('c:numCache', undefined, [
+                      el('c:pt', { idx: '0' }, [el('c:v', undefined, [{ '#text': '10' }])]),
+                      el('c:pt', { idx: '1' }, [el('c:v', undefined, [{ '#text': '30' }])])
+                    ])
+                  ])
+                ])
+              ])
+            ])
+          ])
+        ])
+      ])
+    ]);
+    const svg = renderSlideSvg(deck, slide);
+    return [
+      ...svg.querySelectorAll(`[data-shape-id="${shape.id}"] [data-chart] text`)
+    ].map((node) => node.textContent);
+  };
+
+  const defaultLabels = buildPie();
+  expect(defaultLabels).toContain('10, 25%');
+  expect(defaultLabels).toContain('30, 75%');
+
+  const customLabels = buildPie('; ');
+  expect(customLabels).toContain('10; 25%');
+  expect(customLabels).toContain('30; 75%');
+});

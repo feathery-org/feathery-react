@@ -1,4 +1,5 @@
 import { featheryDoc, featheryWindow } from '../utils/browser';
+import { applyCspNonce } from '../utils/csp';
 
 let intercomInstalled = false;
 
@@ -29,7 +30,7 @@ export function installIntercom(intercomConfig: any) {
       };
       w.Intercom = i;
       const l = function () {
-        const s = d.createElement('script');
+        const s = applyCspNonce(d.createElement('script'));
         s.type = 'text/javascript';
         s.async = true;
         s.src = `https://widget.intercom.io/widget/${workspaceId}`;

@@ -87,9 +87,12 @@ import {
   adoptLinkRedemption,
   FieldValues,
   fieldValues,
+  clearFormSecret,
+  clearOwnerFormSecrets,
   fileRetryStatus,
   initInfo,
   initState,
+  setFormSecret,
   updateUserId
 } from '../utils/init';
 import { isEmptyArray, justInsert, justRemove, toList } from '../utils/array';
@@ -297,6 +300,7 @@ import { useAIExtractionToast } from './components/ActionToast/useAIExtractionTo
 import { useEnvelopeGenerationToast } from './components/ActionToast/useEnvelopeGenerationToast';
 import { useTrackUserInteraction } from './hooks/useTrackUserInteraction';
 import { confirmLeavingUnsavedWork } from '../utils/unsavedWork';
+import { markFieldsSetOutsideLogic } from '../utils/fieldValueSources';
 import {
   STEP_EVENT_BACK,
   STEP_EVENT_LOAD,
@@ -372,6 +376,11 @@ export interface Props {
   _draft?: boolean;
   readOnly?: boolean;
   hashNavigation?: boolean;
+  // Per-form secret for rendering login-protected forms in trusted embeds.
+  // Note: until @feathery/client-utils forwards request options to its header
+  // provider, mount at most one secured form per page when using body-keyed
+  // client-utils actions (connectors, AI extraction, invites, document generation).
+  secret?: string;
   // Registers feathery_get_step/fill_step/next_step on document.modelContext
   // when present
   enableFormTools?: boolean;
@@ -486,10 +495,32 @@ function Form({
   children,
   readOnly = false,
   hashNavigation,
+  secret,
   enableFormTools = false
 }: InternalProps & Props) {
   const [formName, setFormName] = useState('');
   const [formId, setFormId] = useState(formIdProp);
+  const secretOwnerRef = useRef<symbol | undefined>(undefined);
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (secretOwnerRef.current) {
+        clearOwnerFormSecrets?.(secretOwnerRef.current);
+      }
+    };
+  }, []);
+  useEffect(() => {
+    const trimmed = secret?.trim() ?? '';
+    if (!trimmed) return;
+    if (!secretOwnerRef.current) secretOwnerRef.current = Symbol('form-secret');
+    const owner = secretOwnerRef.current;
+    setFormSecret(formId, trimmed, owner);
+    return () => {
+      clearFormSecret(formId, trimmed, owner);
+    };
+  }, [formId, secret]);
   const clientRef = useRef<any>(undefined);
   const client = clientRef.current;
   const navigate = useNavigate();
@@ -641,8 +672,6 @@ function Form({
   // Force-submit the file upload fields a Generate Documents action includes,
   // regardless of the button's submit toggle, so the backend has the files.
   const submitDocumentSourceFiles = async (action: Record<string, any>) => {
-    // A container rejects upload sources, so there's nothing to send.
-    if (editorContainerId(action)) return;
     const fileEntries = documentSourceUploadFields(action.documents, steps).map(
       ({ servar, step }) => fileSubmitEntry(servar, step)
     );
@@ -1078,7 +1107,8 @@ function Form({
     // which removeRepeatedRow handles itself (html5 clear + inline reindex).
     updateFieldValues(updatedValues, {
       triggerErrors: false,
-      clearErrors: false
+      clearErrors: false,
+      markSetOutsideLogic: false
     });
     return updatedValues;
   }
@@ -1253,8 +1283,21 @@ function Form({
   // debounced render for hideIf dependencies (perf), and validation if auto-validate is enabled.
   const updateFieldValues = (
     newFieldValues: any,
-    { rerender = true, clearErrors = true, triggerErrors = true } = {}
+    {
+      rerender = true,
+      clearErrors = true,
+      triggerErrors = true,
+      markSetOutsideLogic = true
+    } = {}
   ) => {
+    // Logic sets values through the Field API and setFieldValuesByLogic. A key
+    // written here counts as set outside logic and keeps its field-change
+    // email: the filler's input, element actions, initial values and URL
+    // parameters, and document, extraction and agent results, even when a
+    // rule started them. The form's own resets opt out: they are neither the
+    // filler's nor logic's
+    if (markSetOutsideLogic)
+      markFieldsSetOutsideLogic(Object.keys(newFieldValues));
     if (clearErrors) clearBrowserErrors(formRef);
     newFieldValues = normalizeAsciiFieldValues(
       newFieldValues,
@@ -1725,7 +1768,9 @@ function Form({
             session?.collaborator?.template_label ?? '',
             session?.collaborator?.template_index ?? 0,
             session?.collaborator?.allowed ?? '',
-            session?.collaborator?.whitelist ?? []
+            session?.collaborator?.whitelist ?? [],
+            session?.collaborator?.assigned_to_email ?? null,
+            session?.collaborator?.invited_emails ?? []
           )
         ),
         trackHashes: trackHashes.current,
@@ -2062,7 +2107,9 @@ function Form({
         }
       });
       if (Object.keys(newFieldVals).length) {
-        updateFieldValues(newFieldVals);
+        // The form's own reset, not the filler's input, so a field logic set
+        // that shows again and is set by logic again still skips its email
+        updateFieldValues(newFieldVals, { markSetOutsideLogic: false });
         client.submitCustom(newFieldVals);
       }
     }
@@ -2113,6 +2160,11 @@ function Form({
       .then(({ steps, form_name: formNameResult, ...res }: any) => {
         setFormName(formNameResult);
         if (res.new_form_id) {
+          if (secret && isMountedRef.current) {
+            if (!secretOwnerRef.current)
+              secretOwnerRef.current = Symbol('form-secret');
+            setFormSecret(res.new_form_id, secret, secretOwnerRef.current);
+          }
           setFormId(res.new_form_id);
         }
         steps = steps.reduce((result: any, step: any) => {
@@ -2305,8 +2357,7 @@ function Form({
     value: any,
     field: any,
     index: number | null = null,
-    rerender = true,
-    triggerErrors = true
+    { rerender = true, triggerErrors = true, markSetOutsideLogic = true } = {}
   ) => {
     const updateValues = {};
     let repeatRowOperation;
@@ -2354,7 +2405,11 @@ function Form({
         ? value
         : justInsert(fieldValues[servar.key] || [], value, index, field);
 
-    const change = updateFieldValues(updateValues, { rerender, triggerErrors });
+    const change = updateFieldValues(updateValues, {
+      rerender,
+      triggerErrors,
+      markSetOutsideLogic
+    });
     if (repeatRowOperation === 'add' && repeatContainer)
       addRepeatedRow(repeatContainer);
     return change;

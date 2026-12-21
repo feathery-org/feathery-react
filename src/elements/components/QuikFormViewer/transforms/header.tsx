@@ -1,3 +1,5 @@
+import { applyCspNonce } from '../../../../utils/csp';
+
 const MIN_HEADER_HEIGHT = 58;
 const HEADER_BACKGROUND_COLOR = '#333849';
 const HEADER_TEXT_COLOR = '#FFFFFF';
@@ -293,7 +295,7 @@ function createNewHeaderElements(
 
     // Handle pressing the draft button or send button
     // Overwrite content sent to docusign/sign
-    const script = doc.createElement('script');
+    const script = applyCspNonce(doc.createElement('script'));
     script.textContent = `
       window.currentDraftStatus = 'sent';
 
@@ -382,7 +384,7 @@ function createNewHeaderElements(
 }
 
 function injectHeaderStyles(doc: Document): void {
-  const customHeaderStyle = doc.createElement('style');
+  const customHeaderStyle = applyCspNonce(doc.createElement('style'));
   customHeaderStyle.innerHTML = HEADER_STYLES;
   doc.head.appendChild(customHeaderStyle);
 }

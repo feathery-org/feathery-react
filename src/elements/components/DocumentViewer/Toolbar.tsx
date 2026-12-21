@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useLayoutEffect, useRef } from 'react';
 import { color, fontSize } from './tokens';
 import {
   primaryButtonCss,
@@ -20,8 +20,8 @@ interface ToolbarProps {
   title: string;
   onBack: () => void;
   // Right-aligned actions, rendered in order (primary last / rightmost). The
-  // Generate Documents review flow supplies Sign / Save as Draft / Download /
-  // Continue / Save depending on the action config.
+  // Generate Documents review flow supplies Send for signature / Create Draft /
+  // Download / Continue / Save depending on the action config.
   actions: ToolbarAction[];
   // Key of the action currently running: that button shows a spinner and all
   // actions are disabled. null when idle.
@@ -35,6 +35,35 @@ export default function Toolbar({
   busyKey
 }: ToolbarProps) {
   const busy = busyKey !== null;
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const actionKeys = actions.map((a) => a.key).join();
+  // The primary action is last, so start the row scrolled to it. The viewer is
+  // portaled in after mount, so also scroll once the row has a size.
+  useLayoutEffect(() => {
+    const el = actionsRef.current;
+    if (!el) return;
+    el.scrollLeft = el.scrollWidth;
+    if (el.clientWidth || typeof ResizeObserver === 'undefined') return;
+    // Once only, so a spinner widening the row later doesn't snap it
+    const observer = new ResizeObserver(() => {
+      if (!el.clientWidth) return;
+      el.scrollLeft = el.scrollWidth;
+      observer.disconnect();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [actionKeys]);
+  // Keep the pressed button's spinner in view without jumping the row
+  useLayoutEffect(() => {
+    const el = actionsRef.current;
+    const index = actions.findIndex((a) => a.key === busyKey);
+    const button = el?.children[index] as HTMLElement | undefined;
+    if (!el || !button) return;
+    const row = el.getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    if (box.right > row.right) el.scrollLeft += box.right - row.right;
+    else if (box.left < row.left) el.scrollLeft -= row.left - box.left;
+  }, [busyKey]);
   return (
     <header
       css={{
@@ -54,7 +83,8 @@ export default function Toolbar({
           alignItems: 'center',
           gap: 8,
           flex: 1,
-          minWidth: 0
+          // Keep Back tappable when the actions overflow
+          minWidth: 34
         }}
       >
         <button
@@ -85,11 +115,19 @@ export default function Toolbar({
         </span>
       </div>
       <div
+        ref={actionsRef}
         css={{
           display: 'flex',
           alignItems: 'center',
           gap: 8,
-          justifyContent: 'flex-end'
+          // Scroll rather than clip the actions on phones
+          minWidth: 0,
+          overflowX: 'auto',
+          scrollbarWidth: 'none',
+          '&::-webkit-scrollbar': { display: 'none' },
+          // Room for the 4px focus ring inside the scroll box
+          padding: 4,
+          margin: -4
         }}
       >
         {actions.map((action) => (
@@ -98,11 +136,12 @@ export default function Toolbar({
             type='button'
             disabled={busy || action.disabled}
             onClick={action.onClick}
-            css={
-              action.variant === 'primary'
+            css={{
+              ...(action.variant === 'primary'
                 ? primaryButtonCss
-                : secondaryButtonCss
-            }
+                : secondaryButtonCss),
+              flexShrink: 0
+            }}
           >
             {busyKey === action.key && <SpinnerIcon size={16} />}
             {action.label}

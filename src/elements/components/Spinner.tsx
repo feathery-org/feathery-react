@@ -1,5 +1,6 @@
 import React, { memo } from 'react';
 import { featheryDoc, runningInClient } from '../../utils/browser';
+import { applyCspNonce, getCspNonce } from '../../utils/csp';
 
 const keyframes = {
   '@keyframes feathery-spinner-rotate': {
@@ -25,15 +26,28 @@ const keyframesCSS = Object.entries(keyframes)
   })
   .join('');
 
-if (runningInClient()) {
-  const styleElement = featheryDoc().createElement('style');
-  styleElement.id = 'feathery-spinner-styles';
+const SPINNER_STYLE_ID = 'feathery-spinner-styles';
+
+// Inject keyframes into the DOM without using styled-components. Done on first
+// render rather than at import so the tag picks up the CSP nonce from init().
+export function ensureSpinnerStyles(): void {
+  if (!runningInClient()) return;
+  const doc = featheryDoc();
+  const existing = doc.getElementById(SPINNER_STYLE_ID);
+  // Recreate a tag made before init() set the nonce
+  // (Browsers hide the nonce attribute after insertion; the property keeps it.)
+  const existingNonce =
+    existing?.nonce ?? existing?.getAttribute('nonce') ?? '';
+  if (existing && existingNonce === getCspNonce()) return;
+  existing?.remove();
+  const styleElement = applyCspNonce(doc.createElement('style'));
+  styleElement.id = SPINNER_STYLE_ID;
   styleElement.textContent = keyframesCSS;
-  // inject keyframes into the DOM without using styled-components
-  featheryDoc().head.appendChild(styleElement);
+  doc.head.appendChild(styleElement);
 }
 
 function FeatherySpinner() {
+  ensureSpinnerStyles();
   const spinnerSize = 4;
   const lineColor = '#333849';
   const lineAlpha = 1;

@@ -76,11 +76,9 @@ it('does not enlarge a freeform arrow stroke with its group coordinate scale', (
   const svg = renderSlideSvg(deck, deck.slides[26]);
   const path = shapeGeometry(svg, '1368');
   expect(path.getAttribute('fill')).toBe('none');
-  const groupScale = 1067482 / 166309;
-  expect(Number(path.getAttribute('stroke-width')) * groupScale).toBeCloseTo(
-    19050,
-    -1
-  );
+  // Group children are mapped directly into unscaled slide EMU space, so the
+  // stroke width stays at the raw 1.5pt (19050 EMU) without group-scale bloat.
+  expect(Number(path.getAttribute('stroke-width'))).toBeCloseTo(19050, -1);
 });
 
 it('keeps the timeline arrowhead large enough to match the source line ending', () => {

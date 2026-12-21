@@ -5,10 +5,9 @@ import { hasIconGlyph, IconGlyph } from '../components/icons/iconGlyph';
 import {
   hasImageMargins,
   imgMaxSizeStyles,
-  mergeMobileStyles,
-  nativeIconGapStyles
+  mergeMobileStyles
 } from '../styles';
-import { adjustColor, getImageColorStyles } from '../../utils/styles';
+import { adjustColor } from '../../utils/styles';
 import { isFit } from '../../utils/hydration';
 import useBorder from '../components/useBorder';
 import { hoverStylesGuard } from '../../utils/browser';
@@ -21,13 +20,6 @@ import { managedConnectAccountElement } from '../../integrations/connectAccount/
 const LOADER_BORDER_GAP = 2;
 
 const BUTTON_IMAGE_SELECTOR = 'img, [data-feathery-button-icon]';
-
-const getButtonImageFilterStyles = (color: string) => {
-  if (!color) return {};
-  return {
-    [BUTTON_IMAGE_SELECTOR]: getImageColorStyles(color)
-  };
-};
 
 function applyButtonStyles(element: any, responsiveStyles: any) {
   responsiveStyles.addTargets(
@@ -79,11 +71,7 @@ function applyButtonStyles(element: any, responsiveStyles: any) {
       padding: `${a}px ${b}px ${c}px ${d}px`
     })
   );
-  responsiveStyles.applyWidth('img', 'image_');
-  responsiveStyles.applyMargin('img', 'image_');
-  responsiveStyles.applyColor('img', 'icon_color', 'color');
-  responsiveStyles.apply('img', 'image_color', getImageColorStyles);
-  responsiveStyles.apply('iconGap', 'flex_direction', nativeIconGapStyles);
+  responsiveStyles.applyImageStyles();
 
   if (element.styles.hover_background_color) {
     responsiveStyles.applyColor(
@@ -100,10 +88,10 @@ function applyButtonStyles(element: any, responsiveStyles: any) {
     });
   }
   responsiveStyles.applySpanSelectorStyles('buttonHover', 'hover_');
-  responsiveStyles.apply(
+  responsiveStyles.applyImageStateColor(
     'buttonHover',
-    'hover_image_color',
-    getButtonImageFilterStyles
+    'hover_',
+    BUTTON_IMAGE_SELECTOR
   );
 
   responsiveStyles.applyColor(
@@ -113,10 +101,10 @@ function applyButtonStyles(element: any, responsiveStyles: any) {
     true
   );
   responsiveStyles.applySpanSelectorStyles('buttonActive', 'selected_');
-  responsiveStyles.apply(
+  responsiveStyles.applyImageStateColor(
     'buttonActive',
-    'selected_image_color',
-    getButtonImageFilterStyles
+    'selected_',
+    BUTTON_IMAGE_SELECTOR
   );
 
   responsiveStyles.apply('buttonDisabled', 'background_color', (a: any) => {
@@ -126,10 +114,10 @@ function applyButtonStyles(element: any, responsiveStyles: any) {
       borderColor: color
     };
   });
-  responsiveStyles.apply(
+  responsiveStyles.applyImageStateColor(
     'buttonDisabled',
-    'disabled_image_color',
-    getButtonImageFilterStyles
+    'disabled_',
+    BUTTON_IMAGE_SELECTOR
   );
   responsiveStyles.applySpanSelectorStyles('buttonDisabled', 'disabled_');
   responsiveStyles.applyColor(

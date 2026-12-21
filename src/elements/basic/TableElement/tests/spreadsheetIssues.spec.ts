@@ -166,18 +166,32 @@ describe('buildCellIssues', () => {
     expect(issues['1:a'].source).toBe('hub_rule');
   });
 
-  test('counts and stepper rank split the three categories', () => {
-    const issues = build(
-      { '0:a': 'Required', '1:a': 'Required', '1:b': 'Required' },
-      { '0:b': 'Hm', '1:a': 'ignored: rule wins', '2:a': 'Hm' }
-    );
+  test('counts and stepper rank distinguish blocking errors and restored links', () => {
+    const issues = buildCellIssues({
+      ruleErrors: {
+        '0:a': 'Required',
+        '1:a': 'Required',
+        '1:b': 'Required',
+        '0:c': 'Already linked'
+      },
+      rolledBackCells: new Set(['0:c']),
+      assistantMessages: {
+        '0:b': 'Hm',
+        '1:a': 'ignored: rule wins',
+        '2:a': 'Hm'
+      },
+      isRowVerified: (rowIndex) => verifiedRows.has(rowIndex)
+    });
+    expect(issues['0:c'].blocking).toBe(false);
     expect(countIssues(issues)).toEqual({
       blocking: 1,
       errors: 2,
+      rollbacks: 1,
       warnings: 2
     });
     expect(issueRank(issues['0:a'])).toBe(0);
     expect(issueRank(issues['1:a'])).toBe(1);
+    expect(issueRank(issues['0:c'])).toBe(1);
     expect(issueRank(issues['0:b'])).toBe(2);
   });
 });

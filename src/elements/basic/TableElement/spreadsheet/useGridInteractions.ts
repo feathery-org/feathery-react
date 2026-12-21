@@ -19,6 +19,12 @@ import {
   serializeTsv
 } from './model';
 import type { SeedAction } from './fieldEditors';
+import {
+  invertEdit,
+  relationDiff,
+  RelationEdit,
+  TableRelations
+} from './relationEdits';
 import { choiceRows } from './ChoiceMenu';
 import type { SpreadsheetTable } from './table';
 
@@ -27,8 +33,10 @@ type CommitMove = CellSelectionDirection | 'next' | 'prev';
 
 type EditingCell = {
   rowId: string;
+  localId?: string;
   columnId: string;
   draft: string;
+  relationDraft?: RelationEdit;
   /** The cell's value as text when the editor opened. */
   stored: string;
   /**
@@ -44,12 +52,14 @@ type GridInteractionOptions = {
   table: SpreadsheetTable;
   /** Feathery row index for each TanStack row id. */
   rowIndexById: Map<string, number>;
+  localRowIds?: readonly string[];
   getValue: (rowIndex: number, fieldKey: string) => CellValue;
   /** Records the change for undo AND writes it through the source. */
   execute: (label: string, patches: CellPatch[]) => void;
   undo: () => void;
   redo: () => void;
   canEdit: boolean;
+  relations?: TableRelations;
   onInsertRow?: (atIndex: number) => void;
   scrollToCell: (
     rowId: string,
@@ -88,11 +98,13 @@ export function useGridInteractions(options: GridInteractionOptions) {
   const {
     table,
     rowIndexById,
+    localRowIds,
     getValue,
     execute,
     undo,
     redo,
     canEdit,
+    relations,
     onInsertRow,
     scrollToCell,
     restoreFocus,
@@ -102,6 +114,17 @@ export function useGridInteractions(options: GridInteractionOptions) {
     choicesFor
   } = options;
   const [editing, setEditing] = React.useState<EditingCell | null>(null);
+  // A failed delete can shift the open editor before blur commits its draft.
+  if (
+    editing?.localId &&
+    localRowIds &&
+    localRowIds[rowIndexById.get(editing.rowId) ?? -1] !== editing.localId
+  ) {
+    const rowId = [...rowIndexById].find(
+      ([, index]) => localRowIds[index] === editing.localId
+    )?.[0];
+    setEditing(rowId ? { ...editing, rowId } : null);
+  }
   const pendingRowFocus = React.useRef<{
     rowIndex: number;
     columnId: string;
@@ -144,24 +167,30 @@ export function useGridInteractions(options: GridInteractionOptions) {
     [parseValue]
   );
 
-  /** Drop the patches aimed at a column that cannot be written at all. */
-  // Every bulk write (paste, fill, clear) goes through this and nothing else:
-  // a value that breaks the column's rule still lands and is flagged, exactly
-  // as a typed one is — an address missing its domain is on its way to being
-  // valid, not something to throw away. Only a read-only column takes nothing.
+  // Bulk gestures can only edit scalar values.
   const writable = React.useCallback(
     (patches: CellPatch[]): CellPatch[] =>
-      isReadOnly
-        ? patches.filter((patch) => !isReadOnly(patch.fieldKey))
-        : patches,
-    [isReadOnly]
+      patches.filter(
+        ({ fieldKey }) =>
+          !isReadOnly?.(fieldKey) && !relations?.columns[fieldKey]
+      ),
+    [isReadOnly, relations]
   );
 
   // A read-only table keeps selection and copy, so an editor left open when
   // editing is revoked has to close.
   React.useEffect(() => {
-    if (!canEdit) setEditing(null);
-  }, [canEdit]);
+    if (
+      !canEdit ||
+      (editing &&
+        relations?.columns[editing.columnId] &&
+        !relations.editable(
+          rowIndexById.get(editing.rowId) ?? -1,
+          editing.columnId
+        ))
+    )
+      setEditing(null);
+  }, [canEdit, editing, relations, rowIndexById]);
 
   const valueByIds = React.useCallback(
     (rowId: string, columnId: string): CellValue => {
@@ -255,18 +284,33 @@ export function useGridInteractions(options: GridInteractionOptions) {
       // be text (a file cell holds an array), and an editor that opened on its
       // String() form would commit that form back over the real value.
       if (!canEdit || isReadOnly?.(columnId)) return;
+      if (
+        relations?.columns[columnId] &&
+        !relations.editable(rowIndexById.get(rowId) ?? -1, columnId)
+      )
+        return;
       table.setFocusedCell(rowId, columnId);
       const stored = formatCellValue(valueByIds(rowId, columnId));
       setEditing({
         rowId,
+        localId: localRowIds?.[rowIndexById.get(rowId) ?? -1],
         columnId,
-        draft: replacement ?? stored,
+        draft: replacement ?? (relations?.columns[columnId] ? '' : stored),
         stored,
         seeded: replacement !== undefined
       });
       scrollToCell(rowId, columnId);
     },
-    [canEdit, isReadOnly, scrollToCell, table, valueByIds]
+    [
+      canEdit,
+      isReadOnly,
+      localRowIds,
+      relations,
+      rowIndexById,
+      scrollToCell,
+      table,
+      valueByIds
+    ]
   );
 
   const startEditingActive = React.useCallback(() => {
@@ -294,6 +338,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
       const after = parse(columnId, draft, before);
       if (
         rowIndex !== undefined &&
+        !relations?.columns[columnId] &&
         !isReadOnly?.(columnId) &&
         !cellValuesEqual(before, after)
       ) {
@@ -319,6 +364,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
       appendAfterLastRow,
       execute,
       isReadOnly,
+      relations,
       moveTab,
       parse,
       restoreFocus,
@@ -329,6 +375,13 @@ export function useGridInteractions(options: GridInteractionOptions) {
     ]
   );
 
+  // Keep uncommitted picks with the local row when the grid remounts its cell.
+  const setRelationDraft = React.useCallback(
+    (relationDraft: RelationEdit) =>
+      setEditing((current) => (current ? { ...current, relationDraft } : null)),
+    []
+  );
+  const pickerCommitRef = React.useRef<() => void>(null);
   /**
    * Commit whatever the editor is holding. `draft` overrides the state copy for
    * an editor that decides its own value in one gesture — picking from a
@@ -337,6 +390,7 @@ export function useGridInteractions(options: GridInteractionOptions) {
   const commitEditing = React.useCallback(
     (move?: CommitMove, draft?: string) => {
       if (!editing) return;
+      if (pickerCommitRef.current) return pickerCommitRef.current();
       commitCellValue(
         editing.rowId,
         editing.columnId,
@@ -412,13 +466,63 @@ export function useGridInteractions(options: GridInteractionOptions) {
     [getDisplayColumns, getDisplayRows, getValue, rowIndexById]
   );
 
-  const clearSelection = React.useCallback(() => {
-    if (!canEdit) return;
-    execute(
-      'Clear cells',
-      writable(patchesForBounds(getSelectedBounds(), () => null))
-    );
-  }, [canEdit, execute, getSelectedBounds, patchesForBounds, writable]);
+  const commitRelation = React.useCallback(
+    (rowIndex: number, fieldKey: string, op: RelationEdit) => {
+      if (relations?.editable(rowIndex, fieldKey) && relationDiff(op)) {
+        const before = invertEdit(op, relations.state(rowIndex, fieldKey));
+        execute('Edit relationship', [
+          { rowIndex, fieldKey, before, after: op }
+        ]);
+      }
+      cancelEditing();
+    },
+    [relations, execute, cancelEditing]
+  );
+
+  const clearSelection = React.useCallback(
+    (fromKey = false) => {
+      if (!canEdit) return;
+      const active = getActiveRange();
+      if (
+        fromKey &&
+        active &&
+        getSelectedBounds().length === 1 &&
+        active.anchorRowId === active.focusRowId &&
+        active.anchorColumnId === active.focusColumnId
+      ) {
+        const key = active.anchorColumnId;
+        const index = rowIndexById.get(active.anchorRowId);
+        if (index !== undefined && relations?.editable(index, key)) {
+          if (relations.columns[key].many) startEditingActive();
+          else
+            commitRelation(index, key, {
+              kind: 'relation',
+              added: [],
+              removed: relations
+                .state(index, key)
+                .cell.items.map((item) => item.id)
+            });
+          return;
+        }
+      }
+      execute(
+        'Clear cells',
+        writable(patchesForBounds(getSelectedBounds(), () => null))
+      );
+    },
+    [
+      canEdit,
+      execute,
+      getActiveRange,
+      getSelectedBounds,
+      patchesForBounds,
+      writable,
+      relations,
+      rowIndexById,
+      startEditingActive,
+      commitRelation
+    ]
+  );
 
   const selectBounds = React.useCallback(
     (bounds: GridBounds) => {
@@ -793,6 +897,10 @@ export function useGridInteractions(options: GridInteractionOptions) {
   return React.useMemo(
     () => ({
       editing,
+      relations,
+      pickerCommitRef,
+      commitRelation,
+      setRelationDraft,
       setEditingDraft,
       isColumnReadOnly,
       getActiveRange,
@@ -822,6 +930,9 @@ export function useGridInteractions(options: GridInteractionOptions) {
     }),
     [
       editing,
+      relations,
+      commitRelation,
+      setRelationDraft,
       setEditingDraft,
       isColumnReadOnly,
       getActiveRange,

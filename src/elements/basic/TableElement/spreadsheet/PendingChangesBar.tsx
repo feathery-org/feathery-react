@@ -20,6 +20,7 @@ type PendingChangesBarProps = {
   blockingCount: number;
   /** Hub rule errors on unvalidated rows: shown in red, but the save still goes through. */
   errorCount: number;
+  rollbackCount: number;
   /** Assistant findings: advisory, never block. */
   warningCount: number;
   saving: boolean;
@@ -52,19 +53,20 @@ export function PendingChangesBar({
   pendingCount,
   blockingCount,
   errorCount,
+  rollbackCount,
   warningCount,
   saving,
   onSave,
   onDiscard,
   onStepIssue
 }: PendingChangesBarProps) {
-  const issueCount = blockingCount + errorCount + warningCount;
+  const issueCount = blockingCount + errorCount + rollbackCount + warningCount;
   if (!pendingCount && !issueCount && !saving) return null;
 
   const blocked = blockingCount > 0;
   // The stepper is tinted to the most serious category it will visit first.
   const stepperSeverity: 'error' | 'warning' =
-    blocked || errorCount > 0 ? 'error' : 'warning';
+    blocked || errorCount > 0 || rollbackCount > 0 ? 'error' : 'warning';
 
   const segments = [
     blockingCount > 0 && {
@@ -77,6 +79,12 @@ export function PendingChangesBar({
       key: 'unverified',
       text: `${plural(errorCount, 'error')} on unvalidated rows`,
       title: UNVERIFIED_ERROR_TITLE,
+      severity: 'error' as const
+    },
+    rollbackCount > 0 && {
+      key: 'rollback',
+      text: plural(rollbackCount, 'rejected relationship change'),
+      title: 'The original links were restored. You can save other changes.',
       severity: 'error' as const
     },
     warningCount > 0 && {

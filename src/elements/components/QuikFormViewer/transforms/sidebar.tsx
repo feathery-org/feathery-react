@@ -1,4 +1,5 @@
 import { featheryDoc, featheryWindow } from '../../../../utils/browser';
+import { applyCspNonce } from '../../../../utils/csp';
 
 const SIDEBAR_WIDTH = '200px';
 
@@ -610,7 +611,7 @@ export function generateSidebarElement(doc: any) {
  * @param {Document} doc The document object.
  */
 function injectSidebarStyles(doc: any) {
-  const customSidebarStyle = doc.createElement('style');
+  const customSidebarStyle = applyCspNonce(doc.createElement('style'));
   customSidebarStyle.innerHTML = SIDEBAR_STYLES;
   doc.head.appendChild(customSidebarStyle);
 }

@@ -51,32 +51,37 @@ describe('DocumentViewer — generic Generate Documents review mode', () => {
     expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(1);
   });
 
-  it('labels the primary action "Sign" when envelope_action is sign/absent, and "Save" for save', () => {
-    const { rerender } = render(
-      <DocumentViewer
-        payload={basePayload}
-        action={{
-          envelope_action: 'open_in_editor',
-          editor_toolbar_actions: ['sign']
-        }}
-        setShow={jest.fn()}
-        onComplete={jest.fn()}
-      />
-    );
-    expect(screen.getByRole('button', { name: 'Sign' })).toBeInTheDocument();
+  it('labels sign "Sign" only when the filler signs first, and "Save" for save', () => {
+    const label = (
+      action: Record<string, any>,
+      signerId: string | null = null
+    ) => {
+      const { unmount } = render(
+        <DocumentViewer
+          payload={{
+            ...basePayload,
+            documents: [{ ...basePayload.documents[0], signer_id: signerId }]
+          }}
+          action={{
+            envelope_action: 'open_in_editor',
+            editor_toolbar_actions: ['sign'],
+            ...action
+          }}
+          setShow={jest.fn()}
+          onComplete={jest.fn()}
+        />
+      );
+      const name = screen.getAllByRole('button').pop()?.textContent;
+      unmount();
+      return name;
+    };
 
-    rerender(
-      <DocumentViewer
-        payload={basePayload}
-        action={{
-          envelope_action: 'open_in_editor',
-          editor_toolbar_actions: ['save']
-        }}
-        setShow={jest.fn()}
-        onComplete={jest.fn()}
-      />
+    expect(label({})).toBe('Send for signature');
+    expect(label({}, 'signer-1')).toBe('Sign');
+    expect(label({ sign_method: 'docusign' }, 'signer-1')).toBe(
+      'Send for signature'
     );
-    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(label({ editor_toolbar_actions: ['save'] })).toBe('Save');
   });
 
   it('calls onFinalize with the generic envelopes/attachments/envelopeAction shape and onComplete on success', async () => {
@@ -161,7 +166,8 @@ describe('DocumentViewer — generic Generate Documents review mode', () => {
         payload={basePayload}
         action={{
           envelope_action: 'open_in_editor',
-          editor_toolbar_actions: ['sign']
+          editor_toolbar_actions: ['sign'],
+          sign_method: 'docusign'
         }}
         setShow={jest.fn()}
         onComplete={jest.fn()}
@@ -169,7 +175,7 @@ describe('DocumentViewer — generic Generate Documents review mode', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Sign' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send for signature' }));
     await waitFor(() => expect(onFinalize).toHaveBeenCalledTimes(1));
     expect(onFinalize).toHaveBeenCalledWith({
       envelopes: [{ envelopeId: 'env-1' }],
@@ -201,7 +207,9 @@ describe('DocumentViewer — generic Generate Documents review mode', () => {
     );
 
     // Both buttons render; Create Draft finalizes as a sign with draft:true.
-    expect(screen.getByRole('button', { name: 'Sign' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Send for signature' })
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Create Draft' }));
 
     await waitFor(() => expect(onFinalize).toHaveBeenCalledTimes(1));
@@ -235,7 +243,7 @@ describe('DocumentViewer — generic Generate Documents review mode', () => {
     );
 
     expect(
-      screen.queryByRole('button', { name: 'Sign' })
+      screen.queryByRole('button', { name: 'Send for signature' })
     ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Create Draft' }));
 
@@ -411,16 +419,16 @@ describe('DocumentViewer — generic Generate Documents review mode', () => {
       expect(button('Create Draft')).toBeDisabled();
       expect(onFinalize).toHaveBeenCalledTimes(1);
       expect(onComplete).not.toHaveBeenCalled();
-      expect(button('Sign')).toBeEnabled();
+      expect(button('Send for signature')).toBeEnabled();
     });
 
-    it('lets Sign follow a draft, then disables Sign and Create Draft', async () => {
+    it('lets Send for signature follow a draft, then disables it and Create Draft', async () => {
       const { onFinalize, onComplete } = renderKeepOpen(['sign', 'draft']);
 
       await press('Create Draft');
-      await press('Sign');
+      await press('Send for signature');
 
-      expect(button('Sign')).toBeDisabled();
+      expect(button('Send for signature')).toBeDisabled();
       expect(onFinalize).toHaveBeenLastCalledWith({
         envelopes: [{ envelopeId: 'env-1' }],
         envelopeAction: 'sign',
@@ -438,7 +446,7 @@ describe('DocumentViewer — generic Generate Documents review mode', () => {
         status: 'sent'
       });
 
-      await press('Sign');
+      await press('Send for signature');
       expect(button('Download')).toBeEnabled();
       await press('Download');
 
@@ -473,7 +481,7 @@ describe('DocumentViewer — generic Generate Documents review mode', () => {
 
       await press('Create Draft');
       onFinalize.mockResolvedValueOnce({ status: 'error', message: 'Boom' });
-      await press('Sign');
+      await press('Send for signature');
       expect(screen.getByRole('alert')).toHaveTextContent('Boom');
       fireEvent.click(button('Back'));
 
@@ -530,8 +538,8 @@ describe('DocumentViewer — generic Generate Documents review mode', () => {
 
       expect(onComplete).toHaveBeenCalledTimes(1);
       expect(setShow).not.toHaveBeenCalled();
-      ['Back', 'Download', 'Sign', 'Create Draft'].forEach((name) =>
-        expect(button(name)).toBeDisabled()
+      ['Back', 'Download', 'Send for signature', 'Create Draft'].forEach(
+        (name) => expect(button(name)).toBeDisabled()
       );
     });
 
@@ -588,7 +596,7 @@ describe('DocumentViewer — generic Generate Documents review mode', () => {
         status: 'error',
         message: 'Session expired'
       });
-      await press('Sign');
+      await press('Send for signature');
       expect(screen.getByRole('alert')).toHaveTextContent(/expired/);
       fireEvent.click(button('Back'));
 

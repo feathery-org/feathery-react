@@ -9,7 +9,7 @@ import {
   FieldValues,
   getFieldValues,
   initState,
-  setFieldValues,
+  setFieldValuesByLogic,
   updateTheme,
   updateUserId
 } from './init';
@@ -42,7 +42,10 @@ import {
   deleteTableRow,
   focusTableCell,
   getTableIssues,
+  getHubTableScopes,
+  getTablePendingEdits,
   getTableRows,
+  saveTableEdits,
   setTableCells,
   SetTableCellsInput,
   setTableFindings,
@@ -229,6 +232,13 @@ export const getFormContext = (formUuid: string) => {
       tableId: string,
       query: TableRowTarget & { scope: 'table' | 'row' }
     ) => getTableIssues(formUuid, tableId, query),
+    // Reads and saves what a spreadsheet table holds in its save bar
+    getTablePendingEdits: (tableId: string) =>
+      getTablePendingEdits(formUuid, tableId),
+    saveTableEdits: (tableId: string, expectedRevision: string) =>
+      saveTableEdits(formUuid, tableId, expectedRevision),
+    // The hub tables showing now, so a data hub read can be held to their rows
+    getHubTableScopes: () => getHubTableScopes(formUuid),
     isLastStep: () => {
       const step = formState.currentStep;
       return step.next_conditions.length === 0;
@@ -386,7 +396,8 @@ export const getFormContext = (formUuid: string) => {
       sort,
       sortDirection,
       limit,
-      relations
+      relations,
+      fuzzySearch
     }: HubActionOptions) => {
       // Create/update file a form file field from the server's copy, uploading
       // it first if unsubmitted. Other operations never file, so pass `data`.
@@ -416,7 +427,8 @@ export const getFormContext = (formUuid: string) => {
         sort,
         sortDirection,
         limit,
-        relations
+        relations,
+        fuzzySearch
       });
     },
     generateDocuments: ({
@@ -480,6 +492,8 @@ export const getFormContext = (formUuid: string) => {
         // explicitly exclude other signers' tabbed documents they have no fields
         // on, or generation fails rather than silently hiding more documents.
         // Unsigned documents remain visible unless explicitly excluded.
+        // With mergeGroups, exclude every member of a hidden group. Exclusions
+        // resolve to final document IDs after merging.
         // Nonempty lists must agree on every row for the same person.
         excludedDocuments?: (number | string)[];
       }[];
@@ -505,8 +519,8 @@ export const getFormContext = (formUuid: string) => {
       // signing email, as sendDocusignEnvelope takes them.
       emailSubject?: string;
       emailBlurb?: string;
-      // Only for signMethod 'docusign': reminder and expiration schedule, as
-      // sendDocusignEnvelope takes it.
+      // Only for signMethod 'docusign': reminder/expiration schedule that
+      // overrides the card's Email Reminder settings field by field.
       notification?: DocusignNotification;
       // Only for signMethod 'docusign': overrides the DocuSign integration's
       // Require SMS Authentication for this send. true requires a phone for
@@ -538,7 +552,8 @@ export const getFormContext = (formUuid: string) => {
       // one PDF (one DocuSign document, or one download file). An entry is a
       // plain id list, or { name, documents, fileName? }: name makes the packet
       // referenceable from ccRecipients.excludedPackets (names must be unique);
-      // fileName names the merged file (defaults to name).
+      // fileName names the merged file (defaults to name). DocuSign review edits
+      // individual source PDFs; Draft, Sign and Download use their merged output.
       mergeGroups?: (
         | string[]
         | { name: string; documents: string[]; fileName?: string }
@@ -750,16 +765,10 @@ export const getFormContext = (formUuid: string) => {
           )
         );
       }
-      if (
-        mergeGroups?.length &&
-        (merge || envelopeAction === 'open_in_editor')
-      ) {
-        // Fail fast; the backend rejects both combinations anyway.
+      if (mergeGroups?.length && merge) {
+        // Legacy merge-all and selective groups are mutually exclusive.
         return Promise.reject(
-          new Error(
-            'generateDocuments: mergeGroups cannot combine with merge or ' +
-              "envelopeAction 'open_in_editor'"
-          )
+          new Error('generateDocuments: mergeGroups cannot combine with merge')
         );
       }
       // A packet call with no signing inputs means fill, not the flow's
@@ -777,7 +786,8 @@ export const getFormContext = (formUuid: string) => {
         mergeGroups?.length &&
         signMethod !== 'docusign' &&
         (resolvedEnvelopeAction === undefined ||
-          resolvedEnvelopeAction === 'sign')
+          resolvedEnvelopeAction === 'sign' ||
+          resolvedEnvelopeAction === 'open_in_editor')
       ) {
         // Signing a packet needs DocuSign; otherwise the backend 400s only
         // after field flushes and source-file saves. Fail fast instead.
@@ -970,7 +980,7 @@ export const getFormContext = (formUuid: string) => {
       console.warn(
         'setFieldValues is deprecated.  Please use the fields object and set the value directly in individual fields instead.'
       );
-      return setFieldValues(userVals);
+      return setFieldValuesByLogic(userVals);
     },
     // deprecated
     getFieldValues: () => {

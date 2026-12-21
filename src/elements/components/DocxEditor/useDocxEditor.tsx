@@ -9,6 +9,7 @@ import {
   findReplaceCounterpart,
   installExportContentControlRecovery,
   installPasteIconReset,
+  installRowHeightKeptOnTypeChange,
   installRevisionGroupIsolation,
   installTrackedContentControlDeletion,
   preserveDocumentViewDuring
@@ -19,12 +20,14 @@ import { loadStyles, waitForDocumentLoad, waitForEj } from './ejLoader';
 import { stampMissingContentControlColors } from './contentControlSafety';
 import { installDocumentTailInvariant } from './documentTailInvariant';
 import { installTableColumnInsertFix } from './tableColumnInsertFix';
+import { installTableBanding } from './tableBanding';
 import { DocxSource } from './types';
 import {
   DocxBindingsState,
   useDocxBindings,
   UseDocxBindingsOptions
 } from './bindings/useDocxBindings';
+import { applyCspNonce } from '../../../utils/csp';
 
 // Replaced by Rollup/Webpack from SYNCFUSION_LICENSE_KEY at package build
 // time. The typeof guard keeps source-level test/dev transforms safe when they
@@ -672,7 +675,7 @@ export function closeTrackedChangeReviewPane(): void {
   const doc = featheryWindow().document;
   if (!doc || doc.getElementById(REVIEW_PANE_STYLE_ID)) return;
   try {
-    const style = doc.createElement('style');
+    const style = applyCspNonce(doc.createElement('style'));
     style.id = REVIEW_PANE_STYLE_ID;
     style.textContent =
       '.e-de-review-pane,.e-de-restrict-pane{display:none!important}';
@@ -1117,11 +1120,13 @@ export function useDocxEditor({
           // customizations: every host gets them, gated or not.
           installTableRowResizeFix(ed);
           installTableColumnInsertFix(ed);
+          installTableBanding(ed);
           // Ctrl+Z / Ctrl+Y through Robin's undo routing where a document session is mounted
           installHistoryRouting(ed);
           installTrackedContentControlDeletion(ed);
           installExportContentControlRecovery(ed);
           installPasteIconReset(ed);
+          installRowHeightKeptOnTypeChange(ed);
           // Status bar (bottom right): hide the Web-layout toggle — it flips
           // the document into continuous view, which breaks the paginated
           // editing/print flows this editor is built around.

@@ -94,6 +94,26 @@ it('lists only the signers who have a tag, each stepping through their own', () 
   expect(screen.queryByRole('list')).not.toBeInTheDocument();
 });
 
+it('tells apart one person\u2019s recipients by email', () => {
+  const sameName = [
+    { name: 'John Goddard', email: 'john@home.com' },
+    { name: 'John Goddard', email: 'john@work.com' },
+    { name: null, email: 'ops@example.com' }
+  ];
+  const tags = [tag({ signer: 0 }), tag({ signer: 1 }), tag({ signer: 2 })];
+  render(
+    <>
+      <SignerLegend signers={sameName} tags={tags} onJump={jest.fn()} />
+      <SigningTagLayer signers={sameName} scale={1} tags={tags} />
+    </>
+  );
+  screen.getByRole('button', { name: 'John Goddard john@home.com 1 field' });
+  screen.getByRole('button', { name: 'John Goddard john@work.com 1 field' });
+  screen.getByRole('button', { name: 'ops@example.com 1 field' });
+  screen.getByTitle('Initial: John Goddard (john@work.com)');
+  screen.getByTitle('Initial: ops@example.com');
+});
+
 it('steps through one signer\u2019s tags in reading order and wraps', () => {
   Element.prototype.scrollIntoView = jest.fn();
   const { container } = render(

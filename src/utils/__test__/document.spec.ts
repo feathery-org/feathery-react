@@ -2,6 +2,7 @@ import {
   containerToolbarOutcomes,
   documentSourceUploadFields,
   editorContainerId,
+  fillerSigns,
   isDocusignSignAction
 } from '../document';
 
@@ -41,21 +42,39 @@ describe('documentSourceUploadFields', () => {
 });
 
 describe('editorContainerId', () => {
-  // `editor_mode` is the single source of truth for how the editor is
-  // presented: '' (none), 'overlay', or a Document Editor container id.
   it('returns the container id when the editor targets one', () => {
-    expect(editorContainerId({ editor_mode: 'container-abc' })).toBe(
-      'container-abc'
-    );
+    expect(
+      editorContainerId({
+        envelope_action: 'open_in_editor',
+        editor_mode: 'container-abc'
+      })
+    ).toBe('container-abc');
+  });
+
+  it('returns empty for an action that does not open the editor, even with a container Mode', () => {
+    for (const envelopeAction of [undefined, '', 'sign', 'download', 'save'])
+      expect(
+        editorContainerId({
+          envelope_action: envelopeAction,
+          editor_mode: 'container-abc'
+        })
+      ).toBe('');
   });
 
   it('returns empty for the overlay editor', () => {
-    expect(editorContainerId({ editor_mode: 'overlay' })).toBe('');
+    expect(
+      editorContainerId({
+        envelope_action: 'open_in_editor',
+        editor_mode: 'overlay'
+      })
+    ).toBe('');
   });
 
   it('returns empty when no editor is configured', () => {
-    expect(editorContainerId({ editor_mode: '' })).toBe('');
-    expect(editorContainerId({})).toBe('');
+    expect(
+      editorContainerId({ envelope_action: 'open_in_editor', editor_mode: '' })
+    ).toBe('');
+    expect(editorContainerId({ envelope_action: 'open_in_editor' })).toBe('');
   });
 });
 
@@ -221,5 +240,14 @@ describe('isDocusignSignAction', () => {
       expect(isDocusignSignAction(editorAction)).toBe(false);
       expect(isDocusignSignAction({ sign_method: 'docusign' })).toBe(true);
     });
+  });
+});
+
+describe('fillerSigns', () => {
+  it('is true only when the filler is the sole signer or nobody is named', () => {
+    expect(fillerSigns([])).toBe(true);
+    expect(fillerSigns([{ filler: true }])).toBe(true);
+    // Someone else may sign first, so the press can just invite them
+    expect(fillerSigns([{ filler: true }, { filler: false }])).toBe(false);
   });
 });

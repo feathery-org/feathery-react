@@ -4,6 +4,7 @@ import {
   getS3Url,
   getStaticUrl,
   setEnvironment,
+  setLocalBackendUrl,
   URL_ENUM
 } from '@feathery/client-utils';
 
@@ -81,5 +82,51 @@ describe('updateRegionApiUrls', () => {
 
     expect(urlsAfterRegionSwitch('')).toEqual(us);
     expect(urlsAfterRegionSwitch('us')).toEqual(us);
+  });
+});
+
+const urlsAfterInit = (options: {
+  _enterpriseRegion?: string;
+  _localBackendUrl?: string;
+}) => {
+  const prev = process.env.BACKEND_ENV;
+  process.env.BACKEND_ENV = 'local';
+  let urls = {};
+  try {
+    jest.isolateModules(() => {
+      const { init } = require('../init');
+      const featheryClient = require('../featheryClient');
+      init('test-sdk-key', options);
+      urls = {
+        api: featheryClient.API_URL,
+        cdn: featheryClient.CDN_URL,
+        static: featheryClient.STATIC_URL,
+        s3: featheryClient.S3_URL
+      };
+    });
+  } finally {
+    if (prev === undefined) delete process.env.BACKEND_ENV;
+    else process.env.BACKEND_ENV = prev;
+    setLocalBackendUrl(null);
+  }
+  return urls;
+};
+
+describe('init _localBackendUrl', () => {
+  it('points exported URLs at the stack backend locally and lets region override it', () => {
+    expect(
+      urlsAfterInit({ _localBackendUrl: 'http://localhost:8406/' })
+    ).toEqual({
+      api: 'http://localhost:8406/api/',
+      cdn: 'http://localhost:8406/api/',
+      static: 'http://localhost:8406/api/',
+      s3: 'http://localhost:8406'
+    });
+    expect(
+      urlsAfterInit({
+        _enterpriseRegion: 'eu',
+        _localBackendUrl: 'http://localhost:8406'
+      })
+    ).toEqual(urlsFor('productionEU'));
   });
 });

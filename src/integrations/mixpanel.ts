@@ -1,5 +1,6 @@
 import { featheryDoc, featheryWindow } from '../utils/browser';
 import { initInfo } from '../utils/init';
+import { applyCspNonce } from '../utils/csp';
 
 let mixpanelInstalled = false;
 
@@ -69,7 +70,7 @@ export function installMixpanel(mixpanelConfig: any) {
           b._i.push([e, f, c]);
         };
         b.__SV = 1.2;
-        const e = f.createElement('script');
+        const e = applyCspNonce(f.createElement('script'));
         e.type = 'text/javascript';
         e.async = !0;
         e.src =
