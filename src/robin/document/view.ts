@@ -119,12 +119,33 @@ const clip = (text: string, start: number, end: number): string => {
   return text.slice(from, from + FIND_SNIPPET_MAX);
 };
 
-/** Where the words first read in the node's own text, -1 when only a pending deletion holds them */
-export function indexInText(pack: Pack, node: NfNode, words: string): number {
+/** Where the words first read in the node's own text, null when only a pending deletion holds them */
+export function spanInText(
+  pack: Pack,
+  node: NfNode,
+  words: string
+): { start: number; end: number } | null {
   const text = pack.searchText ? pack.searchText(node) : pack.text(node);
   // Deleted text is blanked with NUL, which no real document text holds
-  if (text === null || words.includes('\0')) return -1;
-  return text.toLowerCase().indexOf(words.toLowerCase());
+  if (text === null || words.includes('\0')) return null;
+  const lowered = text.toLowerCase();
+  const needle = words.toLowerCase();
+  let at = lowered.indexOf(needle);
+  if (at < 0) return null;
+  // Lowercasing lengthens some letters (İ), so a match counts only between whole letters as written
+  const written = new Map<number, number>();
+  let length = 0;
+  for (let i = 0; i <= text.length; i++) {
+    written.set(length, i);
+    length += text.charAt(i).toLowerCase().length;
+  }
+  while (at >= 0) {
+    const start = written.get(at);
+    const end = written.get(at + needle.length);
+    if (start !== undefined && end !== undefined) return { start, end };
+    at = lowered.indexOf(needle, at + 1);
+  }
+  return null;
 }
 
 /** Every node matching a `find` query, in document order, with its hit as `find` reports it. */
@@ -133,7 +154,6 @@ export function matchQuery(
   pack: Pack,
   query: Pick<FindInput, 'text' | 'kind' | 'feature' | 'format' | 'within'>
 ): FindHit[] {
-  const needle = query.text;
   const hits: FindHit[] = [];
   for (const node of view.nodes()) {
     if (node.id === ROOT_ID) continue;
@@ -165,12 +185,9 @@ export function matchQuery(
     )
       continue;
     const text = pack.text(node);
-    let span: { start: number; end: number } | undefined;
-    if (needle !== undefined) {
-      const at = indexInText(pack, node, needle);
-      if (at < 0) continue;
-      span = { start: at, end: at + needle.length };
-    }
+    const span =
+      query.text === undefined ? undefined : spanInText(pack, node, query.text);
+    if (span === null) continue;
     const own = text ?? '';
     hits.push({
       id: node.id,

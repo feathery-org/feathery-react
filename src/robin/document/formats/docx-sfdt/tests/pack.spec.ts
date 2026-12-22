@@ -308,6 +308,21 @@ describe('the format pack', () => {
     expect(missed).toMatchObject({ ok: false, refusal: { hint: expect.stringContaining('[20, 30)') } });
   });
 
+  it.each([
+    ['i\u0307stanbul office', '\u0130stanbul', 'i\u0307stanbul'],
+    ['\u0130zmir deductible', 'deductible', 'deductible'],
+    ['\u0130stanbul office', '\u0130stanbul', '\u0130stanbul'],
+    ['AL\u0130 (Ali)', 'Ali', 'Ali']
+  ])('finds and hints at the whole word in %j when lowercasing changes its length', (text, words, written) => {
+    const { call } = mount(JSON.stringify({ sections: [{ blocks: [{ paragraphFormat: {}, characterFormat: {}, inlines: [{ characterFormat: {}, text }] }] }] }));
+    const [hit] = (call('find', { text: words }) as { hits: Array<{ id: string; span: { start: number; end: number } }> }).hits;
+    expect(text.slice(hit.span.start, hit.span.end)).toBe(written);
+
+    const bold = (span: { start: number; end: number }) => call('write', { intent: 'bold', changes: [{ kind: 'set', target: { id: hit.id, match: { text: words, span } }, props: { bold: true } }] });
+    expect(bold({ start: 0, end: 1 })).toMatchObject({ ok: false, refusal: { hint: expect.stringContaining(`[${hit.span.start}, ${hit.span.end})`) } });
+    expect(bold(hit.span)).toMatchObject({ ok: true });
+  });
+
   const williams = path.join(process.env.ROBIN_DOCUMENT_PRIVATE_CORPUS ?? '/nonexistent', 'hilb-williams.sfdt.json');
   (fs.existsSync(williams) ? it : it.skip)('refuses the captain\'s table split, which deleted rows and reused their ids in the new table, as ambiguous-move (private corpus only)', () => {
     const { call } = mount(fs.readFileSync(williams, 'utf8'));

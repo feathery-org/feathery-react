@@ -73,10 +73,10 @@ import {
 import { TreeDiff, diffTrees } from './diff';
 import {
   emitNode,
-  indexInText,
   makeView,
   matchQuery,
-  referencedFormats
+  referencedFormats,
+  spanInText
 } from './view';
 
 export interface DocumentState {
@@ -422,12 +422,13 @@ function spanHint(
   const at = (n: NfNode): string | null => {
     const text = pack.text(n);
     if (text === null) return null;
-    const i = indexInText(pack, n, claimed);
-    return i < 0
-      ? null
-      : `${n.id} reads ${JSON.stringify(
-          text.slice(i, i + claimed.length)
-        )} at [${i}, ${i + claimed.length})`;
+    const span = spanInText(pack, n, claimed);
+    return (
+      span &&
+      `${n.id} reads ${JSON.stringify(text.slice(span.start, span.end))} at [${
+        span.start
+      }, ${span.end})`
+    );
   };
   const found: string[] = [];
   const withText: string[] = [];
