@@ -69,7 +69,8 @@ import {
   HubAssociation,
   IntegrationActionIds,
   IntegrationActionOptions,
-  PageSelectionInput
+  PageSelectionInput,
+  SanctionsScreenParams
 } from '@feathery/client-utils';
 
 const uploadFieldIdByKey = (steps: any, fieldKey: string): string | null => {
@@ -991,6 +992,10 @@ export const getFormContext = (formUuid: string) => {
       isTransition?: boolean;
     }) => formState.client.getQuikAccountForms(props),
     getConfig: (params: GetConfigParams) => formState.client.getConfig(params),
+    sanctions: {
+      screen: (params: SanctionsScreenParams) =>
+        formState.client.screenSanctions(params)
+    },
     // deprecated
     setFieldValues: (userVals: FieldValues): void => {
       console.warn(

@@ -77,6 +77,8 @@ import {
   PageSelectionInput,
   parseAPIError,
   pollForCompletion,
+  SanctionsScreenParams,
+  screenSanctions as apiScreenSanctions,
   setEnvironment,
   setLocalBackendUrl,
   setRequestHeaderProvider,
@@ -1702,6 +1704,19 @@ export default class FeatheryClient extends IntegrationClient {
     const res = await this._fetch(url, reqOptions, false);
     if (res && res.status === 200) return await res.json();
     else return [];
+  }
+
+  // Shared with server-side rules. An unavailable screening resolves: only clear is a pass
+  screenSanctions(params: SanctionsScreenParams) {
+    const { sdkKey, userId, initNoSave } = initInfo();
+    // The record keeps the name, and the API can't see an embed's noSave
+    if (this.getNoSave() || initNoSave)
+      return Promise.reject(
+        new Error(
+          'Sanctions screening failed: Sanctions screening needs a form that saves data, to keep its record'
+        )
+      );
+    return apiScreenSanctions(sdkKey, params, this.formKey, userId);
   }
 
   // Collaboration
