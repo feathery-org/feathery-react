@@ -19,8 +19,13 @@ import {
   storeLinkSecret,
   type LinkRedemption
 } from './accessLink';
-import { remountAllForms, rerenderAllForms } from './formHelperFunctions';
+import {
+  remountAllForms,
+  rerenderAllForms,
+  resetPhoneStoredKeys
+} from './formHelperFunctions';
 import internalState from './internalState';
+import { resetFileWrites } from './pendingFileWrites';
 import { parseUserVal } from './entities/Field';
 import { authState } from '../auth/LoginForm';
 // mask.ts imports nothing, so this stays free of the import cycles the rest of
@@ -321,6 +326,8 @@ function resetSubmissionState(): void {
   fieldValues = {};
   filePathMap = {};
   restoredFileKeys.clear();
+  resetPhoneStoredKeys();
+  resetFileWrites();
   resetFieldValueSources();
   initState.formSessions = {};
   initState.fieldValuesInitialized = false;

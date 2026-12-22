@@ -1,4 +1,9 @@
 import IntegrationClient from './integrationClient';
+import {
+  beginFileWrite,
+  endFileWrite,
+  hasLiveFileWrite
+} from '../pendingFileWrites';
 import { isAsciiTextField } from '../ascii';
 import {
   fieldValues,
@@ -91,6 +96,12 @@ import {
 import { EventQueue } from '../eventQueue';
 import { getFieldsSetOnlyByLogic } from '../fieldValueSources';
 import { STEP_EVENT_LOAD, STEP_EVENT_SUBMIT } from '../stepEvents';
+import {
+  PHONE_CAPTURE_REQUEST_TIMEOUT_MS,
+  unsavedFileCount,
+  type PhoneCaptureLink,
+  type PhoneCaptureState
+} from '../../elements/fields/FileUploadField/phoneCapture';
 
 declare const __PACKAGE_VERSION__: string;
 
@@ -428,6 +439,17 @@ export default class FeatheryClient extends IntegrationClient {
   }
 
   async _submitFileData(servar: any, stepKey: string) {
+    // Counted from before the value is read, since a write built from it
+    // deletes stored files it doesn't name
+    beginFileWrite(servar.key);
+    try {
+      return await this._sendFileData(servar, stepKey);
+    } finally {
+      endFileWrite(servar.key);
+    }
+  }
+
+  async _sendFileData(servar: any, stepKey: string) {
     const { userId } = initInfo();
     const url = `${API_URL}panel/step/submit/file/${userId}/`;
 
@@ -562,6 +584,7 @@ export default class FeatheryClient extends IntegrationClient {
       // Queuing an offline upload is not a server acknowledgement. Keep its
       // request and allow the next manual submission to retry the file.
       if (queuedForReplay) {
+        // Still pending while its row is stored: the replay engine settles it
         fileRetryStatus[servar.key] = false;
         delete fileDeduplicationCount[servar.key];
         return result;
@@ -601,6 +624,126 @@ export default class FeatheryClient extends IntegrationClient {
     const { userId } = initInfo();
     const url = `${API_URL}fuser/poll/?fuser_key=${userId}`;
     return this._fetch(url);
+  }
+
+  /**
+   * A phone capture request, aborted after `timeoutMs` so a stalled one fails
+   * instead of hanging. Undefined when `_fetch` swallowed an auth error.
+   */
+  async _phoneCaptureFetch(
+    url: string,
+    options: Record<string, any> | undefined,
+    timeoutMs: number
+  ): Promise<any> {
+    const controller =
+      timeoutMs > 0 && typeof AbortController !== 'undefined'
+        ? new AbortController()
+        : undefined;
+    const timer = controller
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : undefined;
+    try {
+      // Phone capture failures stay in its panel instead of blocking the form
+      const res = await this._fetch(
+        url,
+        controller ? { ...options, signal: controller.signal } : options,
+        true,
+        true,
+        true
+      );
+      // The body is read under the same timeout
+      return await res?.json();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Files the field holds that aren't uploaded yet, sent so the phone's room
+   * leaves space for them. Undefined for a single-file field.
+   */
+  phoneCaptureReserved(fieldKey: string, multiple: boolean) {
+    if (!multiple) return undefined;
+    return unsavedFileCount(
+      fieldValues[fieldKey],
+      filePathMap[fieldKey],
+      fileRetryStatus[fieldKey] === true
+    );
+  }
+
+  /**
+   * A desktop write of the field is in flight or stored for replay, so it
+   * could land after the phone's files and delete them. An unreadable queue
+   * counts as pending.
+   */
+  async hasPendingFileUpload(fieldKey: string): Promise<boolean> {
+    if (hasLiveFileWrite(fieldKey)) return true;
+    return this.offlineRequestHandler
+      .hasQueuedFileWrite(fieldKey)
+      .catch(() => true);
+  }
+
+  async startPhoneCapture(
+    fieldKey: string,
+    {
+      timeoutMs = PHONE_CAPTURE_REQUEST_TIMEOUT_MS,
+      reserved
+    }: { timeoutMs?: number; reserved?: number } = {}
+  ): Promise<PhoneCaptureLink | undefined> {
+    const { userId } = initInfo();
+    const options = {
+      headers: { 'Content-Type': 'application/json' },
+      method: 'POST',
+      body: JSON.stringify({
+        fuser_key: userId,
+        form_key: this.formKey,
+        field_key: fieldKey,
+        ...(reserved === undefined ? {} : { reserved })
+      })
+    };
+    return this._phoneCaptureFetch(
+      `${API_URL}panel/phone_capture/`,
+      options,
+      timeoutMs
+    );
+  }
+
+  _phoneCaptureUrl(token: string) {
+    const { userId } = initInfo();
+    return `${API_URL}panel/phone_capture/${encodeURIComponent(
+      token
+    )}/?fuser_key=${encodeURIComponent(userId ?? '')}`;
+  }
+
+  async pollPhoneCapture(
+    token: string,
+    {
+      timeoutMs = PHONE_CAPTURE_REQUEST_TIMEOUT_MS,
+      reserved
+    }: { timeoutMs?: number; reserved?: number } = {}
+  ): Promise<PhoneCaptureState | undefined> {
+    let url = this._phoneCaptureUrl(token);
+    if (reserved !== undefined) url += `&reserved=${reserved}`;
+    return this._phoneCaptureFetch(url, undefined, timeoutMs);
+  }
+
+  /**
+   * Close the link, returning the files it sent including any just landed.
+   * `keepalive` lets the request outlive the page, e.g. on pagehide, so it
+   * isn't aborted on a timeout.
+   */
+  async closePhoneCapture(
+    token: string,
+    {
+      keepalive = false,
+      timeoutMs = PHONE_CAPTURE_REQUEST_TIMEOUT_MS
+    }: { keepalive?: boolean; timeoutMs?: number } = {}
+  ): Promise<PhoneCaptureState | undefined> {
+    return this._phoneCaptureFetch(
+      this._phoneCaptureUrl(token),
+      { method: 'DELETE', ...(keepalive ? { keepalive: true } : {}) },
+      keepalive ? 0 : timeoutMs
+    );
   }
 
   setDefaultFormValues({ steps, additionalValues }: any) {
@@ -1325,20 +1468,33 @@ export default class FeatheryClient extends IntegrationClient {
       })
     );
     let answersStarted = false;
+    // The file values were captured with this call, so count their writes now;
+    // _submitFileData counts its own once it starts.
+    fileServars.forEach((servar: any) => beginFileWrite(servar.key));
     const runSubmission = async (): Promise<unknown[]> => {
-      // A step submission is the user's manual retry for answers still queued
-      // from earlier steps, including a confirmation step with no fields.
-      await this.offlineRequestHandler
-        .resetAnswerWriteRetries()
-        .catch((error) =>
-          console.warn('Error resetting saved answer retries', error)
-        );
-      const answerRequests = [
-        this._submitJSONData(jsonServars, step.key, hasNext, logicSetFieldKeys),
-        ...fileServars.map((servar: any) =>
-          this._submitFileData(servar, step.key)
-        )
-      ];
+      let answerRequests: Promise<unknown>[];
+      try {
+        // A step submission is the user's manual retry for answers still queued
+        // from earlier steps, including a confirmation step with no fields.
+        await this.offlineRequestHandler
+          .resetAnswerWriteRetries()
+          .catch((error) =>
+            console.warn('Error resetting saved answer retries', error)
+          );
+        answerRequests = [
+          this._submitJSONData(
+            jsonServars,
+            step.key,
+            hasNext,
+            logicSetFieldKeys
+          ),
+          ...fileServars.map((servar: any) =>
+            this._submitFileData(servar, step.key)
+          )
+        ];
+      } finally {
+        fileServars.forEach((servar: any) => endFileWrite(servar.key));
+      }
       answersStarted = true;
       // A failed request must not release custom writes while a sibling upload
       // can still finish and overwrite them. Keep submission rejection separate.

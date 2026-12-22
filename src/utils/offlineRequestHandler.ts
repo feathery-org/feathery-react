@@ -426,6 +426,24 @@ export class OfflineRequestHandler {
     );
   }
 
+  // A queued upload of the field that a replay could still send. Rejected and
+  // already acknowledged rows are never sent again, so they don't count.
+  public async hasQueuedFileWrite(fieldKey: string) {
+    const { userId } = initInfo();
+    return (await this.readQueuedRequests()).some(
+      (request) =>
+        request.type === 'submit' &&
+        !request.rejected &&
+        !(
+          request.key !== undefined &&
+          this.acknowledgedRequestKeys.has(request.key)
+        ) &&
+        (!request.userId || request.userId === userId) &&
+        request.url.includes('/panel/step/submit/file/') &&
+        this.recordMatchesFieldKey(request, fieldKey)
+    );
+  }
+
   // A manual step submission is the user's retry, so every answer write they
   // still have queued for this form gets a fresh retry budget.
   public async resetAnswerWriteRetries(): Promise<void> {

@@ -313,6 +313,10 @@ import {
   printFinalizedFiles,
   PRINT_LOAD_ERROR
 } from '../utils/reviewPrint';
+import { flushPhoneCaptures } from '../utils/phoneCaptureFlush';
+
+const PHONE_CAPTURE_PENDING_ERROR =
+  'Still collecting files from your phone. Try again in a moment.';
 
 const DocumentViewer = React.lazy(
   () => import('../elements/components/DocumentViewer')
@@ -3113,6 +3117,19 @@ function Form({
         return;
       }
 
+      // An open phone capture panel adds what the phone sent before anything
+      // reads the step: validation, submit logic and the file submit, which
+      // deletes stored files it doesn't name. If a link isn't confirmed
+      // closed, stop: nothing is deleted, so files landing later stay safe.
+      if (!(await flushPhoneCaptures())) {
+        setElementError(PHONE_CAPTURE_PENDING_ERROR);
+        elementClicks[id] = false;
+        clearButtonActionState();
+
+        closePreOpenedWindows(preOpenedWindows);
+        return;
+      }
+
       const pendingFileKeys = getPendingFileUploadKeys();
       if (pendingFileKeys.length) {
         await client.resetPendingFileUploads(pendingFileKeys);
@@ -4338,6 +4355,7 @@ function Form({
     customClickSelectionState,
     runElementActions,
     buttonOnClick,
+    isButtonActionRunning,
     tableOnClick,
     fieldOnChange,
     buttonLoaders,

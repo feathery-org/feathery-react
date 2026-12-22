@@ -1,8 +1,11 @@
 import React, { useCallback, useMemo } from 'react';
 import Elements from '../../../elements';
 import {
+  addStoredFiles,
   clearFilePathMapEntry,
-  setFormElementError
+  hasPhoneStoredFiles,
+  setFormElementError,
+  updateMultiFilePaths
 } from '../../../utils/formHelperFunctions';
 import { getFieldValue } from '../../../utils/fieldHelperFunctions';
 import {
@@ -10,7 +13,7 @@ import {
   isObjectEmpty,
   stringifyWithNull
 } from '../../../utils/primitives';
-import { justRemove } from '../../../utils/array';
+import { justRemove, toList } from '../../../utils/array';
 import { fieldValues, initState } from '../../../utils/init';
 import { isButtonDisabled } from '../../../utils/button';
 import {
@@ -382,7 +385,26 @@ const Element = ({ node, form }: any) => {
           <Elements.FileUploadField
             {...fieldProps}
             onChange={(files: any, fieldIndex: any) => {
-              clearFilePathMapEntry(servar.key, servar.repeated ? index : null);
+              if (
+                servar.metadata.multiple &&
+                !servar.repeated &&
+                (servar.metadata.phone_capture ||
+                  hasPhoneStoredFiles(servar.key))
+              ) {
+                // Files already stored, e.g. by a phone, keep their paths, so
+                // only the newly added ones are uploaded and the stored ones
+                // stay ahead of them in the order the server keeps
+                updateMultiFilePaths(
+                  servar.key,
+                  getFieldValue(el).value,
+                  files
+                );
+              } else {
+                clearFilePathMapEntry(
+                  servar.key,
+                  servar.repeated ? index : null
+                );
+              }
               changeValue(files, el, index);
               onChange({
                 valueRepeatIndex: fieldIndex,
@@ -391,6 +413,43 @@ const Element = ({ node, form }: any) => {
               });
             }}
             initialFiles={fieldVal}
+            phoneCaptureClient={form.client}
+            isActionRunning={form.isButtonActionRunning}
+            hasPhoneFiles={() => hasPhoneStoredFiles(servar.key)}
+            onPhoneFiles={(files: { url: string; path: string }[]) => {
+              // Read now, since a slow phone poll can outlive this render
+              const { value } = getFieldValue(el);
+              const merged = addStoredFiles(
+                servar.key,
+                toList(value),
+                files,
+                !!servar.metadata.multiple
+              );
+              changeValue(merged, el, index);
+            }}
+            onPhoneCaptureClose={(receivedAny: boolean, silent: boolean) => {
+              // Change logic runs once the user closes the panel, since it can
+              // move the form. A submit flush or unmount never starts one.
+              if (!receivedAny || silent) return;
+              const files = toList(getFieldValue(el).value).filter(Boolean);
+              onChange({
+                submitData:
+                  autosubmit && fileFieldShouldSubmit(servar, files, 0)
+              });
+            }}
+            setFieldError={(message: string) =>
+              setFormElementError({
+                formRef,
+                fieldKey: el.servar.key,
+                message,
+                index: el.repeat,
+                errorType: formSettings.errorType,
+                servarType: el.servar.type,
+                inlineErrors: { ...inlineErrors },
+                setInlineErrors: setInlineErrors,
+                triggerErrors: true
+              })
+            }
           />
         );
       case 'audio_recording':
