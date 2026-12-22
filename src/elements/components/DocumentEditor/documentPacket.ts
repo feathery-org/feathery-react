@@ -20,6 +20,12 @@ export interface DocumentPacket {
   containerId?: string;
   documents?: GenerateDocumentRef[];
   envelopes?: EditorEnvelope[];
+  // Set when feathery.generateDocuments targeted the container: the action it
+  // generated with (toolbar, signers, sign method...) and its form key. A
+  // button-generated packet leaves these off; the container finds that
+  // button's action in the form schema instead.
+  action?: Record<string, any>;
+  formKey?: string;
 }
 
 export interface DocumentTab {

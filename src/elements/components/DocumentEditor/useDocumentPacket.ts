@@ -11,7 +11,24 @@ import {
 const DRAFTS_KEY = '__featheryDocxEditorDrafts';
 const REFRESH_EVENT = 'feathery-docx-editor-refresh';
 
-const pendingPacket = (containerId?: string): DocumentPacket | undefined =>
+/** Hand a generated packet to a Document Editor container: stored for a
+ * container that mounts later (another step), and announced to one already
+ * on screen. An empty packet clears the container so a remount can't fall
+ * back to its templates' previous envelopes. */
+export function publishDocumentPacket(packet: DocumentPacket) {
+  if (!packet.containerId) return;
+  const win = featheryWindow() as any;
+  win[DRAFTS_KEY] = {
+    ...(win[DRAFTS_KEY] ?? {}),
+    [packet.containerId]: packet
+  };
+  win.dispatchEvent(new CustomEvent(REFRESH_EVENT, { detail: packet }));
+}
+
+/** The packet stored for a container, if any. */
+export const pendingPacket = (
+  containerId?: string
+): DocumentPacket | undefined =>
   containerId
     ? (featheryWindow() as any)[DRAFTS_KEY]?.[containerId]
     : undefined;
@@ -22,6 +39,7 @@ export function useDocumentPacket({
   editMode,
   load,
   beforeReplace,
+  onPacketOpened,
   saveOnSwitch = true
 }: {
   containerId?: string;
@@ -29,6 +47,8 @@ export function useDocumentPacket({
   editMode?: boolean;
   load: (documentId: string) => Promise<any>;
   beforeReplace: () => Promise<unknown>;
+  /** A refreshed packet has replaced the documents on screen. */
+  onPacketOpened?: (packet: DocumentPacket) => void;
   saveOnSwitch?:
     | boolean
     | ((envelope: EditorEnvelope | null, next: EditorEnvelope) => boolean);
@@ -64,6 +84,7 @@ export function useDocumentPacket({
     envelope,
     load,
     beforeReplace,
+    onPacketOpened,
     saveOnSwitch
   });
   current.current = {
@@ -72,6 +93,7 @@ export function useDocumentPacket({
     envelope,
     load,
     beforeReplace,
+    onPacketOpened,
     saveOnSwitch
   };
 
@@ -185,6 +207,7 @@ export function useDocumentPacket({
         );
         const value = await resolveTab(nextTabs[0]);
         if (sequence !== generation.current) return;
+        current.current.onPacketOpened?.(detail);
         setTabs(nextTabs);
         open(nextTabs[0], value);
         setOperationError(null);
