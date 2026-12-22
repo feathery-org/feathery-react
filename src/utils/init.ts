@@ -77,6 +77,10 @@ type InitOptions = {
   cspNonce?: string;
   _enterpriseRegion?: string;
   _localBackendUrl?: string;
+  // Local dev only: the instance's hosted-documents origin for signer links
+  _localDocumentsUrl?: string;
+  // Local dev only: suffixes the tracking cookie, since cookies ignore ports
+  _localCookieScope?: string;
 };
 
 type InitState = {
@@ -188,6 +192,13 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
   if (options._enterpriseRegion)
     initState.region = options._enterpriseRegion.toLowerCase();
   updateLocalBackendUrl(options._localBackendUrl);
+  if (options._localDocumentsUrl)
+    initState._localDocumentsUrl = options._localDocumentsUrl.replace(
+      /\/+$/,
+      ''
+    );
+  if (options._localCookieScope)
+    initState._localCookieScope = options._localCookieScope;
   updateRegionApiUrls(initState.region);
 
   if (options.userId) {
@@ -228,7 +239,7 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
     // sending the tracked id alongside the header costs nothing and keeps every
     // form on the page that the link does not open working normally.
     if (initState.userTracking === 'cookie') {
-      const cookieKey = `feathery-user-id-${sdkKey}`;
+      const cookieKey = userIdCookieKey();
       const cookieId = getCookie(cookieKey) || uuidv4();
       if (!initState.userId) {
         initState.userId = cookieId;
@@ -326,12 +337,17 @@ function resetSubmissionState(): void {
   initState.fieldValuesInitialized = false;
 }
 
+function userIdCookieKey() {
+  const scope = initState._localCookieScope;
+  return `feathery-user-id-${initState.sdkKey}${scope ? `-${scope}` : ''}`;
+}
+
 async function updateUserId(newUserId?: string, merge = false): Promise<void> {
   if (!newUserId) newUserId = uuidv4();
   if (merge) await defaultClient.updateUserId(newUserId, true);
   initState.userId = newUserId;
   if (initState.userTracking === 'cookie') {
-    setCookie(`feathery-user-id-${initState.sdkKey}`, newUserId);
+    setCookie(userIdCookieKey(), newUserId);
   }
   if (!merge) {
     resetSubmissionState();

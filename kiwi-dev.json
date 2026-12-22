@@ -1,0 +1,8 @@
+{
+  "contract": 1,
+  "marker": "FEATHERY_DEV_INSTANCE",
+  "knobs": {
+    "initOptions": ["_localBackendUrl", "_localDocumentsUrl", "_localCookieScope"],
+    "backendEnv": "process.env.BACKEND_ENV"
+  }
+}
