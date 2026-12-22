@@ -58,12 +58,7 @@ import {
 import debounce from 'lodash.debounce';
 import type { DebouncedFunc } from 'lodash';
 import { v4 as uuidv4 } from 'uuid';
-import {
-  GetConfigParams,
-  RunComputerAgentOptions,
-  SanctionsScreening,
-  SanctionsScreenParams
-} from '../internalState';
+import { GetConfigParams, RunComputerAgentOptions } from '../internalState';
 import {
   dataHubAction as apiDataHubAction,
   extractAIDocument,
@@ -82,6 +77,8 @@ import {
   PageSelectionInput,
   parseAPIError,
   pollForCompletion,
+  SanctionsScreenParams,
+  screenSanctions as apiScreenSanctions,
   setEnvironment,
   setLocalBackendUrl,
   setRequestHeaderProvider,
@@ -193,18 +190,6 @@ const trackStepAnswers = (answers: Promise<unknown>) => {
     if (stepAnswersInFlight === settled) stepAnswersInFlight = null;
   });
   stepAnswersInFlight = settled;
-};
-
-// Field errors come back as { field: [message] }, which parseAPIError can't read
-const screeningErrorMessage = (payload: any, res: Response | void) => {
-  if (!res) return 'the request could not be sent';
-  if (res.status === 429) return 'too many screenings, try again shortly';
-  if (payload && !Array.isArray(payload) && typeof payload === 'object') {
-    const [field, errors] = Object.entries(payload)[0] ?? [];
-    if (field && !payload.message && !payload.error)
-      return `${field}: ${[errors].flat().join(' ')}`;
-  }
-  return payload ? parseAPIError(payload) : `status ${res.status}`;
 };
 
 export default class FeatheryClient extends IntegrationClient {
@@ -1721,33 +1706,17 @@ export default class FeatheryClient extends IntegrationClient {
     else return [];
   }
 
-  // Rejects on any failure, so a rule can't take a failed check for a clear one
-  async screenSanctions({
-    name,
-    entityType,
-    threshold
-  }: SanctionsScreenParams): Promise<SanctionsScreening> {
-    const body: Record<string, any> = {
-      form_key: this.formKey,
-      fuser_key: initInfo().userId,
-      name
-    };
-    if (entityType) body.entity_type = entityType;
-    if (threshold !== undefined) body.threshold = threshold;
-    const res = await this._fetch(
-      `${API_URL}sanctions/screen/`,
-      {
-        headers: { 'Content-Type': 'application/json' },
-        method: 'POST',
-        body: JSON.stringify(body)
-      },
-      false
-    );
-    if (res?.status === 201) return await res.json();
-    const payload = await res?.json().catch(() => null);
-    throw Error(
-      `Sanctions screening failed: ${screeningErrorMessage(payload, res)}`
-    );
+  // Shared with server-side rules. An unavailable screening resolves: only clear is a pass
+  screenSanctions(params: SanctionsScreenParams) {
+    const { sdkKey, userId, initNoSave } = initInfo();
+    // The record keeps the name, and the API can't see an embed's noSave
+    if (this.getNoSave() || initNoSave)
+      return Promise.reject(
+        new Error(
+          'Sanctions screening failed: Sanctions screening needs a form that saves data, to keep its record'
+        )
+      );
+    return apiScreenSanctions(sdkKey, params, this.formKey, userId);
   }
 
   // Collaboration

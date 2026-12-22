@@ -29,7 +29,6 @@ import internalState, {
   UploadFileToEgnyteParams,
   LoanProCustomerObject,
   RunComputerAgentOptions,
-  SanctionsScreenParams,
   SendDocusignParams,
   UpdateDocusignEnvelopeParams,
   setFormInternalState
@@ -70,7 +69,8 @@ import {
   HubAssociation,
   IntegrationActionIds,
   IntegrationActionOptions,
-  PageSelectionInput
+  PageSelectionInput,
+  SanctionsScreenParams
 } from '@feathery/client-utils';
 
 const uploadFieldIdByKey = (steps: any, fieldKey: string): string | null => {
