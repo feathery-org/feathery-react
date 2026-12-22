@@ -71,7 +71,13 @@ import {
   unknownFormatProblems
 } from './verifier/schema';
 import { TreeDiff, diffTrees } from './diff';
-import { emitNode, makeView, matchQuery, referencedFormats } from './view';
+import {
+  emitNode,
+  indexInText,
+  makeView,
+  matchQuery,
+  referencedFormats
+} from './view';
 
 export interface DocumentState {
   pack: Pack;
@@ -416,7 +422,7 @@ function spanHint(
   const at = (n: NfNode): string | null => {
     const text = pack.text(n);
     if (text === null) return null;
-    const i = text.toLowerCase().indexOf(claimed.toLowerCase());
+    const i = indexInText(pack, n, claimed);
     return i < 0
       ? null
       : `${n.id} reads ${JSON.stringify(

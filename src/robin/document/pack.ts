@@ -483,6 +483,8 @@ export interface Pack {
   outline: OutlineRenderer;
   /** The node's own text, which `find` searches and spans index; null when it has none. */
   text(node: NfNode): string | null;
+  /** `text` with whatever accepting removes blanked at the same length, so `find` cannot match it */
+  searchText?(node: NfNode): string | null;
   /** Feature marks on a node, as the outline renders them and `find` matches them. */
   features(node: NfNode, view: DocumentView): FeatureMark[];
   /** `usedBy` and `derived` for every node that has them. */

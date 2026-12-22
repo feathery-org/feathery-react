@@ -271,6 +271,43 @@ describe('the format pack', () => {
     ]);
   });
 
+  it('searches, formats and hints only at words no pending deletion removes (BUG-107)', () => {
+    const run = (text: string, deleted = false) => ({ characterFormat: {}, text, ...(deleted ? { revisionIds: ['p1'] } : {}) });
+    const para = (...inlines: unknown[]) => ({ paragraphFormat: {}, characterFormat: {}, inlines });
+    const paragraphs = (deleted: boolean) => JSON.stringify({
+      sections: [
+        {
+          blocks: [
+            para(run('Property deductible')),
+            para(run('Flood '), run('deductible', deleted), run(' excluded')),
+            para(run('Old deductible, ', true), run('new deductible'))
+          ]
+        }
+      ],
+      revisions: [{ author: 'Broker', date: '2026-12-22T00:00:00Z', revisionType: 'Deletion', revisionId: 'p1' }]
+    });
+    const find = (native: string, text = 'deductible') => mount(native).call('find', { text }) as { total: number; hits: Array<{ id: string; snippet: string; span: { start: number } }> };
+    const found = find(paragraphs(true));
+    expect(found.hits.map((h) => [h.snippet, h.span.start])).toEqual([
+      ['Property deductible', 9],
+      ['Old deductible, new deductible', 20]
+    ]);
+    expect(find(paragraphs(true), '\0').total).toBe(0);
+
+    const bold = (target: unknown) => {
+      const { host, call } = mount(paragraphs(true));
+      const result = call('write', { intent: 'bold', changes: [{ kind: 'set', target, props: { bold: true } }] });
+      const boldRuns = JSON.parse(host.doc).sections[0].blocks.map((b: any) => b.inlines.some((r: any) => r.characterFormat?.bold));
+      return { result, boldRuns };
+    };
+    const beforeDeletion = find(paragraphs(false)).total;
+    expect(bold({ find: { text: 'deductible' }, total: beforeDeletion }).result).toMatchObject({ ok: false, conflict: { bulk: [{ total: 3, live: 2 }] } });
+    expect(bold({ find: { text: 'deductible' }, total: found.total })).toMatchObject({ result: { ok: true }, boldRuns: [true, false, true] });
+
+    const missed = bold({ id: found.hits[1].id, match: { text: 'deductible', span: { start: 0, end: 10 } } }).result;
+    expect(missed).toMatchObject({ ok: false, refusal: { hint: expect.stringContaining('[20, 30)') } });
+  });
+
   const williams = path.join(process.env.ROBIN_DOCUMENT_PRIVATE_CORPUS ?? '/nonexistent', 'hilb-williams.sfdt.json');
   (fs.existsSync(williams) ? it : it.skip)('refuses the captain\'s table split, which deleted rows and reused their ids in the new table, as ambiguous-move (private corpus only)', () => {
     const { call } = mount(fs.readFileSync(williams, 'utf8'));

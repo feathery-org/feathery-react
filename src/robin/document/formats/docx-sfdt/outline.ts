@@ -13,6 +13,7 @@ import { HEADER_FOOTER, INLINE_KINDS, KIND } from './adapter/keys';
 import { revisionsIn } from './adapter/revisions';
 import { bindingMarks } from './features/formula';
 import { sectionMarkerMark } from './features/sectionMarker';
+import { goneOnAccept } from './projections';
 import { SECTION_BREAKS } from './schema';
 import { viewToc } from './toc';
 import { docxTree } from './tree';
@@ -31,18 +32,27 @@ const clip = (s: string, n = PREVIEW) => {
 };
 
 /** A paragraph's own text: its runs, including those inside inline controls. */
-export function ownText(node: NfNode): string | null {
+export function ownText(
+  node: NfNode,
+  shown = (_run: NfNode, text: string) => text
+): string | null {
   if (node.kind !== KIND.paragraph) return null;
   let out = '';
   const rec = (inlines: unknown) => {
     for (const i of arr<NfNode>(inlines)) {
-      if (i.kind === KIND.run && typeof i.text === 'string') out += i.text;
+      if (i.kind === KIND.run && typeof i.text === 'string')
+        out += shown(i, i.text);
       if (Array.isArray(i.inlines)) rec(i.inlines);
     }
   };
   rec(node.inlines);
   return out;
 }
+
+export const searchText = (node: NfNode): string | null =>
+  ownText(node, (run, text) =>
+    goneOnAccept(run) ? '\0'.repeat(text.length) : text
+  );
 
 /** The text of a list of blocks, a nested table as `[table]`. */
 const blocksText = (blocks: unknown): string =>
