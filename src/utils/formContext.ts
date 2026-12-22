@@ -1,4 +1,9 @@
 import type { GenerateDocumentRef } from './featheryClient/integrationClient';
+import {
+  cloneCopyValues,
+  collapseTemplateCopies,
+  type TemplateCopyInput
+} from './templateCopies';
 import Field from './entities/Field';
 import { featheryWindow } from './browser';
 import { getAllElements } from './formHelperFunctions';
@@ -64,7 +69,8 @@ import {
   HubAssociation,
   IntegrationActionIds,
   IntegrationActionOptions,
-  PageSelectionInput
+  PageSelectionInput,
+  SanctionsScreenParams
 } from '@feathery/client-utils';
 
 const uploadFieldIdByKey = (steps: any, fieldKey: string): string | null => {
@@ -76,6 +82,20 @@ const uploadFieldIdByKey = (steps: any, fieldKey: string): string | null => {
     if (match) return match.servar.id;
   }
   return null;
+};
+
+/** The id of the document editor container named by `ref` (its id or key), or
+ * '' when no step holds one. */
+const documentEditorContainerId = (steps: any, ref: string): string => {
+  for (const step of Object.values(steps ?? {}) as any[]) {
+    const match = (step?.subgrids ?? []).find(
+      (container: any) =>
+        !!container?.properties?.document_editor &&
+        (container.id === ref || (!!container.key && container.key === ref))
+    );
+    if (match) return match.id;
+  }
+  return '';
 };
 
 /** Whether any step of the form holds a document editor container, the current step or not. */
@@ -432,7 +452,7 @@ export const getFormContext = (formUuid: string) => {
       });
     },
     generateDocuments: ({
-      documentIds: documentSources,
+      documentIds: documentInputs,
       signers,
       envelopeAction,
       signMethod,
@@ -440,6 +460,7 @@ export const getFormContext = (formUuid: string) => {
       toolbarActions,
       readOnly,
       closeOnAction,
+      editorContainer,
       emailSubject,
       emailBlurb,
       notification,
@@ -459,7 +480,10 @@ export const getFormContext = (formUuid: string) => {
       // A plain template UUID string, a file upload field itself (e.g.
       // `FileUpload1`), or a source object such as the Quik item
       // `{ kind: 'quik' }` — mirroring the action config.
-      documentIds: (GenerateDocumentRef | Field)[];
+      // `{ documentId, values }` generates one copy of a PDF template filled
+      // with its own values (by field key) ahead of the saved answers; repeat
+      // it for each copy. `repeatable` is not needed.
+      documentIds: (GenerateDocumentRef | Field | TemplateCopyInput)[];
       // Per-document, per-role signer emails; a document with no entry here
       // gets no signer. `roleId` targets one of the document's signer roles,
       // or is left off to cover every role of that document. `filler` marks
@@ -469,7 +493,8 @@ export const getFormContext = (formUuid: string) => {
       // (DocuSign only), unless SMS authentication is off for the send. Give
       // it in E.164 form, e.g. '+15555555555'; a number with no country code
       // is taken as +1.
-      // `repeatIndex` targets a zero-based PDF copy when repeatable=true.
+      // `repeatIndex` targets a zero-based PDF copy when repeatable=true, or
+      // a template's nth `{ documentId, values }` copy.
       // It requires roleId. Omit it to apply that role to every copy; a
       // copy-specific entry overrides the default for the same role.
       signers?: {
@@ -508,13 +533,28 @@ export const getFormContext = (formUuid: string) => {
       toolbarActions?: ('sign' | 'download' | 'save' | 'draft' | 'print')[];
       // Only for envelopeAction 'open_in_editor': true locks the PDF fields in
       // the review viewer, like the Generate Documents action's editor "Read
-      // only" setting. Has no effect on docx or pptx documents. Defaults to
-      // false.
+      // only" setting. In the overlay it has no effect on docx or pptx
+      // documents; with editorContainer it locks the Word editor too.
+      // Defaults to false.
       readOnly?: boolean;
       // Only for envelopeAction 'open_in_editor': false keeps the editor open
       // after a toolbar action, and the flow continues once the filler closes
       // it. Defaults to true.
       closeOnAction?: boolean;
+      // Only for envelopeAction 'open_in_editor': the id or key of a Document
+      // Editor container to open the documents in, instead of the overlay —
+      // what a Generate Documents button with that container as its editor
+      // does. The container may be on any step; it shows the documents once
+      // it's on screen. The method resolves as soon as they're handed over
+      // (with `editorContainer` set to the container's id); the container's
+      // toolbar then runs Sign / Draft / Download / Save, firing
+      // document_review rules. As with the button, the server opens the
+      // overlay instead when the documents can't be edited natively (mixed or
+      // non-template sources, merge groups, PDF-converted templates); the
+      // method then resolves like an overlay review, without editorContainer.
+      // A container holds one Word document, so generating several (including
+      // repeatable copies) rejects.
+      editorContainer?: string;
       // Only for signMethod 'docusign': the subject and body of the envelope's
       // signing email, as sendDocusignEnvelope takes them.
       emailSubject?: string;
@@ -668,6 +708,12 @@ export const getFormContext = (formUuid: string) => {
           ? { excludedDocuments: [...signer.excludedDocuments] }
           : {})
       }));
+      let documentSources: (GenerateDocumentRef | Field)[];
+      try {
+        documentSources = collapseTemplateCopies(documentInputs);
+      } catch (e) {
+        return Promise.reject(e);
+      }
       if (
         signMethod !== 'docusign' &&
         (signers?.some((signer) => signer.signerId?.trim()) ||
@@ -686,6 +732,34 @@ export const getFormContext = (formUuid: string) => {
             "generateDocuments: signer IDs require signMethod 'docusign'"
           )
         );
+      }
+      let containerId = '';
+      if (editorContainer !== undefined) {
+        if (envelopeAction !== 'open_in_editor') {
+          return Promise.reject(
+            new Error(
+              "generateDocuments: editorContainer requires envelopeAction 'open_in_editor'"
+            )
+          );
+        }
+        if (!formState.generateEnvelopeFlow) {
+          return Promise.reject(
+            new Error(
+              'generateDocuments: editorContainer requires a mounted <Form />'
+            )
+          );
+        }
+        containerId = documentEditorContainerId(
+          formState.steps,
+          editorContainer
+        );
+        if (!containerId) {
+          return Promise.reject(
+            new Error(
+              `generateDocuments: no document editor container with id or key ${editorContainer}`
+            )
+          );
+        }
       }
       if (draft) {
         if (
@@ -747,7 +821,8 @@ export const getFormContext = (formUuid: string) => {
           : typeof doc !== 'string' && doc.kind === 'template'
           ? {
               ...doc,
-              ...(doc.references ? { references: [...doc.references] } : {})
+              ...(doc.references ? { references: [...doc.references] } : {}),
+              ...(doc.values ? { values: doc.values.map(cloneCopyValues) } : {})
             }
           : doc
       );
@@ -891,6 +966,7 @@ export const getFormContext = (formUuid: string) => {
             ...(closeOnAction !== undefined
               ? { editor_close_on_action: closeOnAction }
               : {}),
+            ...(containerId ? { editor_mode: containerId } : {}),
             email_subject: emailSubject,
             email_blurb: emailBlurb,
             notification,
@@ -975,6 +1051,10 @@ export const getFormContext = (formUuid: string) => {
       isTransition?: boolean;
     }) => formState.client.getQuikAccountForms(props),
     getConfig: (params: GetConfigParams) => formState.client.getConfig(params),
+    sanctions: {
+      screen: (params: SanctionsScreenParams) =>
+        formState.client.screenSanctions(params)
+    },
     // deprecated
     setFieldValues: (userVals: FieldValues): void => {
       console.warn(
