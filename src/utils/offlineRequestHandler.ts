@@ -3,7 +3,6 @@ import { v4 as uuidv4 } from 'uuid';
 import { featheryWindow, runningInClient } from './browser';
 import { fileRetryStatus, initInfo } from './init';
 import { withLinkRequestHeaders } from './accessLinkRequest';
-import { trackRequest } from './networkDebug';
 import type FeatheryClient from './featheryClient';
 import { isInteractionDetected } from './interactionState';
 import {
@@ -1093,16 +1092,9 @@ export class OfflineRequestHandler {
         // before _fetch attached the header, and a replay can outlive the
         // page that queued them. The link this device holds now is the
         // one the submission is open under, so it wins over the snapshot.
-        const replayOptions = withLinkRequestHeaders(
+        response = await fetch(
           url,
-          fetchOptions,
-          this.formKey
-        );
-        response = await trackRequest(
-          url,
-          replayOptions,
-          () => fetch(url, replayOptions),
-          { retry: true }
+          withLinkRequestHeaders(url, fetchOptions, this.formKey)
         );
         await checkResponseSuccess(response);
       } catch (error: any) {

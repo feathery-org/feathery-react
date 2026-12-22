@@ -57,7 +57,6 @@ import {
   withLinkRequestHeaders
 } from '../accessLinkRequest';
 import type { TemplateCopyValues } from '../templateCopies';
-import { trackRequest } from '../networkDebug';
 
 export type ReviewSignerExclusion = {
   email: string;
@@ -305,9 +304,7 @@ export default class IntegrationClient {
     }
     const requestOptions = withLinkRequestHeaders(url, options, this.formKey);
     return withActiveRequestFormKey(this.formKey, () =>
-      trackRequest(url, requestOptions, () =>
-        apiFetch(sdkKey, url, requestOptions, parseResponse)
-      )
+      apiFetch(sdkKey, url, requestOptions, parseResponse)
     ).catch((e) => {
       if (e instanceof FormConflictError) {
         handleFormConflict();
