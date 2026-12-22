@@ -16,6 +16,7 @@ import {
   UploadFileToEgnyteParams
 } from '../internalState';
 import { featheryWindow } from '../browser';
+import { ConnectionLockedError } from '../../integrations/connectAccount/errors';
 import { isFetchNetworkError } from '../error';
 import {
   PROVIDER_LABELS,
@@ -51,7 +52,11 @@ import {
   parseVersionList
 } from '../../elements/components/DocxEditor/history/validation';
 import { isDocusignSignAction, signsViaDocusign } from '../document';
-import { withLinkRequestHeaders } from '../accessLinkRequest';
+import {
+  withActiveRequestFormKey,
+  withLinkRequestHeaders
+} from '../accessLinkRequest';
+import type { TemplateCopyValues } from '../templateCopies';
 
 export type ReviewSignerExclusion = {
   email: string;
@@ -94,6 +99,10 @@ export type GenerateDocumentRef =
       // Skip this many repeat rows, then one copy per page of rows (sized by
       // the template's slot mappings). Not allowed with open_in_editor.
       repeat_start?: number;
+      // One { field key: value } object per generated copy, in order. A value
+      // wins over the saved answer ('' is an intentional blank); a field left
+      // out falls back to it. PDF templates only.
+      values?: TemplateCopyValues[];
     };
 
 // The template id a document entry names, or null for a non-template source.
@@ -285,22 +294,27 @@ export default class IntegrationClient {
     url: any,
     options?: any,
     parseResponse = true,
-    propagateNetworkErrors = false
+    propagateNetworkErrors = false,
+    suppressAuthError = false
   ) {
     const { sdkKey } = initInfo();
     // Stop making requests if authentication error has occurred
     if (initState.authenticationError) {
       return Promise.resolve(undefined);
     }
-    const requestOptions = withLinkRequestHeaders(url, options);
-    return apiFetch(sdkKey, url, requestOptions, parseResponse).catch((e) => {
+    const requestOptions = withLinkRequestHeaders(url, options, this.formKey);
+    return withActiveRequestFormKey(this.formKey, () =>
+      apiFetch(sdkKey, url, requestOptions, parseResponse)
+    ).catch((e) => {
       if (e instanceof FormConflictError) {
         handleFormConflict();
         return;
       }
 
       if (e instanceof FormAuthenticationError) {
-        handleFormAuthenticationError(e.message);
+        if (!suppressAuthError) {
+          handleFormAuthenticationError(e.message);
+        }
         return;
       }
 
@@ -470,6 +484,22 @@ export default class IntegrationClient {
       false
     );
     if (!response) throw new Error('Unable to start authorization.');
+    if (response.status === 403) {
+      // A connection locked to the user who made it: signing in won't help
+      let denied: any = null;
+      try {
+        denied = await response.json();
+      } catch {
+        // Not a coded error; fall through to the sign-in prompt
+      }
+      if (Array.isArray(denied) && denied[0]?.code === 'connection_locked') {
+        // Never empty: the modal reads an empty error as a successful connect
+        throw new ConnectionLockedError(
+          denied[0].message ||
+            'This connection was set up by another user. Only they can change it.'
+        );
+      }
+    }
     if (response.status === 401 || response.status === 403) {
       throw new Error(
         `Please sign in to connect or manage your ${
@@ -1346,10 +1376,18 @@ export default class IntegrationClient {
     if (repeatable) payload.repeatable = repeatable;
     if (hubAssociation)
       payload.hub_association = hubAssociationPayload(hubAssociation);
+    const hasInlineValues = documentIds.some(
+      (doc) =>
+        typeof doc !== 'string' &&
+        ((doc as Record<string, any>).kind ?? 'template') === 'template' &&
+        (doc as Record<string, any>).values !== undefined
+    );
     // Derived from the request: a duplicate still hits the backend's running
-    // lock, while a different grouping, visibility or draft gets its own cache.
+    // lock, while a different grouping, visibility, draft or inline values
+    // gets its own cache.
     const generationId =
-      mergeGroups?.length && (openInEditor || reviewBeforeSend)
+      (mergeGroups?.length && (openInEditor || reviewBeforeSend)) ||
+      hasInlineValues
         ? uuidv5(
             JSON.stringify({ ...payload, draft }, (_key, value) =>
               value && typeof value === 'object' && !Array.isArray(value)

@@ -151,16 +151,22 @@ const wrap: WrapStyle = {
 // aspect-ratio keeps a content-sized host from collapsing it to 0.
 const editorWrap: WrapStyle = { ...wrap, aspectRatio: '16 / 10' };
 
-// Under a fixed-height host the ratio also turns that height into a
-// min-content width (height × 1.6) that widens every ancestor past the screen.
-// Containment on the ratio box itself doesn't stop that, so a parent shell
-// holds it to the width it is given.
-const editorWrapShell = {
+const shell = {
   width: '100%',
   height: '100%',
   minWidth: 0,
-  minHeight: 0,
-  contain: 'inline-size'
+  minHeight: 0
+} as const;
+
+// Under a fixed-height host the ratio also turns that height into a
+// min-content width (height × 1.6) that widens every ancestor past the screen,
+// as does the docx editor's px-sized page area. Containment on the ratio box
+// itself doesn't stop that, so a parent shell holds it to the width it is given,
+// or to Syncfusion's 200px minimum when a fit-width container gives it none.
+const editorWrapShell = {
+  ...shell,
+  contain: 'inline-size',
+  containIntrinsicInlineSize: '200px'
 } as const;
 
 // A container whose content is a document editor bound to a Document template.
@@ -823,7 +829,7 @@ export default function DocumentEditorContainer({
   const tabListId = `documents-${containerId ?? 'editor'}`;
   const showTabs =
     tabs.length > 1 && tabs.some((tab) => tab.envelope?.type === 'pptx');
-  const box = (child: React.ReactNode, style: WrapStyle = wrap) => (
+  const panel = (child: React.ReactNode, style: WrapStyle) => (
     <div css={{ ...style, display: 'flex', flexDirection: 'column' }}>
       {showTabs && (
         <DocumentTabs
@@ -858,13 +864,19 @@ export default function DocumentEditorContainer({
       </div>
     </div>
   );
-  const pptxBox = (child: React.ReactNode) => (
-    <div css={editorWrapShell}>{box(child, editorWrap)}</div>
-  );
+  // Every view keeps the same depth so switching tabs doesn't remount the tab list
+  const box = (
+    child: React.ReactNode,
+    style: WrapStyle = wrap,
+    outer: typeof shell | typeof editorWrapShell = shell
+  ) => <div css={outer}>{panel(child, style)}</div>;
+  const pptxBox = (child: React.ReactNode) =>
+    box(child, editorWrap, editorWrapShell);
+  const docxBox = (child: React.ReactNode) => box(child, wrap, editorWrapShell);
 
   if (editMode) {
     if (!previewType || previewType === 'docx')
-      return box(<DocxEditor preview hideDownload />);
+      return docxBox(<DocxEditor preview hideDownload />);
     const preview = <EditorPreview type={previewType} />;
     return previewType === 'pptx' ? pptxBox(preview) : box(preview);
   }
@@ -963,7 +975,7 @@ export default function DocumentEditorContainer({
     );
   }
 
-  return box(
+  return docxBox(
     <>
       <DocxEditor
         source={source}

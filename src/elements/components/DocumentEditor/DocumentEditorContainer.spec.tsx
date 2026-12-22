@@ -10,7 +10,7 @@ import {
   resetFieldValueSources
 } from '../../../utils/fieldValueSources';
 import { ACTION_GENERATE_ENVELOPES } from '../../../utils/elementActions';
-import { featheryWindow } from '../../../utils/browser';
+import { featheryDoc, featheryWindow } from '../../../utils/browser';
 import internalState, {
   setFormInternalState
 } from '../../../utils/internalState';
@@ -314,7 +314,7 @@ describe('DocumentEditorContainer lifecycle', () => {
   });
 
   it('shows a blank editor preview without connecting it to a generated envelope', () => {
-    const { getByTestId } = render(
+    const { container, getByTestId } = render(
       <DocumentEditorContainer
         containerId='document-container-a'
         formId='form-1'
@@ -325,6 +325,9 @@ describe('DocumentEditorContainer lifecycle', () => {
     const preview = getByTestId('editor:none');
     expect(preview).toHaveAttribute('data-preview', 'true');
     expect(hasDirtyDocxEditors('form-1')).toBe(false);
+    expect(container.firstElementChild).toHaveStyle({
+      contain: 'inline-size'
+    });
   });
 
   describe('dirty state tracking', () => {
@@ -583,6 +586,26 @@ describe('DocumentEditorContainer signing outcomes', () => {
     initState.formSchemas = {};
     delete (featheryWindow() as any)[PENDING_DRAFTS_KEY];
     jest.restoreAllMocks();
+  });
+
+  it('contains the Word editor to the width its host gives it', async () => {
+    seed({});
+    const { container, getByTestId } = mount();
+    await waitFor(() =>
+      expect(
+        getByTestId(`save:https://example.com/${CONTAINER}.docx`)
+      ).toBeTruthy()
+    );
+
+    const shell = container.firstElementChild as HTMLElement;
+    expect(shell).toHaveStyle({ contain: 'inline-size' });
+    // jsdom drops this property from computed style, so read Emotion's rule
+    const styleSheets: StyleSheetList = featheryDoc().styleSheets;
+    const shellRules = Array.from(styleSheets)
+      .flatMap((sheet) => Array.from(sheet.cssRules))
+      .map((rule) => rule.cssText)
+      .filter((text) => text.startsWith(`.${shell.classList[0]}`));
+    expect(shellRules.join()).toContain('contain-intrinsic-inline-size: 200px');
   });
 
   it('forwards version-history save metadata to the client', async () => {

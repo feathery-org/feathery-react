@@ -17,6 +17,9 @@ export interface HubFieldSchema {
   description?: string;
   required: boolean;
   unique: boolean;
+  relation_target_hub?: string | null;
+  relation_inverse?: string | null;
+  relation_many?: boolean;
   metadata?: Record<string, any>;
   constraint_rules?: any[];
   order?: number;
@@ -28,6 +31,8 @@ export interface HubSchema {
   fields: HubFieldSchema[];
   // Whether the hub stages unverified rows. Older backends omit it.
   unverified_enabled?: boolean;
+  // The field a record of this hub is named by. Older backends omit it.
+  label_field_id?: string | null;
 }
 
 // Minimal client surface the modal needs (FeatheryClient satisfies this).

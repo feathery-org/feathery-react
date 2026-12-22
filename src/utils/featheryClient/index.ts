@@ -77,12 +77,14 @@ import {
   PageSelectionInput,
   parseAPIError,
   pollForCompletion,
+  SanctionsScreenParams,
+  screenSanctions as apiScreenSanctions,
   setEnvironment,
   setLocalBackendUrl,
   setRequestHeaderProvider,
   URL_ENUM
 } from '@feathery/client-utils';
-import { linkHeadersForUrl } from '../accessLinkRequest';
+import { linkHeadersForUrl, resolveSecret } from '../accessLinkRequest';
 import {
   FEATHERY_INTERACTION_EVENT,
   isInteractionDetected,
@@ -219,6 +221,14 @@ export default class FeatheryClient extends IntegrationClient {
    */
   debouncedSubmitCustom: DebouncedFunc<(override: boolean) => Promise<void>>;
   customSubmitInFlight: Record<string, any>;
+  // Set by the form when its autosave setting is on
+  autosaveEnabled = false;
+  // The latest autosave upload of each file field, so uploads of one field
+  // land in order and the step submit waits for them
+  private fileAutosaves: Record<string, Promise<unknown>> = {};
+  // Field saves that have taken their values and are on their way to the
+  // server. Unlike customSubmitInFlight, none of these still waits on a step
+  private fieldSavesSending = new Set<Promise<unknown>>();
   // A Robin form-fill driver's session, whose saves and events never complete
   // the form
   formFill: boolean;
@@ -240,10 +250,13 @@ export default class FeatheryClient extends IntegrationClient {
     this.pendingCustomFieldUpdates = {};
     this.pendingRepeatedFileKeys = new Set();
     this.customSubmitInFlight = {};
-    this.debouncedSubmitCustom = debounce(
-      this._debouncedSubmitCustom.bind(this),
-      SUBMIT_CUSTOM_DEBOUNCE_WINDOW
-    );
+    this.debouncedSubmitCustom = debounce((override: boolean) => {
+      const save = this._debouncedSubmitCustom(override);
+      // A timer-fired save has no caller awaiting it. flush() callers still
+      // get the rejection from the returned promise
+      save.catch((error) => console.warn('Error saving field values', error));
+      return save;
+    }, SUBMIT_CUSTOM_DEBOUNCE_WINDOW);
 
     this.handleInteraction = this.handleInteraction.bind(this);
     if (typeof CustomEvent !== 'undefined') {
@@ -697,7 +710,10 @@ export default class FeatheryClient extends IntegrationClient {
     });
   }
 
-  fetchCacheForm(formLanguage?: string) {
+  fetchCacheForm(
+    formLanguage?: string,
+    { suppressAuthError = false }: { suppressAuthError?: boolean } = {}
+  ) {
     const { formSchemas, language: globalLanguage, theme } = initInfo();
     if (!formLanguage && this.formKey in formSchemas) {
       const cacheForm = formSchemas[this.formKey];
@@ -710,7 +726,10 @@ export default class FeatheryClient extends IntegrationClient {
       draft: this.draft,
       theme
     });
-    const baseURL = this.bypassCDN ? API_URL : CDN_URL;
+    // Embed secrets travel in X-Feathery-Embed-Secret; route directly to the
+    // API origin so the CDN neither strips the header nor caches auth responses.
+    const hasSecret = Boolean(resolveSecret(this.formKey));
+    const baseURL = this.bypassCDN || hasSecret ? API_URL : CDN_URL;
     const url = `${baseURL}panel/v20/?${params}`;
     const options: Record<string, any> = {
       importance: 'high',
@@ -723,24 +742,26 @@ export default class FeatheryClient extends IntegrationClient {
       options.headers['Accept-Language'] = language;
     }
 
-    return this._fetch(url, options).then(async (response) => {
-      if (!response) return {};
+    return this._fetch(url, options, true, false, suppressAuthError).then(
+      async (response) => {
+        if (!response) return {};
 
-      let res = await response.json();
-      if (res.data) {
-        res = getABVariant(res);
-        this._loadFormPackages(res);
+        let res = await response.json();
+        if (res.data) {
+          res = getABVariant(res);
+          this._loadFormPackages(res);
+        }
+        initState.defaultErrors = res.default_errors;
+        initState.isTestEnv = !res.production;
+        // Cache the loaded schema so in-form consumers can scan it — e.g. the
+        // document-editor container resolves its document from the Generate
+        // Documents button action that targets it. Otherwise formSchemas is only
+        // populated via init({ preloadForms }), which hosted forms don't use.
+        if (res.steps) initState.formSchemas[this.formKey] = res;
+        registerTextVariableFields(res);
+        return res;
       }
-      initState.defaultErrors = res.default_errors;
-      initState.isTestEnv = !res.production;
-      // Cache the loaded schema so in-form consumers can scan it — e.g. the
-      // document-editor container resolves its document from the Generate
-      // Documents button action that targets it. Otherwise formSchemas is only
-      // populated via init({ preloadForms }), which hosted forms don't use.
-      if (res.steps) initState.formSchemas[this.formKey] = res;
-      registerTextVariableFields(res);
-      return res;
-    });
+    );
   }
 
   async fetchForm(initVals: any, language?: string) {
@@ -1075,6 +1096,8 @@ export default class FeatheryClient extends IntegrationClient {
     }
 
     const uniqueId = uuidv4();
+    let markSent: () => void = () => {};
+    const sending = new Promise<void>((resolve) => (markSent = resolve));
     const req = (async () => {
       // Keep the whole flush registered as in flight, including this wait and
       // value resolution, so concurrent flushers cannot mistake it for a
@@ -1086,6 +1109,7 @@ export default class FeatheryClient extends IntegrationClient {
         stepAnswers = stepAnswersInFlight;
       }
 
+      this.fieldSavesSending.add(sending);
       const customKeyValues = { ...this.pendingCustomFieldUpdates };
       this.pendingCustomFieldUpdates = {}; // Clear pending updates after copying them
       const repeatedFileKeys = this.pendingRepeatedFileKeys;
@@ -1180,7 +1204,11 @@ export default class FeatheryClient extends IntegrationClient {
     })();
     // Keep the wait and send under the same entry. Flushers only resolve once
     // the request, including its initial step-answer wait, has settled.
-    const removeInFlight = () => delete this.customSubmitInFlight[uniqueId];
+    const removeInFlight = () => {
+      delete this.customSubmitInFlight[uniqueId];
+      this.fieldSavesSending.delete(sending);
+      markSent();
+    };
     this.customSubmitInFlight[uniqueId] = req.then(
       removeInFlight,
       removeInFlight
@@ -1325,10 +1353,34 @@ export default class FeatheryClient extends IntegrationClient {
         .catch((error) =>
           console.warn('Error resetting saved answer retries', error)
         );
+      // With autosave, a field save already on its way lands before the step's
+      // answers, so its older value can't replace them. Saves still waiting on
+      // this step are left out: they follow its answers anyway
+      const fieldSaves = this.autosaveEnabled
+        ? [...this.fieldSavesSending]
+        : [];
       const answerRequests = [
-        this._submitJSONData(jsonServars, step.key, hasNext, logicSetFieldKeys),
+        fieldSaves.length
+          ? Promise.all(fieldSaves).then(() =>
+              this._submitJSONData(
+                jsonServars,
+                step.key,
+                hasNext,
+                logicSetFieldKeys
+              )
+            )
+          : this._submitJSONData(
+              jsonServars,
+              step.key,
+              hasNext,
+              logicSetFieldKeys
+            ),
+        // An autosave upload of the same field finishes first, so the step's
+        // upload is deduped against it rather than racing it
         ...fileServars.map((servar: any) =>
-          this._submitFileData(servar, step.key)
+          this._afterFileAutosave(servar.key).then(() =>
+            this._submitFileData(servar, step.key)
+          )
         )
       ];
       answersStarted = true;
@@ -1380,6 +1432,43 @@ export default class FeatheryClient extends IntegrationClient {
     this.submissionResults.set(submission, Promise.allSettled(tasks));
     this.submitQueue = submission;
     return submission;
+  }
+
+  // Uploads autosaved files one at a time per field. Kept out of submitQueue,
+  // so a failed background upload doesn't fail the step's events
+  autosaveFiles(fileEntries: { servar: any; stepKey: string }[]) {
+    if (this.draft || this.getNoSave()) return Promise.resolve();
+    return Promise.all(
+      fileEntries.map(({ servar, stepKey }) => {
+        const upload = this._afterFileAutosave(servar.key).then(() =>
+          this._submitFileData(servar, stepKey)
+        );
+        this.fileAutosaves[servar.key] = upload;
+        return upload;
+      })
+    );
+  }
+
+  _afterFileAutosave(fieldKey: string) {
+    return (this.fileAutosaves[fieldKey] ?? Promise.resolve()).catch(
+      () => undefined
+    );
+  }
+
+  // After the server's copy of a field's files is cleared, so the next submit
+  // uploads them again rather than deduping against the old upload
+  forgetUploadedFile(fieldKey: string) {
+    fileRetryStatus[fieldKey] = false;
+    delete fileDeduplicationCount[fieldKey];
+  }
+
+  // Withdraws an autosaved value not sent yet, unless something newer replaced it
+  discardPendingCustomField(fieldKey: string, value: unknown) {
+    if (
+      fieldKey in this.pendingCustomFieldUpdates &&
+      this.pendingCustomFieldUpdates[fieldKey] === value
+    )
+      delete this.pendingCustomFieldUpdates[fieldKey];
   }
 
   async registerEvent(eventData: any) {
@@ -1617,6 +1706,19 @@ export default class FeatheryClient extends IntegrationClient {
     else return [];
   }
 
+  // Shared with server-side rules. An unavailable screening resolves: only clear is a pass
+  screenSanctions(params: SanctionsScreenParams) {
+    const { sdkKey, userId, initNoSave } = initInfo();
+    // The record keeps the name, and the API can't see an embed's noSave
+    if (this.getNoSave() || initNoSave)
+      return Promise.reject(
+        new Error(
+          'Sanctions screening failed: Sanctions screening needs a form that saves data, to keep its record'
+        )
+      );
+    return apiScreenSanctions(sdkKey, params, this.formKey, userId);
+  }
+
   // Collaboration
   async verifyCollaborator(email: string) {
     const { userId, collaboratorId } = initInfo();
@@ -1795,6 +1897,36 @@ export default class FeatheryClient extends IntegrationClient {
         ? { ...options, idValue: userId }
         : options;
     return apiDataHubAction(sdkKey, resolved, this.formKey, userId);
+  }
+
+  async searchHubRelationOptions(
+    hubId: string,
+    fieldKey: string,
+    {
+      search = '',
+      entryId,
+      signal
+    }: { search?: string; entryId?: string; signal?: AbortSignal } = {}
+  ): Promise<{ results: { id: string; label: string; linked?: boolean }[] }> {
+    const params = new URLSearchParams({ field: fieldKey, search });
+    if (entryId) params.set('entry_id', entryId);
+    if (this.formKey) params.set('form_key', this.formKey);
+    const res = await this._fetch(
+      `${API_URL}hub/${hubId}/relation_options/?${params.toString()}`,
+      { method: 'GET', signal },
+      false,
+      true
+    );
+    if (!res) throw Error('Could not load relationship options');
+    if (!res.ok) {
+      const error = await res.json();
+      const detail =
+        Array.isArray(error) && typeof error[0] === 'string'
+          ? error[0]
+          : error.detail ?? error;
+      throw Error(parseAPIError(detail));
+    }
+    return res.json();
   }
 
   // `hubKeys` resolves hubs by key as well as id, for a table whose hub is
