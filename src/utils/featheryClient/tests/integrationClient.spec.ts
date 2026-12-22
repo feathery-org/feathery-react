@@ -9,6 +9,7 @@
 import FeatheryClient from '../index';
 import { initInfo } from '../../init';
 import { packetTabs } from '../../../elements/components/DocumentEditor/documentPacket';
+import { ConnectionLockedError } from '../../../integrations/connectAccount/errors';
 
 jest.mock('../../init', () => ({
   initInfo: jest.fn(),
@@ -184,6 +185,25 @@ describe('IntegrationClient account connect', () => {
       );
     }
   );
+
+  it.each([
+    'This connection was set up by another user. Only they can change it.',
+    undefined
+  ])('shows why a locked connection cannot change (%s)', async (message) => {
+    const client = new FeatheryClient('form-key') as any;
+    client._fetch = jest.fn().mockResolvedValue({
+      status: 403,
+      json: async () => [{ message, code: 'connection_locked' }]
+    });
+    const started = client.startAccountConnect(
+      'docusign',
+      'https://forms.test'
+    );
+    await expect(started).rejects.toThrow(
+      'This connection was set up by another user.'
+    );
+    await expect(started).rejects.toBeInstanceOf(ConnectionLockedError);
+  });
 });
 
 describe('IntegrationClient panel_draft forwarding for workflow document overrides', () => {

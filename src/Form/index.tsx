@@ -98,6 +98,7 @@ import {
 import { isEmptyArray, justInsert, justRemove, toList } from '../utils/array';
 import { InlineErrors, shiftInlineErrorRows } from '../utils/inlineErrors';
 import FeatheryClient from '../utils/featheryClient';
+import { ConnectionLockedError } from '../integrations/connectAccount/errors';
 import { useFirebaseRecaptcha } from '../integrations/firebase';
 import { openPlaidLink } from '../integrations/plaid';
 import {
@@ -4629,6 +4630,7 @@ function Form({
                       : 'true'
                 });
               } catch (error) {
+                if (error instanceof ConnectionLockedError) return error;
                 return error instanceof Error
                   ? error.message
                   : 'Unable to connect your account.';
