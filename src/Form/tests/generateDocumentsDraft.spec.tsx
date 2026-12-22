@@ -155,7 +155,7 @@ describe('feathery.generateDocuments with an editor container', () => {
     ).toBeNull();
   });
 
-  it('rejects several Word documents and leaves the container alone', async () => {
+  it('rejects several Word documents to sign and leaves the container alone', async () => {
     const { state, win } = await renderFlow('sdk-container-many', {
       editor_mode: 'grid-uuid',
       envelopes: ['a', 'b'].map((id) => ({
@@ -171,6 +171,30 @@ describe('feathery.generateDocuments with an editor container', () => {
       'only one Word document at a time, but 2 were generated'
     );
     expect(win.__featheryDocxEditorDrafts).toEqual({});
+  });
+
+  it('hands several Word documents to the container when none are signed', async () => {
+    const envelopes = ['a', 'b'].map((id) => ({
+      id,
+      document: `tpl-${id}`,
+      file: `http://x/${id}.docx`,
+      type: 'docx',
+      signed: false
+    }));
+    const { state, win } = await renderFlow('sdk-container-word-tabs', {
+      editor_mode: 'grid-uuid',
+      envelopes
+    });
+
+    await act(async () => {
+      await state.generateEnvelopeFlow!({
+        ...sdkAction,
+        editor_toolbar_actions: ['download']
+      });
+    });
+    expect(win.__featheryDocxEditorDrafts['grid-uuid'].envelopes).toEqual(
+      envelopes
+    );
   });
 
   it('still hands several presentations to the container', async () => {

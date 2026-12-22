@@ -552,8 +552,11 @@ export const getFormContext = (formUuid: string) => {
       // overlay instead when the documents can't be edited natively (mixed or
       // non-template sources, merge groups, PDF-converted templates); the
       // method then resolves like an overlay review, without editorContainer.
-      // A container holds one Word document, so generating several (including
-      // repeatable copies) rejects.
+      // Several documents open in tabs, and each is saved and downloaded on
+      // its own. Signing covers one Word document, so generating several
+      // (including repeatable copies) with 'sign' or 'draft' in
+      // toolbarActions rejects. The documents are held in memory: after a page
+      // reload, a container that no button targets is empty until the next call.
       editorContainer?: string;
       // Only for signMethod 'docusign': the subject and body of the envelope's
       // signing email, as sendDocusignEnvelope takes them.

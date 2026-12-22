@@ -278,6 +278,7 @@ import {
 import { isNum } from '../utils/primitives';
 import {
   documentSourceUploadFields,
+  containerToolbarOutcomes,
   editorContainerId,
   getSignUrl,
   isDocusignSignAction,
@@ -1679,17 +1680,20 @@ function Form({
           if (data.status === 'error') throw new Error(data.message);
           if (containerId) {
             if (data.editor_mode !== 'overlay') {
-              // A container shows and signs one Word document; it has tabs
-              // only for presentations. Say so instead of hiding the rest.
+              // The container's Sign and Create Draft act on the open tab
+              // only, so a packet of Word documents would go out in part.
+              const { terminalAction } = containerToolbarOutcomes(action);
+              const signs =
+                terminalAction === 'sign' || terminalAction === 'draft';
               const wordDocuments = (data.envelopes ?? []).filter(
                 (envelope: any) => envelope.type === 'docx'
               );
-              if (wordDocuments.length > 1)
+              if (signs && wordDocuments.length > 1)
                 throw new Error(
-                  'generateDocuments: editorContainer can open only one Word ' +
+                  'generateDocuments: editorContainer can sign only one Word ' +
                     `document at a time, but ${wordDocuments.length} were generated. ` +
-                    'Generate them one at a time, or omit editorContainer to ' +
-                    'review them together in the overlay.'
+                    "Leave 'sign' and 'draft' out of toolbarActions, or omit " +
+                    'editorContainer to sign them together in the overlay.'
                 );
               // Same hand-off as the button: the container loads the packet
               // and its toolbar runs the outcome, firing document_review rules

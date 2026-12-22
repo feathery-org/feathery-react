@@ -269,7 +269,8 @@ export default function DocumentEditorContainer({
       current?.type !== 'pptx' || next?.type !== 'pptx'
   });
   const [packetBusy, setPacketBusy] = useState(false);
-  const [finalizedId, setFinalizedId] = useState<string | null>(null);
+  // Kept per envelope: with several tabs, finalizing one must not unlock another.
+  const [finalizedIds, setFinalizedIds] = useState<Record<string, true>>({});
   // Envelopes this session actually sent for signature, and how. Only these
   // read as sent; a PDF reopened later carries no such record.
   const [sentVia, setSentVia] = useState<
@@ -364,7 +365,7 @@ export default function DocumentEditorContainer({
     typeof targetAction?.editor_read_only === 'boolean'
       ? targetAction.editor_read_only
       : false;
-  const finalized = !!envelope && envelope.id === finalizedId;
+  const finalized = !!envelope && !!finalizedIds[envelope.id];
   const readOnly = !!envelope?.signed || !!actionReadOnly || finalized;
   // The outcomes this container offers, read from `editor_toolbar_actions` —
   // the same key the overlay editor uses. See containerToolbarOutcomes.
@@ -588,7 +589,7 @@ export default function DocumentEditorContainer({
           signers,
           targetAction?.sign_method
         );
-        setFinalizedId(envelope.id);
+        setFinalizedIds((current) => ({ ...current, [envelope.id]: true }));
       }
       // Finalize turned the docx into a signable PDF, but the editor stays
       // until something is actually sent: a failed send or a draft keeps the
@@ -852,8 +853,9 @@ export default function DocumentEditorContainer({
   );
 
   const tabListId = `documents-${containerId ?? 'editor'}`;
-  const showTabs =
-    tabs.length > 1 && tabs.some((tab) => tab.envelope?.type === 'pptx');
+  // Hidden until something was generated, when the tabs are only the action's
+  // templates.
+  const showTabs = tabs.length > 1 && tabs.some((tab) => tab.envelope);
   const panel = (child: React.ReactNode, style: WrapStyle) => (
     <div css={{ ...style, display: 'flex', flexDirection: 'column' }}>
       {showTabs && (

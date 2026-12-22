@@ -996,6 +996,79 @@ describe('DocumentEditorContainer signing outcomes', () => {
     ).toBe(true);
   });
 
+  describe('with several Word documents', () => {
+    const word = (id: string) => ({
+      id,
+      document: `tpl-${id}`,
+      key: `${id}.docx`,
+      file: `http://x/${id}.docx`,
+      type: 'docx',
+      signed: false
+    });
+    const mountPacket = (toolbar: string[]) => {
+      initState.formSchemas = {};
+      (featheryWindow() as any)[PENDING_DRAFTS_KEY] = {
+        [CONTAINER]: {
+          containerId: CONTAINER,
+          documents: ['tpl-a', 'tpl-b'],
+          envelopes: [word('a'), word('b')],
+          action: {
+            type: ACTION_GENERATE_ENVELOPES,
+            envelope_action: 'open_in_editor',
+            editor_mode: CONTAINER,
+            documents: ['tpl-a', 'tpl-b'],
+            sign_method: 'docusign',
+            editor_toolbar_actions: toolbar
+          },
+          formKey: 'sdk-form-key'
+        }
+      };
+      return mount();
+    };
+
+    it('shows a tab for each, saves before switching and reopens the saved file', async () => {
+      const { getByTestId, findByTestId, getByRole, getAllByRole } =
+        mountPacket(['download']);
+      await findByTestId('editor:http://x/a.docx');
+      expect(getAllByRole('tab')).toHaveLength(2);
+
+      mockSaveEnvelopeFile.mockResolvedValueOnce({
+        file: 'http://x/a-saved.docx'
+      });
+      mockBeforeReplace.mockClear();
+      mockBeforeReplace.mockImplementationOnce(async () => {
+        getByTestId('save:http://x/a.docx').click();
+        await Promise.resolve();
+      });
+      fireEvent.click(getByRole('tab', { name: 'b.docx' }));
+      await findByTestId('editor:http://x/b.docx');
+      expect(mockBeforeReplace).toHaveBeenCalledTimes(1);
+      expect(mockSaveEnvelopeFile.mock.calls.at(-1)?.[0]).toBe('a');
+
+      fireEvent.click(getByRole('tab', { name: 'a.docx' }));
+      await findByTestId('editor:http://x/a-saved.docx');
+    });
+
+    it('keeps every finalized document locked, not just the last one', async () => {
+      const { getByTestId, findByTestId, queryByTestId, getByRole } =
+        mountPacket(['draft']);
+      for (const id of ['a', 'b']) {
+        fireEvent.click(getByRole('tab', { name: `${id}.docx` }));
+        await findByTestId(`dirty:http://x/${id}.docx`);
+        await act(async () => {
+          getByTestId('terminal:draft').click();
+        });
+        await waitFor(() =>
+          expect(queryByTestId(`dirty:http://x/${id}.docx`)).toBeNull()
+        );
+      }
+
+      fireEvent.click(getByRole('tab', { name: 'a.docx' }));
+      await findByTestId('editor:http://x/a.docx');
+      expect(queryByTestId('dirty:http://x/a.docx')).toBeNull();
+    });
+  });
+
   it('takes the toolbar from a feathery.generateDocuments packet that arrives after mount', async () => {
     seed({ editor_toolbar_actions: ['download'] });
     const { getByTestId, queryByTestId } = mount();
