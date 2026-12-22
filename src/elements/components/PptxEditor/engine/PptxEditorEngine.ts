@@ -641,7 +641,16 @@ export class PptxEditorEngine {
               insertion.y,
               insertion.cx,
               insertion.cy,
-              insertion.fill
+              insertion.fill,
+              {
+                geomAdj: insertion.geomAdj,
+                isLine: insertion.isLine,
+                strokeColor: insertion.strokeColor,
+                strokeWidthEmu: insertion.strokeWidthEmu,
+                headEnd: insertion.headEnd,
+                tailEnd: insertion.tailEnd,
+                name: insertion.name
+              }
             );
             break;
           case 'table':
