@@ -120,12 +120,6 @@ import {
   trackEvent
 } from '../integrations/utils';
 import DevNavBar from './components/DevNavBar';
-import NetworkDebugPanel from './components/NetworkDebugPanel';
-import {
-  enableNetworkDebug,
-  isNetworkDebugEnabled,
-  setNetworkDebugStep
-} from '../utils/networkDebug';
 import FeatherySpinner from '../elements/components/Spinner';
 import CallbackQueue from '../utils/callbackQueue';
 import {
@@ -402,8 +396,6 @@ interface InternalProps {
   _isAuthLoading?: boolean; // Flag to show the loader for auth purposes
   _bypassCDN?: boolean; // Fetch form directly from API if true
   _pollFuserData?: boolean; // Poll for updated fuser data on BE. Used by audio AI.
-  // Shows the network debug panel; the feathery_network_debug URL param also does
-  _networkDebug?: boolean;
 }
 
 export interface ClickActionElement {
@@ -481,7 +473,6 @@ function Form({
   _bypassCDN = false,
   _draft = false,
   _pollFuserData = false,
-  _networkDebug = false,
   formId: formIdProp, // The 'live' env slug
   onChange = null,
   onLoad = null,
@@ -972,14 +963,6 @@ function Form({
   }, [formSettings]);
 
   useTrackUserInteraction(formRef, activeStep, stepKey, formName);
-
-  // Enabled during render so the form fetch itself is recorded
-  if (_networkDebug) enableNetworkDebug();
-  const showNetworkDebug = isNetworkDebugEnabled();
-  useEffect(() => {
-    if (showNetworkDebug && activeStep?.key)
-      setNetworkDebugStep(activeStep.key);
-  }, [showNetworkDebug, activeStep?.key]);
 
   useEffect(() => {
     const oldLanguage = curLanguage.current;
@@ -4699,7 +4682,6 @@ function Form({
             onClick={() => popupOptions.onHide && popupOptions.onHide()}
           />
         )}
-        {showNetworkDebug && <NetworkDebugPanel />}
         {initState.isTestEnv && (
           <DevNavBar
             allSteps={steps}
