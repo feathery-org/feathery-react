@@ -155,6 +155,45 @@ describe('feathery.generateDocuments with an editor container', () => {
     ).toBeNull();
   });
 
+  it('rejects several Word documents and leaves the container alone', async () => {
+    const { state, win } = await renderFlow('sdk-container-many', {
+      editor_mode: 'grid-uuid',
+      envelopes: ['a', 'b'].map((id) => ({
+        id,
+        document: `tpl-${id}`,
+        file: `http://x/${id}.docx`,
+        type: 'docx',
+        signed: false
+      }))
+    });
+
+    await expect(state.generateEnvelopeFlow!(sdkAction)).rejects.toThrow(
+      'only one Word document at a time, but 2 were generated'
+    );
+    expect(win.__featheryDocxEditorDrafts).toEqual({});
+  });
+
+  it('still hands several presentations to the container', async () => {
+    const envelopes = ['a', 'b'].map((id) => ({
+      id,
+      document: `tpl-${id}`,
+      file: `http://x/${id}.pptx`,
+      type: 'pptx',
+      signed: false
+    }));
+    const { state, win } = await renderFlow('sdk-container-decks', {
+      editor_mode: 'grid-uuid',
+      envelopes
+    });
+
+    await act(async () => {
+      await state.generateEnvelopeFlow!(sdkAction);
+    });
+    expect(win.__featheryDocxEditorDrafts['grid-uuid'].envelopes).toEqual(
+      envelopes
+    );
+  });
+
   it('clears the container and opens the overlay when the server falls back', async () => {
     const { state, win } = await renderFlow('sdk-container-fallback', {
       editor_mode: 'overlay',

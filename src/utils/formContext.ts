@@ -542,6 +542,8 @@ export const getFormContext = (formUuid: string) => {
       // overlay instead when the documents can't be edited natively (mixed or
       // non-template sources, merge groups, PDF-converted templates); the
       // method then resolves like an overlay review, without editorContainer.
+      // A container holds one Word document, so generating several (including
+      // repeatable copies) rejects.
       editorContainer?: string;
       // Only for signMethod 'docusign': the subject and body of the envelope's
       // signing email, as sendDocusignEnvelope takes them.

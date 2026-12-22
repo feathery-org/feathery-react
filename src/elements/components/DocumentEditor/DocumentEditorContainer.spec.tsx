@@ -1040,6 +1040,64 @@ describe('DocumentEditorContainer signing outcomes', () => {
     expect(getByTestId('terminal:sign')).toBeTruthy();
   });
 
+  it('keeps the open document and its signers together when a new packet cannot replace it', async () => {
+    const packetFor = (name: string) => ({
+      containerId: CONTAINER,
+      documents: [`document-${CONTAINER}`],
+      envelopes: [
+        {
+          id: `envelope-${name}`,
+          document: `document-${CONTAINER}`,
+          file: `https://example.com/${name}.docx`,
+          type: 'docx',
+          signed: false
+        }
+      ],
+      action: {
+        type: ACTION_GENERATE_ENVELOPES,
+        envelope_action: 'open_in_editor',
+        editor_mode: CONTAINER,
+        documents: [`document-${CONTAINER}`],
+        sign_method: 'docusign',
+        editor_toolbar_actions: ['sign'],
+        envelope_signers: [
+          {
+            document_id: `document-${CONTAINER}`,
+            email: `${name}@test.com`,
+            filler: false
+          }
+        ]
+      },
+      formKey: 'form-key'
+    });
+    initState.formSchemas = {};
+    (featheryWindow() as any)[PENDING_DRAFTS_KEY] = {
+      [CONTAINER]: packetFor('first')
+    };
+    const { getByTestId, findByText } = mount();
+    await waitFor(() => expect(getByTestId('terminal:sign')).toBeTruthy());
+
+    mockBeforeReplace.mockRejectedValueOnce(new Error('save failed'));
+    await act(async () => {
+      featheryWindow().dispatchEvent(
+        new CustomEvent('feathery-docx-editor-refresh', {
+          detail: packetFor('second')
+        })
+      );
+    });
+    await findByText(/could not be saved/);
+    await act(async () => {
+      getByTestId('terminal:sign').click();
+    });
+
+    await waitFor(() => expect(mockFinalizeEnvelopeReview).toHaveBeenCalled());
+    const [envelopeId, signers] = mockFinalizeEnvelope.mock.calls[0];
+    expect(envelopeId).toBe('envelope-first');
+    expect(signers.map((signer: any) => signer.email)).toEqual([
+      'first@test.com'
+    ]);
+  });
+
   it('sends draft=true from the Save as Draft menu entry', async () => {
     seed({
       sign_method: 'docusign',
