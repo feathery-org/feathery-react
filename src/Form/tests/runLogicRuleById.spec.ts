@@ -108,6 +108,33 @@ describe('runLogicRuleById - client-side path', () => {
     expect(res).toMatchObject({ ok: true, result: 42 });
   });
 
+  it('runs a rule on the v1 runtime when its shared code relies on implicit imports', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    seed({
+      sharedCodeModules: compileSharedCode([
+        { key: 'Base', code: 'export const rate = 3;' },
+        { key: 'Calc', code: 'export function total(n) { return n * rate; }' }
+      ] as any[]),
+      logicRules: [
+        {
+          id: 'legacy',
+          name: 'Legacy',
+          trigger_event: 'tool',
+          server_side: false,
+          code: "import { rate } from 'Base';\nimport { total } from 'Calc';\nreturn total(2);"
+        }
+      ]
+    });
+    expect(await runLogicRuleById('legacy', {}, FORM)).toMatchObject({
+      ok: true,
+      result: 6
+    });
+    await runLogicRuleById('legacy', {}, FORM);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('legacy shared code runtime');
+    warn.mockRestore();
+  });
+
   it('exposes tool inputs as feathery.params and applies the published phone-number rule shape', async () => {
     seed({
       fields: { myField: { value: 'old' } },

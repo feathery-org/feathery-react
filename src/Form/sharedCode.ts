@@ -6,6 +6,7 @@
 // in the rule's outer scope, so they see `feathery` and the field globals but
 // not the rule's own variables.
 import { parse as acornParse, Options, Program } from 'acorn';
+import * as walk from 'acorn-walk';
 import type { SharedCodeInfo } from './definitions';
 
 export type SharedCodeSource = Pick<SharedCodeInfo, 'key' | 'code'>;
@@ -23,6 +24,14 @@ export interface SharedCodeModule {
   /** What it imports, from which module keys */
   imports: SharedCodeImport[];
   exports: string[];
+  /**
+   * Names it uses but never declares or imports, that other modules export.
+   * v1 copied every import into the rule's text, so a module could rely on
+   * the rule importing these. Rules that use such a module run on v1.
+   */
+  implicitImports: SharedCodeImport[];
+  /** Original code, for the v1 fallback */
+  source: string;
   /** Set when the module can't be parsed; importing it throws this */
   error?: string;
 }
@@ -34,6 +43,11 @@ export interface LinkedRuleCode {
   code: string;
   /** Declares the imported modules; runs before the rule, outside its scope */
   prelude: string;
+  /**
+   * The rule uses a module with implicit imports, so it must run on v1.
+   * code and prelude are then the unlinked rule.
+   */
+  legacy?: boolean;
 }
 
 const IMPORT_FN = '__featheryImport';
@@ -119,7 +133,9 @@ function defaultExportEdits(code: string, node: any): TextEdit[] {
 
 const specifierName = (node: any): string => node.name ?? String(node.value);
 
-function importBinding(node: any): ImportBinding {
+// `bound` collects the local names bound so far; a name already in it is
+// skipped rather than declared twice.
+function importBinding(node: any, bound = new Set<string>()): ImportBinding {
   const key = String(node.source.value);
   const source = `await ${IMPORT_FN}(${JSON.stringify(key)})`;
   const names: string[] = [];
@@ -128,6 +144,8 @@ function importBinding(node: any): ImportBinding {
 
   for (const specifier of node.specifiers) {
     const local = specifier.local.name;
+    if (bound.has(local)) continue;
+    bound.add(local);
     if (specifier.type === 'ImportNamespaceSpecifier') {
       statements.push(`const ${local} = ${source};`);
       continue;
@@ -173,7 +191,76 @@ function declarationNames(declaration: any): string[] {
   return declaration.id ? [declaration.id.name] : [];
 }
 
-function compileModule({ key, code }: SharedCodeSource): SharedCodeModule {
+// Names a module declares anywhere (ignoring scope) and names it references.
+// Ignoring scope only under-reports implicit imports, never over-reports.
+function scanNames(program: Program): {
+  declared: Set<string>;
+  used: Set<string>;
+} {
+  const declared = new Set<string>();
+  const used = new Set<string>();
+  const declare = (pattern: any) =>
+    patternNames(pattern).forEach((name) => declared.add(name));
+
+  walk.full(program, (node: any) => {
+    switch (node.type) {
+      case 'VariableDeclarator':
+        declare(node.id);
+        break;
+      case 'FunctionDeclaration':
+      case 'FunctionExpression':
+      case 'ArrowFunctionExpression':
+        node.params.forEach(declare);
+        if (node.id) declared.add(node.id.name);
+        break;
+      case 'ClassDeclaration':
+      case 'ClassExpression':
+        if (node.id) declared.add(node.id.name);
+        break;
+      case 'CatchClause':
+        declare(node.param);
+        break;
+      case 'ImportSpecifier':
+      case 'ImportDefaultSpecifier':
+      case 'ImportNamespaceSpecifier':
+        declared.add(node.local.name);
+        break;
+    }
+  });
+
+  // Identifiers that are property names or labels aren't references
+  walk.ancestor(program, {
+    Identifier(node: any, _state: unknown, ancestors: any[]) {
+      const parent = ancestors[ancestors.length - 2];
+      const isName =
+        parent &&
+        ((parent.type === 'MemberExpression' &&
+          parent.property === node &&
+          !parent.computed) ||
+          (parent.type === 'Property' &&
+            parent.key === node &&
+            !parent.computed &&
+            !parent.shorthand) ||
+          (parent.type === 'MethodDefinition' && parent.key === node) ||
+          (parent.type === 'PropertyDefinition' && parent.key === node) ||
+          parent.type === 'ImportSpecifier' ||
+          parent.type === 'ExportSpecifier' ||
+          parent.type === 'LabeledStatement' ||
+          parent.type === 'BreakStatement' ||
+          parent.type === 'ContinueStatement');
+      if (!isName) used.add(node.name);
+    }
+  });
+  return { declared, used };
+}
+
+interface CompiledModule {
+  module: SharedCodeModule;
+  /** Names it references but doesn't declare */
+  undeclared: string[];
+}
+
+function compileModule({ key, code }: SharedCodeSource): CompiledModule {
   let program: Program;
   try {
     program = acornParse(code ?? '', {
@@ -182,11 +269,16 @@ function compileModule({ key, code }: SharedCodeSource): SharedCodeModule {
     });
   } catch (e: any) {
     return {
-      key,
-      body: '',
-      imports: [],
-      exports: [],
-      error: `Shared code "${key}" has a syntax error: ${e?.message}`
+      module: {
+        key,
+        body: '',
+        imports: [],
+        exports: [],
+        implicitImports: [],
+        source: code ?? '',
+        error: `Shared code "${key}" has a syntax error: ${e?.message}`
+      },
+      undeclared: []
     };
   }
 
@@ -217,21 +309,85 @@ function compileModule({ key, code }: SharedCodeSource): SharedCodeModule {
     `return { ${exports.join(', ')} };`
   ].join('\n');
 
+  const { declared, used } = scanNames(program);
   return {
-    key,
-    body,
-    imports: bindings.map(({ key, names }) => ({ key, names })),
-    exports
+    module: {
+      key,
+      body,
+      imports: bindings.map(({ key, names }) => ({ key, names })),
+      exports,
+      implicitImports: [],
+      source: code
+    },
+    undeclared: [...used].filter((name) => !declared.has(name))
   };
+}
+
+// For each module, the undeclared names it uses that another module exports,
+// grouped by the first module that exports each one.
+function resolveImplicitImports(
+  compiled: CompiledModule[]
+): Map<string, SharedCodeImport[]> {
+  const result = new Map<string, SharedCodeImport[]>();
+  for (const { module, undeclared } of compiled) {
+    const byKey = new Map<string, string[]>();
+    for (const name of undeclared) {
+      const source = compiled
+        .map((other) => other.module)
+        .find(
+          (other) => other.key !== module.key && other.exports.includes(name)
+        );
+      if (!source) continue;
+      byKey.set(source.key, [...(byKey.get(source.key) ?? []), name]);
+    }
+    result.set(
+      module.key,
+      [...byKey].map(([key, names]) => ({ key, names }))
+    );
+  }
+  return result;
 }
 
 /** Compiles a form's shared code once, for every rule run to link against. */
 export function compileSharedCode(
   sharedCodes: SharedCodeSource[]
 ): SharedCodeModules {
+  const compiled = sharedCodes.map(compileModule);
+  const implicit = resolveImplicitImports(compiled);
   return Object.fromEntries(
-    sharedCodes.map((sharedCode) => [sharedCode.key, compileModule(sharedCode)])
+    compiled.map(({ module }) => [
+      module.key,
+      { ...module, implicitImports: implicit.get(module.key) ?? [] }
+    ])
   );
+}
+
+/**
+ * Modules that use another module's exports without importing them, keyed by
+ * module, with the imports each one is missing. Rules that use these modules
+ * run on the v1 runtime until the imports are added.
+ */
+export function findImplicitImports(
+  sharedCodes: SharedCodeSource[]
+): Record<string, SharedCodeImport[]> {
+  return Object.fromEntries(
+    Object.values(compileSharedCode(sharedCodes))
+      .filter((module) => module.implicitImports.length)
+      .map((module) => [module.key, module.implicitImports])
+  );
+}
+
+/** Adds import statements for the given names to the top of a module. */
+export function addMissingImports(
+  code: string,
+  imports: SharedCodeImport[]
+): string {
+  if (!imports.length) return code;
+  const statements = imports.map(
+    ({ key, names }) =>
+      `import { ${names.join(', ')} } from ${JSON.stringify(key)};`
+  );
+  return `${statements.join('\n')}\n${code}`;
 }
 
 // Rule code runs inside a non-strict async function, so sloppy-mode syntax,
@@ -316,6 +472,38 @@ function collectModules(
   return ordered;
 }
 
+// Every import in the rule, in source order, including ones nested in a block
+// or function (v1 linked those too). They all bind at the rule's top level.
+function findRuleImports(program: Program): any[] {
+  const imports: any[] = [];
+  walk.simple(program, {
+    ImportDeclaration(node: any) {
+      imports.push(node);
+    }
+  });
+  return imports.sort((a, b) => a.start - b.start);
+}
+
+// Whether any module the rule reaches has implicit imports. Missing modules
+// are skipped here; collectModules reports them.
+function usesImplicitImports(
+  bindings: ImportBinding[],
+  modules: SharedCodeModules
+): boolean {
+  const seen = new Set<string>();
+  const reaches = (key: string): boolean => {
+    if (seen.has(key)) return false;
+    seen.add(key);
+    const module = Object.prototype.hasOwnProperty.call(modules, key)
+      ? modules[key]
+      : undefined;
+    if (!module) return false;
+    if (module.implicitImports?.length) return true;
+    return module.imports.some((dependency) => reaches(dependency.key));
+  };
+  return bindings.some((binding) => reaches(binding.key));
+}
+
 /**
  * Replaces a rule's shared code imports with bindings to the modules, which
  * the returned prelude declares. Each imported module runs at most once per
@@ -331,12 +519,15 @@ export function linkSharedCode(
   const program = parseRule(ruleCode);
   if (!program) return unlinked;
 
-  const imports = (program.body as any[]).filter(
-    (node) => node.type === 'ImportDeclaration'
-  );
+  const imports = findRuleImports(program);
   if (!imports.length) return unlinked;
 
-  const bindings = imports.map(importBinding);
+  // Hoisting can bring the same import into one scope twice; bind each once
+  const bound = new Set<string>();
+  const bindings = imports.map((node) => importBinding(node, bound));
+  if (usesImplicitImports(bindings, modules)) {
+    return { ...unlinked, legacy: true };
+  }
   const used = collectModules(bindings, modules);
 
   const factories = used.map(

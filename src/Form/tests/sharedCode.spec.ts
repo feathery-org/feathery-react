@@ -1,4 +1,9 @@
-import { compileSharedCode, linkSharedCode } from '../sharedCode';
+import {
+  addMissingImports,
+  compileSharedCode,
+  findImplicitImports,
+  linkSharedCode
+} from '../sharedCode';
 
 const AsyncFunction = async function () {}.constructor as any;
 
@@ -301,9 +306,9 @@ export const kept = 1;`
         modules
       )
     ).resolves.toBe(3);
-    await expect(runRule(`import { add } from M;\nreturn add;`, modules)).rejects.toThrow(
-      SyntaxError
-    );
+    await expect(
+      runRule(`import { add } from M;\nreturn add;`, modules)
+    ).rejects.toThrow(SyntaxError);
   });
 
   it('names the module whatever it throws', async () => {
@@ -343,5 +348,112 @@ export const kept = 1;`
       } as any
     ]);
     expect(compiled.L.exports).toEqual(['greet']);
+  });
+
+  describe('nested imports', () => {
+    const modules = { L: 'export const greet = (n) => `hi ${n}`;' };
+
+    it('links an import inside a try block', async () => {
+      await expect(
+        runRule(
+          `let out;\ntry {\n  import { greet } from 'L';\n  out = greet('a');\n} catch (e) {\n  out = 'failed';\n}\nreturn out;`,
+          modules
+        )
+      ).resolves.toBe('hi a');
+    });
+
+    it('links an import inside an async IIFE', async () => {
+      await expect(
+        runRule(
+          `return (async () => {\n  import { greet } from 'L';\n  return greet('b');\n})();`,
+          modules
+        )
+      ).resolves.toBe('hi b');
+    });
+
+    it('binds an import repeated at the top level and nested once', async () => {
+      await expect(
+        runRule(
+          `import { greet } from 'L';\nfunction f() {\n  import { greet } from 'L';\n  return greet('c');\n}\nreturn f();`,
+          modules
+        )
+      ).resolves.toBe('hi c');
+    });
+
+    it('keeps the rule code on its original lines', () => {
+      const { code } = linkSharedCode(
+        `try {\n  import { greet } from 'L';\n  greet();\n} catch {}`,
+        compileSharedCode([{ key: 'L', code: modules.L } as any])
+      );
+      expect(code.split('\n')[2]).toBe('  greet();');
+    });
+  });
+
+  describe('implicit imports', () => {
+    const sharedCodes = [
+      { key: 'Base', code: 'export const rate = 2;' },
+      // Uses `rate` without importing it, relying on the rule importing it
+      { key: 'Calc', code: 'export function total(n) { return n * rate; }' },
+      {
+        key: 'Clean',
+        code: "import { rate } from 'Base';\nexport const half = () => rate / 2;"
+      }
+    ] as any[];
+
+    it('finds modules that use another module export without importing it', () => {
+      expect(findImplicitImports(sharedCodes)).toEqual({
+        Calc: [{ key: 'Base', names: ['rate'] }]
+      });
+    });
+
+    it('ignores property names, locals and parameters that share an export name', () => {
+      expect(
+        findImplicitImports([
+          { key: 'Base', code: 'export const rate = 2;' },
+          {
+            key: 'Other',
+            code: 'export function f(rate) { const o = { rate: 1 }; return o.rate + rate; }'
+          }
+        ] as any[])
+      ).toEqual({});
+    });
+
+    it('marks a rule legacy when a module it reaches has implicit imports', () => {
+      const compiled = compileSharedCode([
+        ...sharedCodes,
+        {
+          key: 'Wrapper',
+          code: "import { total } from 'Calc';\nexport const t = total;"
+        }
+      ] as any[]);
+      const rule =
+        "import { rate } from 'Base';\nimport { t } from 'Wrapper';\nreturn t(3);";
+      expect(linkSharedCode(rule, compiled)).toEqual({
+        code: rule,
+        prelude: '',
+        legacy: true
+      });
+      expect(
+        linkSharedCode("import { half } from 'Clean';", compiled).legacy
+      ).toBeUndefined();
+    });
+
+    it('converts a module so it runs on v2', async () => {
+      const implicit = findImplicitImports(sharedCodes);
+      const converted = sharedCodes.map((sc) => ({
+        ...sc,
+        code: addMissingImports(sc.code, implicit[sc.key] ?? [])
+      }));
+      expect(converted[1].code).toBe(
+        'import { rate } from "Base";\nexport function total(n) { return n * rate; }'
+      );
+      expect(findImplicitImports(converted)).toEqual({});
+      await expect(
+        runRule(
+          "import { total } from 'Calc';\nreturn total(5);",
+          Object.fromEntries(converted.map((sc) => [sc.key, sc.code]))
+        )
+      ).resolves.toBe(10);
+    });
   });
 });

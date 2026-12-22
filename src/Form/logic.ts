@@ -1,5 +1,10 @@
 import { SharedCodeModules, linkSharedCode } from './sharedCode';
 import {
+  ExtractedSharedCodeInfo,
+  extractExportedCodeInfoArray,
+  replaceImportsWithDefinitions
+} from './legacySharedCode';
+import {
   httpHelpers,
   processFileValues,
   rerenderAllForms
@@ -112,6 +117,43 @@ export const runServerSideLogic = async (
 
 const AsyncFunction = async function () {}.constructor;
 
+// v1 extraction of a form's shared code, built only once a rule needs it
+const legacyExtractions = new WeakMap<
+  SharedCodeModules,
+  ExtractedSharedCodeInfo[]
+>();
+
+const legacyWarned = new Set<string>();
+
+function linkWithLegacyFallback(
+  logicRule: ClientSideLogicRule,
+  sharedCodeModules: SharedCodeModules
+): { code: string; prelude: string } {
+  const linked = linkSharedCode(logicRule.code, sharedCodeModules);
+  if (!linked.legacy) return linked;
+
+  let extracted = legacyExtractions.get(sharedCodeModules);
+  if (!extracted) {
+    extracted = extractExportedCodeInfoArray(
+      Object.values(sharedCodeModules).map(({ key, source }) => ({
+        key,
+        code: source
+      }))
+    );
+    legacyExtractions.set(sharedCodeModules, extracted);
+  }
+  if (!legacyWarned.has(logicRule.id)) {
+    legacyWarned.add(logicRule.id);
+    console.warn(
+      `Logic rule "${logicRule.name}" uses shared code that relies on implicit imports, so it ran on the legacy shared code runtime. This usage is deprecated and will stop working in a future version. Use Convert on the form's Shared Code page to add the missing imports.`
+    );
+  }
+  return {
+    code: replaceImportsWithDefinitions(logicRule.code, extracted),
+    prelude: ''
+  };
+}
+
 export const runClientSideLogic = async (
   logicRule: ClientSideLogicRule,
   client: any,
@@ -123,8 +165,8 @@ export const runClientSideLogic = async (
   // ordinary event-triggered rule execution.
   inputParams?: Record<string, any>
 ): Promise<any> => {
-  const { code: logicRuleCode, prelude } = linkSharedCode(
-    logicRule.code,
+  const { code: logicRuleCode, prelude } = linkWithLegacyFallback(
+    logicRule,
     sharedCodeModules
   );
 
