@@ -562,7 +562,7 @@ function nativePlan(
       const paraChanged =
         canonicalJson(charFormat(before, old.style)) !==
         canonicalJson(charFormat(intended, now.style));
-      // Whole-paragraph character formatting splices so the editor selection API cannot overwrite mark highlightColor
+      // The editor's selection API writes a NoColor highlight onto the mark with any character format, so every mark change splices
       if (markChanged) return null;
       if (paraChanged && !hi) return null;
       if (paraChanged) {

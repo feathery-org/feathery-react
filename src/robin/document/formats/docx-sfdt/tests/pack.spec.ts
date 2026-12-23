@@ -308,6 +308,25 @@ describe('the format pack', () => {
     expect(missed).toMatchObject({ ok: false, refusal: { hint: expect.stringContaining('[20, 30)') } });
   });
 
+  it('refuses formatting a paragraph struck since it was read, and names an insert by the neighbours that stay', () => {
+    const run = (text: string, struck = false) => ({ characterFormat: {}, text, ...(struck ? { revisionIds: ['p1'] } : {}) });
+    const para = (inlines: unknown[], struck = false) => ({ paragraphFormat: {}, characterFormat: struck ? { revisionIds: ['p1'] } : {}, inlines });
+    const native = (struck: boolean) => JSON.stringify({
+      sections: [{ blocks: [para([run('Alpha')]), para([run('Struck paragraph', struck)], struck), para([run('Old ', struck), run('Omega')])] }],
+      revisions: struck ? [{ author: 'Broker', date: '2026-12-23T00:00:00Z', revisionType: 'Deletion', revisionId: 'p1' }] : []
+    });
+    const { host, call } = mount(native(false));
+    const [alpha, struck] = ['Alpha', 'Struck paragraph'].map((text) => (call('find', { text }) as { hits: Array<{ id: string }> }).hits[0].id);
+    host.doc = native(true);
+
+    const bold = call('write', { intent: 'bold', changes: [{ kind: 'set', target: { ids: [struck] }, props: { bold: true } }] });
+    expect(bold).toMatchObject({ ok: false, refusal: { invariant: 'apply-failed' } });
+    expect(host.doc).toBe(native(true));
+
+    const inserted = call('write', { intent: 'add a line', changes: [{ kind: 'insert_after', anchor: alpha, node: { kind: 'paragraph', inlines: [{ kind: 'run', text: 'New' }] } }] }) as { facts: Array<{ summary: string }> };
+    expect(inserted.facts[0].summary).toContain('now after "Alpha" and before "Omega"');
+  });
+
   it.each([
     ['i\u0307stanbul office', '\u0130stanbul', 'i\u0307stanbul'],
     ['\u0130zmir deductible', 'deductible', 'deductible'],

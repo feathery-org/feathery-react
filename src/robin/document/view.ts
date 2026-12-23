@@ -148,6 +148,18 @@ export function spanInText(
   return null;
 }
 
+/** Whether accepting the pending changes removes the node, on its own or with a node around it */
+export function isGoneOnAccept(
+  view: DocumentView,
+  pack: Pack,
+  id: string
+): boolean {
+  return [id, ...ancestorsOf(id, { get: view.placement })].some((at) => {
+    const node = view.get(at);
+    return !!node && !!pack.tree.goneOnAccept?.(node);
+  });
+}
+
 /** Every node matching a `find` query, in document order, with its hit as `find` reports it. */
 export function matchQuery(
   view: DocumentView,
@@ -164,9 +176,7 @@ export function matchQuery(
     if (query.within !== undefined && !ancestors.includes(query.within))
       continue;
     // What accepting the pending changes removes is no longer there to point at
-    const gone = (n: NfNode | undefined) =>
-      !!n && !!pack.tree.goneOnAccept?.(n);
-    if (gone(node) || ancestors.some((a) => gone(view.get(a)))) continue;
+    if (isGoneOnAccept(view, pack, node.id)) continue;
     if (
       query.feature !== undefined &&
       !pack

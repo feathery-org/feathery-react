@@ -73,6 +73,7 @@ import {
 import { TreeDiff, diffTrees } from './diff';
 import {
   emitNode,
+  isGoneOnAccept,
   makeView,
   matchQuery,
   referencedFormats,
@@ -344,23 +345,26 @@ const snippet = (pack: Pack, node: NfNode | undefined): string => {
   return ` ("${t.length > 60 ? `${t.slice(0, 60)}...` : t}")`;
 };
 
-/** A node named by its own text, or the text inside it (a row by its cells), else by kind and id */
+/** A node named by the text it keeps, or the text inside it (a row by its cells), else by kind and id */
 function labelOf(pack: Pack, node: NfNode): string {
   const texts: string[] = [];
   walk(node, pack.tree, ({ node: n }) => {
-    const text = pack.text(n);
-    if (text) texts.push(text);
+    if (pack.tree.goneOnAccept?.(n)) return false;
+    const text = pack.searchText ? pack.searchText(n) : pack.text(n);
+    if (text) texts.push(text.split('\0').join(''));
   });
-  const t = texts.join(' | ').replace(/\s+/g, ' ').trim();
+  const t = texts.filter(Boolean).join(' | ').replace(/\s+/g, ' ').trim();
   if (!t) return `${node.kind} ${node.id}`;
   return `"${t.length > 40 ? `${t.slice(0, 40)}...` : t}"`;
 }
 
-/** Where an inserted node landed, named by the siblings now on either side of it */
+/** Where an inserted node landed, named by the siblings on either side that no pending deletion removes */
 function landing(view: DocumentView, pack: Pack, id: string): string {
   const at = view.placement(id);
   if (!at?.parent || at.key === null) return '';
-  const siblings = (listAt(at.parent, at.key) ?? []).filter(isPlainObject);
+  const siblings = (listAt(at.parent, at.key) ?? [])
+    .filter(isPlainObject)
+    .filter((n) => n.id === id || !pack.tree.goneOnAccept?.(n as NfNode));
   const i = siblings.findIndex((n) => n.id === id);
   const before = siblings[i - 1] as NfNode | undefined;
   const after = siblings[i + 1] as NfNode | undefined;
@@ -477,7 +481,7 @@ export function prepareWrite(
   // Section 6.2: read-only keys on written nodes are stripped with a warning.
   const strippedKeys = new Set<string>();
   const residueKeys = Object.keys(pack.residueKeys ?? {});
-  // A stub written back (`{id, kind}` and its hashes, as `read` with stubs returns children) stands
+  // A stub written back (`{id, kind}` and its `base`, as `read` with stubs returns children) stands
   // for that node as read, its whole subtree: in place it keeps the node, elsewhere it copies it.
   const STUB_KEYS = new Set(['id', 'kind', 'base']);
   const expandStubs = (value: unknown): unknown => {
@@ -949,6 +953,18 @@ export function prepareWrite(
           targets = matchQuery(view, pack, bulkQuery(t.find)).map((h) => h.id);
         else if ('match' in t) targets = [t.id];
         else targets = t.ids;
+        const gone =
+          'ids' in t
+            ? t.ids.filter((id) => isGoneOnAccept(view, pack, id))
+            : [];
+        if (gone.length) {
+          fail(
+            'apply-failed',
+            `${at}: a pending deletion removes ${gone.join(', ')}`,
+            'Leave what is pending deletion out of the target.'
+          );
+          return;
+        }
         const nodes: NfNode[] = [];
         for (const id of targets) {
           const placement = 'find' in t ? index.get(id) : locate(id, at);

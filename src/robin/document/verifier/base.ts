@@ -72,7 +72,7 @@ export function checkBases(
   const staleIfGuessed = (id: string) => {
     const node = isNodeId(id) ? view.get(id) : undefined;
     if (node && uncertain(id) && !stale.has(id))
-      stale.set(id, { id, live: live(node) } as Conflict['stale'][number]);
+      stale.set(id, { id, live: live(node) });
   };
   const check = (change: Change) => {
     switch (change.kind) {

@@ -38,8 +38,6 @@ describe('writes the editor re-encodes land', () => {
     expect((await native()).sections[0].blocks[1].paragraphFormat.lineSpacingType).toBeUndefined();
 
     const last = await lane.call<string>('idAt', ['sections', 0, 'blocks', 2]);
-    const sectionId = await lane.call<string>('idAt', ['sections', 0]);
-    const { shape } = (await dispatch('read', { ids: [sectionId], children: 'stubs' })).nodes[0];
     const write = await dispatch('write', { intent: 'add a line', changes: [{ kind: 'insert_after', anchor: last, node: { kind: 'paragraph', inlines: [{ kind: 'run', text: 'New paragraph' }] } }] });
 
     expect(write).toMatchObject({ ok: true, committed: true });
@@ -57,8 +55,6 @@ describe('writes the editor re-encodes land', () => {
     expect((await native()).sections[0].blocks[1].paragraphFormat.lineSpacingType).toBeUndefined();
 
     const last = await lane.call<string>('idAt', ['sections', 0, 'blocks', 2]);
-    const sectionId = await lane.call<string>('idAt', ['sections', 0]);
-    const { shape } = (await dispatch('read', { ids: [sectionId], children: 'stubs' })).nodes[0];
     const write = await dispatch('write', { intent: 'add a line', changes: [{ kind: 'insert_after', anchor: last, node: { kind: 'paragraph', inlines: [{ kind: 'run', text: 'New paragraph' }] } }] });
 
     expect(write).toMatchObject({ ok: true, committed: true });
@@ -104,7 +100,6 @@ describe('writes the editor re-encodes land', () => {
       abstractLists: [{ abstractListId: 0, levels: [{ characterFormat: { fontFamily: 'Symbol' }, followCharacter: 'Tab', listLevelPattern: 'Bullet', numberFormat: '', paragraphFormat: { leftIndent: 36, firstLineIndent: -18 }, restartLevel: 0, startAt: 0 }] }]
     }));
     const heading = await nodeAt(['sections', 0, 'blocks', 0]);
-    const { shape } = await nodeAt(['sections', 0]);
     const bullet = (id: string, text: string) => ({ kind: 'insert_after', anchor: heading.id, node: { id, kind: 'paragraph', style: 'tmp:bul', inlines: [{ kind: 'run', text }] } });
 
     const write = await dispatch('write', { intent: 'bullets', formats: { 'tmp:bul': { styleName: 'List Paragraph', listFormat: { listId: 1, listLevelNumber: 0 } } }, changes: [bullet('tmp:b1', 'Completed Acord application'), bullet('tmp:b2', 'Completed TRIA form')] });
@@ -122,9 +117,7 @@ describe('writes the editor re-encodes land', () => {
       abstractLists: [{ abstractListId: 0, levels: [{ characterFormat: { fontFamily: 'Symbol' }, followCharacter: 'Tab', listLevelPattern: 'Bullet', numberFormat: '', paragraphFormat: { leftIndent: 36, firstLineIndent: -18 }, restartLevel: 0, startAt: 0 }] }]
     }));
     const heading = await nodeAt(['sections', 0, 'blocks', 0]);
-    const { shape } = await nodeAt(['sections', 0]);
     const first = await dispatch('write', { intent: 'bullet', formats: { 'tmp:bul': { styleName: 'List Paragraph', listFormat: { listId: 1, listLevelNumber: 0 } } }, changes: [{ kind: 'insert_after', anchor: heading.id, node: { id: 'tmp:b1', kind: 'paragraph', style: 'tmp:bul', inlines: [{ kind: 'run', text: 'Completed Acord application' }] } }] });
-    const { shape: sectionShape } = await nodeAt(['sections', 0]);
     const second = await dispatch('write', { intent: 'another', changes: [{ kind: 'insert_after', anchor: heading.id, node: { id: 'tmp:b2', kind: 'paragraph', style: first.mapping['tmp:bul'], inlines: [{ kind: 'run', text: 'Completed TRIA form' }] } }] });
 
     expect(second).toMatchObject({ ok: true, committed: true });

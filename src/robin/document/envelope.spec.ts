@@ -90,7 +90,7 @@ const liveColumnWrite = {
 };
 
 const trace = {
-  protocolVersion: 2,
+  protocolVersion: PROTOCOL_VERSION,
   format: FORMAT,
   turnId: '3f8a1c',
   requested: { changes: 7, kinds: { insert_after: 7 } },
@@ -636,7 +636,6 @@ describe('results validate against the result contract', () => {
           {
             id: 'n60',
             base: '9a3c',
-            shape: 'd41e',
             kind: 'table',
             rows: [],
             properties: { width: { value: 400, source: 'override' } }
@@ -653,7 +652,6 @@ describe('results validate against the result contract', () => {
           {
             id: 'n60',
             base: '9a3c',
-            shape: 'd41e',
             kind: 'table',
             properties: { width: { value: 1, source: 'guess' } }
           }
@@ -678,8 +676,7 @@ describe('results validate against the result contract', () => {
           }
         ],
         truncated: false,
-        total: 1,
-        shape: '3a91c0de52f7b864'
+        total: 1
       })
     ).toEqual({ ok: true });
   });
@@ -779,12 +776,12 @@ describe('results validate against the result contract', () => {
             {
               id: 'n204',
               base: '7c',
-              live: { id: 'n204', base: 'e1', shape: '90', kind: 'paragraph' }
+              live: { id: 'n204', base: 'e1', kind: 'paragraph' }
             },
             {
               id: 'n61',
-              shape: '3b',
-              live: { id: 'n61', base: '77', shape: 'c8', kind: 'row' }
+              base: '3b',
+              live: { id: 'n61', base: '77', kind: 'row' }
             }
           ],
           bulk: [
