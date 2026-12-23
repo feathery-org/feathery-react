@@ -5,16 +5,32 @@ import {
   isStepperStepReachable,
   isStepperStepVisible
 } from '../../../../utils/stepper';
+import { hex } from './color';
 
-const CIRCLE_SIZE = 28;
+const DEFAULT_CIRCLE_SIZE = 28;
 const VERTICAL_CONNECTOR_GAP = 4;
-const PENDING_SPINNER_SIZE = 14;
+const DEFAULT_INACTIVE_COLOR = '#e9ecef';
+const DEFAULT_INACTIVE_TEXT_COLOR = '#888';
 
 type StepConfig = {
   label: string;
   step_key: string;
   visibility_field_key?: string;
   visibility_condition?: '' | 'show' | 'hide';
+  also_active_step_keys?: string[];
+};
+
+// Steps an entry stays current on besides its own
+const coveredStepKeys = (config: StepConfig) =>
+  config.also_active_step_keys ?? [];
+
+// Builder style overrides for the stepper; colors are hex without '#'
+export type StepperStyle = {
+  circleSize?: number;
+  inactiveColor?: string;
+  inactiveTextColor?: string;
+  activeLabelColor?: string;
+  activeLabelWeight?: number;
 };
 
 function StepperBar({
@@ -27,7 +43,8 @@ function StepperBar({
   allowAllNavigation = false,
   resetCompletionOnBack = false,
   vertical = false,
-  style
+  style,
+  stepperStyle = {}
 }: {
   styles: any;
   stepConfigs: StepConfig[];
@@ -41,18 +58,32 @@ function StepperBar({
   resetCompletionOnBack?: boolean;
   vertical?: boolean;
   style?: React.CSSProperties;
+  stepperStyle?: StepperStyle;
 }) {
+  const CIRCLE_SIZE = stepperStyle.circleSize || DEFAULT_CIRCLE_SIZE;
+  // The checkmark and spinner scale with the circle (14px at the default 28)
+  const ICON_SIZE = Math.round(CIRCLE_SIZE / 2);
+  const inactiveColor =
+    hex(stepperStyle.inactiveColor) ?? DEFAULT_INACTIVE_COLOR;
+  const inactiveTextColor =
+    hex(stepperStyle.inactiveTextColor) ?? DEFAULT_INACTIVE_TEXT_COLOR;
   const barStyles = styles.getTarget('bar');
   const labelStyles = styles.getTarget('barContainer');
   const showLabels = textPlacement !== 'none';
   const visibleStepConfigs = stepConfigs.filter(isStepperStepVisible);
   const steps = visibleStepConfigs.map((s) => s.label);
-  const activeStep = stepKey
-    ? Math.max(
-        0,
-        visibleStepConfigs.findIndex((s) => s.step_key === stepKey)
-      )
-    : 0;
+  // An entry for the step itself wins over one that only covers it
+  const findActiveStep = () => {
+    if (!stepKey) return 0;
+    const own = visibleStepConfigs.findIndex((s) => s.step_key === stepKey);
+    if (own >= 0) return own;
+    // An entry can span several steps, e.g. every page of a section
+    return Math.max(
+      0,
+      visibleStepConfigs.findIndex((s) => coveredStepKeys(s).includes(stepKey))
+    );
+  };
+  const activeStep = findActiveStep();
 
   const completedStepKeys = getCompletedStepKeys();
 
@@ -60,7 +91,7 @@ function StepperBar({
   // leading up to the active step, regardless of which steps were
   // completed vs skipped by navigation.
   const connectorStyle = (segmentIndex: number) =>
-    segmentIndex < activeStep ? barStyles : { backgroundColor: '#e9ecef' };
+    segmentIndex < activeStep ? barStyles : { backgroundColor: inactiveColor };
 
   // Halo around the active step's circle so it reads as the current step even
   // though it shares the filled bar color with completed steps.
@@ -73,16 +104,26 @@ function StepperBar({
         boxShadow: `0 0 0 2px #fff, 0 0 0 4px ${activeRingColor}`
       };
     if (isCompleted) return { ...barStyles, color: '#fff' };
-    return { backgroundColor: '#e9ecef', color: '#888' };
+    return { backgroundColor: inactiveColor, color: inactiveTextColor };
   };
+
+  // The current step's label color and weight overrides
+  const activeLabelCss = (isActive: boolean) => ({
+    ...(isActive && stepperStyle.activeLabelColor
+      ? { color: hex(stepperStyle.activeLabelColor) }
+      : {}),
+    ...(isActive && stepperStyle.activeLabelWeight
+      ? { fontWeight: stepperStyle.activeLabelWeight }
+      : {})
+  });
 
   const pendingSpinner = (
     <div
       aria-label='Loading'
       role='status'
       css={{
-        width: `${PENDING_SPINNER_SIZE}px`,
-        height: `${PENDING_SPINNER_SIZE}px`,
+        width: `${ICON_SIZE}px`,
+        height: `${ICON_SIZE}px`,
         borderRadius: '50%',
         border: '2px solid currentColor',
         borderTopColor: 'transparent',
@@ -104,8 +145,8 @@ function StepperBar({
       pendingSpinner
     ) : isCompleted ? (
       <svg
-        width='14'
-        height='14'
+        width={ICON_SIZE}
+        height={ICON_SIZE}
         viewBox='0 0 24 24'
         fill='none'
         stroke='currentColor'
@@ -150,7 +191,7 @@ function StepperBar({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          fontSize: '13px',
+          fontSize: `${Math.round(CIRCLE_SIZE * 0.46)}px`,
           fontWeight: 600,
           flexShrink: 0,
           cursor: isClickable ? 'pointer' : 'default',
@@ -191,6 +232,7 @@ function StepperBar({
   const renderVerticalLabelItems = () =>
     steps.map((label, index) => {
       const isLast = index === steps.length - 1;
+      const isActive = index === activeStep;
       return (
         <React.Fragment key={index}>
           <div
@@ -205,7 +247,8 @@ function StepperBar({
               css={{
                 fontSize: '12px',
                 whiteSpace: 'nowrap',
-                ...labelStyles
+                ...labelStyles,
+                ...activeLabelCss(isActive)
               }}
             >
               {label}
@@ -246,9 +289,9 @@ function StepperBar({
           gridTemplateColumns: horizontalGridColumns,
           gridTemplateRows: showLabels
             ? labelsOnTop
-              ? 'auto 28px'
-              : '28px auto'
-            : '28px',
+              ? `auto ${CIRCLE_SIZE}px`
+              : `${CIRCLE_SIZE}px auto`
+            : `${CIRCLE_SIZE}px`,
           rowGap: showLabels ? '6px' : '0',
           alignItems: 'center',
           width: '100%'
@@ -273,6 +316,7 @@ function StepperBar({
                     css={{
                       fontSize: '12px',
                       ...labelStyles,
+                      ...activeLabelCss(index === activeStep),
                       minWidth: 0,
                       maxWidth: '100%',
                       whiteSpace: 'normal',
@@ -365,7 +409,14 @@ function StepperBar({
           {renderVerticalNodes()}
         </div>
         {showLabels && (
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              flex: 1,
+              minWidth: 0
+            }}
+          >
             {renderVerticalLabelItems()}
           </div>
         )}
