@@ -181,12 +181,25 @@ describe('ButtonGroupField option extensions', () => {
     const disabled = getByRole('button', { name: 'Revocable' });
     expect(disabled).toHaveAttribute('aria-disabled', 'true');
     expect(disabled).toHaveAttribute('tabindex', '-1');
-    // Styled with the field's Disabled style, like checkbox group options
-    expect(disabled).toHaveStyle({ filter: 'brightness(0.9)' });
+    // Fades by default; a Disabled background colour replaces the fade
+    expect(disabled).toHaveStyle({ opacity: '0.5' });
     fireEvent.click(disabled);
     expect(onClick).not.toHaveBeenCalled();
     fireEvent.click(getByRole('button', { name: 'Irrevocable' }));
     expect(onClick).toHaveBeenCalledWith('irrevocable');
+  });
+
+  it('uses the Disabled background instead of fading when one is set', () => {
+    const { getByRole } = renderField(
+      element(
+        { option_disabled: [true, false] },
+        {},
+        { disabled_background_color: 'F3F4F6FF' }
+      )
+    );
+    const disabled = getByRole('button', { name: 'Revocable' });
+    expect(disabled).not.toHaveStyle({ opacity: '0.5' });
+    expect(disabled).toHaveStyle({ background: '#F3F4F6FF' });
   });
 
   it('ignores Enter and Space on a disabled option', () => {

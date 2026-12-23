@@ -213,8 +213,11 @@ function ButtonGroupField({
                 boxSizing: 'border-box',
                 cursor: optionLocked ? 'not-allowed' : 'pointer',
                 ...responsiveStyles.getTarget('field'),
+                // Fades unless the Disabled style sets a background
                 ...(optionDisabled
-                  ? responsiveStyles.getTarget('disabled')
+                  ? element.styles?.disabled_background_color
+                    ? responsiveStyles.getTarget('disabled')
+                    : { opacity: 0.5 }
                   : {}),
                 '&:hover': hoverStylesGuard(
                   optionInactive
