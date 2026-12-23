@@ -596,9 +596,10 @@ export const borderColorProps = [
   'border_left_color'
 ];
 
-// Style colors are stored as hex without the '#', except 'transparent'.
+// Style colors are stored as hex without the '#', except 'transparent'. An
+// already '#'-prefixed value passes through, as applyBorders treats it.
 export const cssColor = (color: string) =>
-  color === 'transparent' ? color : `#${color}`;
+  color === 'transparent' || color.startsWith('#') ? color : `#${color}`;
 
 /**
  * Handles the translation of server-side properties into responsive CSS
@@ -885,6 +886,33 @@ export default class ResponsiveStyles {
       (a, b, c, d) => ({
         boxShadow: `${a ?? 0}px ${b ?? 0}px ${c ?? 0}px #${d ?? '000000'}`
       })
+    );
+  }
+
+  /**
+   * Box shadow from prefixed properties (e.g. selected_shadow_color). Unlike
+   * applyBoxShadow, nothing is applied unless a shadow color is set, and an
+   * optional spread radius allows focus-ring style outlines.
+   */
+  applyPrefixedBoxShadow(target: string, prefix: string) {
+    this.apply(
+      target,
+      [
+        `${prefix}shadow_x_offset`,
+        `${prefix}shadow_y_offset`,
+        `${prefix}shadow_blur_radius`,
+        `${prefix}shadow_spread_radius`,
+        `${prefix}shadow_color`
+      ],
+      (x: any, y: any, blur: any, spread: any, color: any) => {
+        if (!color) return {};
+        const spreadPx = spread ? ` ${spread}px` : '';
+        return {
+          boxShadow: `${x ?? 0}px ${y ?? 0}px ${
+            blur ?? 0
+          }px${spreadPx} ${cssColor(color)}`
+        };
+      }
     );
   }
 
@@ -2279,6 +2307,36 @@ export function nativeIconGapStyles(flexDirection?: string) {
   return {
     [NATIVE_ICON_GAP_SIDE[flexDirection ?? ''] ?? 'marginRight']:
       NATIVE_ICON_GAP
+  };
+}
+
+const OPTION_DETAIL_GAP_SIDE: Record<string, string> = {
+  'row-reverse': 'marginInlineStart',
+  column: 'marginBottom',
+  'column-reverse': 'marginTop'
+};
+
+// A button group option's indicator and avatar come before its icon and text,
+// so their gap faces the side the flex direction (icon position) puts those
+// on. Every margin is set so a mobile direction fully replaces the desktop one.
+// With align, the indicator centres beside the text in a row, or lines up with
+// a card's first text line (top), and follows text_align when stacked.
+export function optionDetailLayoutStyles(
+  gap: string,
+  align?: 'center' | 'top'
+) {
+  return (flexDirection?: string) => {
+    const vertical = isDirectionColumn(flexDirection);
+    return {
+      marginTop: align === 'top' && !vertical ? '0.15em' : 0,
+      marginBottom: 0,
+      marginInlineStart: 0,
+      marginInlineEnd: 0,
+      ...(align && {
+        alignSelf: vertical ? 'auto' : align === 'top' ? 'flex-start' : 'center'
+      }),
+      [OPTION_DETAIL_GAP_SIDE[flexDirection ?? ''] ?? 'marginInlineEnd']: gap
+    };
   };
 }
 
