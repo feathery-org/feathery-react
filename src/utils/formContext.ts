@@ -1,3 +1,4 @@
+import { validate as validateUuid } from 'uuid';
 import type { GenerateDocumentRef } from './featheryClient/integrationClient';
 import {
   cloneCopyValues,
@@ -475,7 +476,8 @@ export const getFormContext = (formUuid: string) => {
       zipName,
       saveDocumentFieldKey,
       redirect,
-      hubAssociation
+      hubAssociation,
+      generationId
     }: {
       // A plain template UUID string, a file upload field itself (e.g.
       // `FileUpload1`), or a source object such as the Quik item
@@ -605,6 +607,10 @@ export const getFormContext = (formUuid: string) => {
       redirect?: boolean | string;
       // The data hub entry the generated files are filed in.
       hubAssociation?: HubAssociation;
+      // A UUID that scopes this generation: calls with different ids for the
+      // same submission run side by side instead of waiting on each other, and
+      // each call gets back only its own result.
+      generationId?: string;
     }) => {
       if (ccRecipients !== undefined && signMethod !== 'docusign') {
         return Promise.reject(
@@ -782,6 +788,11 @@ export const getFormContext = (formUuid: string) => {
         }
         envelopeAction = 'sign';
       }
+      if (generationId !== undefined && !validateUuid(generationId)) {
+        return Promise.reject(
+          new Error('generateDocuments: generationId must be a UUID')
+        );
+      }
       // A field passed as-is is named by key, resolved to its id below.
       let documentIds: GenerateDocumentRef[] = documentSources.map((doc) =>
         doc instanceof Field ? { kind: 'file_upload', field_key: doc.id } : doc
@@ -848,9 +859,18 @@ export const getFormContext = (formUuid: string) => {
       }
       // A packet call with no signing inputs means fill, not the flow's
       // default sign; undefined below becomes 'sign' in generateEnvelopes.
+      // generationId alone moves a call off the simple client path, which only
+      // ever fills, so that call has to stay a fill (or download) here.
       const resolvedEnvelopeAction =
         envelopeAction ??
-        (!signMethod && !signers?.length && !toolbarActions?.length && !redirect
+        (generationId && !usesRichOptions
+          ? download
+            ? 'download'
+            : 'fill'
+          : !signMethod &&
+            !signers?.length &&
+            !toolbarActions?.length &&
+            !redirect
           ? download
             ? 'download'
             : mergeGroups?.length
@@ -918,7 +938,7 @@ export const getFormContext = (formUuid: string) => {
       // Documents action uses, so route through the <Form />-registered flow
       // when any are requested. Otherwise keep the simple, backward-compatible
       // client path (template fill / merge / download).
-      if (formState.generateEnvelopeFlow && usesRichOptions) {
+      if (formState.generateEnvelopeFlow && (usesRichOptions || generationId)) {
         return flushFields().then(() =>
           formState.generateEnvelopeFlow!({
             type: 'open_fuser_envelopes',
@@ -983,6 +1003,7 @@ export const getFormContext = (formUuid: string) => {
             save_document_field_key: saveDocumentFieldKey,
             redirect,
             hub_association: hubAssociation,
+            ...(generationId ? { generation_id: generationId } : {}),
             run_async: true
           })
         );
@@ -1012,6 +1033,13 @@ export const getFormContext = (formUuid: string) => {
         return Promise.reject(
           new Error(
             'generateDocuments: mergeGroups require a mounted <Form />.'
+          )
+        );
+      }
+      if (generationId) {
+        return Promise.reject(
+          new Error(
+            'generateDocuments: generationId requires a mounted <Form />.'
           )
         );
       }

@@ -92,6 +92,114 @@ describe('feathery.generateDocuments logic-rule method routing', () => {
     }
   );
 
+  describe('generationId', () => {
+    const generationId = '6f1c3a52-9b7e-4d2a-8c11-0e5f4b3a2d19';
+
+    it('rejects an id that is not a UUID before saving', async () => {
+      await expect(
+        getFormContext(uuid).generateDocuments({
+          documentIds: ['tpl-1'],
+          generationId: 'household-209'
+        })
+      ).rejects.toThrow('generationId must be a UUID');
+      expect(client.flushCustomFields).not.toHaveBeenCalled();
+      expect(flow).not.toHaveBeenCalled();
+    });
+
+    it('forwards the id and keeps a plain call a fill', async () => {
+      await getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        generationId
+      });
+      expect(flow.mock.calls[0][0]).toMatchObject({
+        generation_id: generationId,
+        envelope_action: 'fill'
+      });
+    });
+
+    it('still signs when the call asks to', async () => {
+      await getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        generationId,
+        signMethod: 'docusign'
+      });
+      expect(flow.mock.calls[0][0].envelope_action).toBeUndefined();
+      await getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        generationId,
+        envelopeAction: 'sign'
+      });
+      expect(flow.mock.calls[1][0].envelope_action).toBe('sign');
+    });
+
+    // Without an id these take the simple client path, which always fills.
+    it.each([
+      ['plain template', {}, 'fill'],
+      ['merge', { merge: true }, 'fill'],
+      ['redirect', { redirect: true }, 'fill'],
+      ['download', { download: true }, 'download'],
+      ['download + redirect', { download: true, redirect: true }, 'download']
+    ])('keeps a simple %s call filling', async (_name, options, action) => {
+      const call = { documentIds: ['tpl-1'], ...options };
+      await getFormContext(uuid).generateDocuments(call);
+      expect(client.generateDocuments).toHaveBeenCalledTimes(1);
+      expect(flow).not.toHaveBeenCalled();
+
+      await getFormContext(uuid).generateDocuments({ ...call, generationId });
+      expect(client.generateDocuments).toHaveBeenCalledTimes(1);
+      expect(flow.mock.calls[0][0]).toMatchObject({
+        generation_id: generationId,
+        envelope_action: action
+      });
+    });
+
+    // An undefined envelope_action is the flow's default: sign.
+    it.each<[string, any, string | undefined]>([
+      [
+        'Quik with form-supplied signers',
+        { documentIds: [{ kind: 'quik' }] },
+        undefined
+      ],
+      [
+        'Quik download',
+        { documentIds: [{ kind: 'quik' }], download: true },
+        'download'
+      ],
+      [
+        'explicit signers',
+        { signers: [{ documentId: 'tpl-1', email: 'a@x.com' }] },
+        undefined
+      ],
+      ['repeatable', { repeatable: true }, undefined],
+      ['DocuSign', { signMethod: 'docusign' }, undefined],
+      ['packet', { mergeGroups: [['tpl-1']] }, 'fill'],
+      ['explicit fill', { envelopeAction: 'fill' }, 'fill']
+    ])(
+      'does not change the action of a %s call',
+      async (_name, options, action) => {
+        const call = { documentIds: ['tpl-1'], ...options };
+        await getFormContext(uuid).generateDocuments(call);
+        await getFormContext(uuid).generateDocuments({ ...call, generationId });
+        const [without, withId] = flow.mock.calls.map(([sent]) => sent);
+        expect(without.envelope_action).toBe(action);
+        expect(without).not.toHaveProperty('generation_id');
+        expect(withId).toEqual({ ...without, generation_id: generationId });
+      }
+    );
+
+    it('rejects a headless call instead of dropping the id', async () => {
+      const headlessUuid = 'formContext-headless-generationId';
+      setFormInternalState(headlessUuid, { fields: {}, client } as any);
+      await expect(
+        getFormContext(headlessUuid).generateDocuments({
+          documentIds: ['tpl-1'],
+          generationId
+        })
+      ).rejects.toThrow('generationId requires a mounted <Form />');
+      expect(client.generateDocuments).not.toHaveBeenCalled();
+    });
+  });
+
   it('forwards named mergeGroups intact next to plain ones', async () => {
     const named = { name: 'Packet A', documents: ['tpl-1', 'tpl-2'] };
     await getFormContext(uuid).generateDocuments({

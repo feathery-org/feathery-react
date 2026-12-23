@@ -758,6 +758,69 @@ describe('IntegrationClient', () => {
       expect(result).toEqual({ files: ['merged.pdf'] });
     });
 
+    it('sends a caller generation id and accepts only its own result', async () => {
+      // A caller-chosen id lets several generations for one submission run
+      // side by side, so the plain action must take the direct call too.
+      const integrationClient = new IntegrationClient('test_form_key');
+      const generationId = '6f1c3a52-9b7e-4d2a-8c11-0e5f4b3a2d19';
+      const action = {
+        documents: ['doc1'],
+        run_async: false,
+        envelope_action: 'fill',
+        generation_id: generationId
+      };
+
+      global.fetch.mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockResolvedValue({
+          files: ['doc1.pdf'],
+          generation_id: generationId
+        })
+      });
+      const result = await integrationClient.generateEnvelopes(action);
+      expect(requestUrl()).toBe(`${API_URL}document/form/generate/`);
+      expect(requestBody()).toEqual(
+        expect.objectContaining({ generation_id: generationId })
+      );
+      expect(result).toEqual({
+        files: ['doc1.pdf'],
+        generation_id: generationId
+      });
+
+      // Another generation's result is refused rather than used.
+      global.fetch.mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockResolvedValue({
+          files: ['other.pdf'],
+          generation_id: '0b9d2e41-7c6a-4f3b-9e28-1a5c7d4e6f80'
+        })
+      });
+      const mismatch = await integrationClient.generateEnvelopes(action);
+      expect(mismatch.status).toBe('error');
+
+      // An older worker that doesn't echo the id still answered this call.
+      global.fetch.mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockResolvedValue({ files: ['doc1.pdf'] })
+      });
+      const unechoed = await integrationClient.generateEnvelopes(action);
+      expect(unechoed).toEqual({ files: ['doc1.pdf'] });
+
+      // The backend echoes ids lowercase; an uppercase id still matches.
+      global.fetch.mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockResolvedValue({
+          files: ['doc1.pdf'],
+          generation_id: generationId
+        })
+      });
+      const upper = await integrationClient.generateEnvelopes({
+        ...action,
+        generation_id: generationId.toUpperCase()
+      });
+      expect(upper.status).not.toBe('error');
+    });
+
     it('does not treat a plain action as an editor action (regression)', async () => {
       const formKey = 'test_form_key';
       const integrationClient = new IntegrationClient(formKey);
@@ -1921,6 +1984,52 @@ describe('IntegrationClient', () => {
       expect(sentIds[2]).toBe(sentIds[0]);
       expect(poll.mock.calls[0][0]).toContain(`&generation_id=${sentIds[0]}`);
       expect(poll.mock.calls[1][0]).toContain(`&generation_id=${sentIds[1]}`);
+      poll.mockRestore();
+    });
+
+    it.each([
+      ['a caller id', ['tpl-1'], true],
+      [
+        'a caller id over inline values',
+        [{ kind: 'template', document_id: 'tpl-1', values: [{ name: 'A' }] }],
+        true
+      ],
+      [
+        'the derived id for inline values',
+        [{ kind: 'template', document_id: 'tpl-1', values: [{ name: 'A' }] }],
+        false
+      ],
+      [
+        'no id without either',
+        [{ kind: 'template', document_id: 'tpl-1' }],
+        false
+      ]
+    ])('sends and polls with %s', async (_name, documents, hasCallerId) => {
+      const client = new IntegrationClient('test_form_key');
+      const callerId = '6f1c3a52-9b7e-4d2a-8c11-0e5f4b3a2d19';
+      global.fetch.mockResolvedValue({ ok: true, json: async () => ({}) });
+      const poll = jest
+        .spyOn(client, 'pollUntilComplete')
+        .mockImplementation(async (pollUrl) => {
+          const id = new URL(pollUrl).searchParams.get('generation_id');
+          return { files: ['out.pdf'], ...(id ? { generation_id: id } : {}) };
+        });
+
+      const result = await client.generateEnvelopes({
+        documents,
+        envelope_action: 'fill',
+        ...(hasCallerId ? { generation_id: callerId } : {})
+      });
+
+      expect(result.files).toEqual(['out.pdf']);
+      const sentId = requestBody().generation_id;
+      const polledId = new URL(poll.mock.calls[0][0]).searchParams.get(
+        'generation_id'
+      );
+      expect(polledId ?? undefined).toBe(sentId);
+      if (hasCallerId) expect(sentId).toBe(callerId);
+      else if (documents[0].values) expect(sentId).toMatch(/^[0-9a-f-]{36}$/);
+      else expect(sentId).toBeUndefined();
       poll.mockRestore();
     });
 
