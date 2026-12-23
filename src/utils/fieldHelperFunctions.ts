@@ -1,6 +1,6 @@
 import type { IconEmbedData } from '../elements/components/icons/iconGlyph';
 import { findCountryByID } from '../elements/components/data/countries';
-import { formatDateString } from '../elements/fields/DateSelectorField/utils';
+import { formatDateString } from './formatDateString';
 import { LINK_TOKEN_PARAM } from './accessLink';
 import { featheryWindow } from './browser';
 import Field from './entities/Field';

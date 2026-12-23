@@ -22,6 +22,7 @@ import {
 } from './envelope';
 import { WriteJournal, journalKey } from './loop';
 import { DocumentSession } from './session';
+import { registerLiveDocumentAccessor } from '../../utils/robinBridge';
 
 /** A mounted document's session, created when first used. */
 export interface MountedSession {
@@ -349,3 +350,5 @@ export function registerHistoryRoute(
 export function historyRouteFor(editor: unknown): HistoryRoute | undefined {
   return editor && typeof editor === 'object' ? routes.get(editor) : undefined;
 }
+
+registerLiveDocumentAccessor(liveDocumentAccessor);

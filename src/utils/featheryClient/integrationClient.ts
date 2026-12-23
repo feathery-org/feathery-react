@@ -1,8 +1,8 @@
 import { v5 as uuidv5 } from 'uuid';
 import { fieldValues, initFormsPromise, initInfo, initState } from '../init';
 import { encodeGetParams } from '../primitives';
-import { API_URL, STATIC_URL } from '.';
-import { OfflineRequestHandler } from '../offlineRequestHandler';
+import { API_URL, STATIC_URL } from './urls';
+import BaseClient from './baseClient';
 import {
   AlloyEntities,
   CreateEgnyteFolderParams,
@@ -17,16 +17,12 @@ import {
 } from '../internalState';
 import { featheryWindow } from '../browser';
 import { ConnectionLockedError } from '../../integrations/connectAccount/errors';
-import { isFetchNetworkError } from '../error';
 import {
   PROVIDER_LABELS,
   SALESFORCE_PROVIDER
-} from '../../integrations/connectAccount/providers';
+} from '../../integrations/connectAccount/providerMeta';
 import {
-  apiFetch,
   customRolloutAction as apiCustomRolloutAction,
-  FormAuthenticationError,
-  FormConflictError,
   generateFormDocuments as apiGenerateFormDocuments,
   generateQuikEnvelopes as apiGenerateQuikEnvelopes,
   getApiUrl,
@@ -40,22 +36,12 @@ import {
   parseAPIError,
   sendEmail as apiSendEmail
 } from '@feathery/client-utils';
-import { handleFormAuthenticationError, handleFormConflict } from './utils';
 import {
   DocumentPersistenceError,
   documentErrorMessage,
   withDocumentDeadline
 } from '../documentPersistence';
-import {
-  parseDocxVersion,
-  parseEnvelopeDocument,
-  parseVersionList
-} from '../../elements/components/DocxEditor/history/validation';
 import { isDocusignSignAction, signsViaDocusign } from '../document';
-import {
-  withActiveRequestFormKey,
-  withLinkRequestHeaders
-} from '../accessLinkRequest';
 import type { TemplateCopyValues } from '../templateCopies';
 
 export type ReviewSignerExclusion = {
@@ -256,75 +242,14 @@ export class DocusignEnvelopeError extends Error {
   }
 }
 
-export default class IntegrationClient {
-  formKey: string;
-  version?: string;
-  _noSave?: boolean;
-  ignoreNetworkErrors: any; // this should be a ref
-  draft: boolean;
-  bypassCDN: boolean;
-  submitQueue: Promise<any>;
-  eventQueue: Promise<any>;
-  offlineRequestHandler: OfflineRequestHandler;
-
+export default class IntegrationClient extends BaseClient {
   constructor(
     formKey = '',
     ignoreNetworkErrors?: any,
     draft = false,
     bypassCDN = false
   ) {
-    this.formKey = formKey;
-    this.ignoreNetworkErrors = ignoreNetworkErrors;
-    this.draft = draft;
-    this.bypassCDN = bypassCDN;
-    this.submitQueue = Promise.resolve();
-    this.eventQueue = Promise.resolve();
-    this.offlineRequestHandler = new OfflineRequestHandler(formKey, (message) =>
-      this.errorCallback(message)
-    );
-  }
-
-  // Alerts a failure the offline queue reports. The queue reports each
-  // message once per replay, so a failing replay cannot stack dialogs.
-  errorCallback(message: string) {
-    featheryWindow().alert(message);
-  }
-
-  _fetch(
-    url: any,
-    options?: any,
-    parseResponse = true,
-    propagateNetworkErrors = false,
-    suppressAuthError = false
-  ) {
-    const { sdkKey } = initInfo();
-    // Stop making requests if authentication error has occurred
-    if (initState.authenticationError) {
-      return Promise.resolve(undefined);
-    }
-    const requestOptions = withLinkRequestHeaders(url, options, this.formKey);
-    return withActiveRequestFormKey(this.formKey, () =>
-      apiFetch(sdkKey, url, requestOptions, parseResponse)
-    ).catch((e) => {
-      if (e instanceof FormConflictError) {
-        handleFormConflict();
-        return;
-      }
-
-      if (e instanceof FormAuthenticationError) {
-        if (!suppressAuthError) {
-          handleFormAuthenticationError(e.message);
-        }
-        return;
-      }
-
-      // Ignore TypeErrors if form has redirected because `fetch` in
-      // Safari will error after redirect
-      const ignore =
-        this.ignoreNetworkErrors?.current || isFetchNetworkError(e);
-      if (ignore && !propagateNetworkErrors && e instanceof TypeError) return;
-      throw e;
-    });
+    super(formKey, ignoreNetworkErrors, draft, bypassCDN);
   }
 
   async fetchPlaidLinkToken(kwargs: Record<string, any>) {
@@ -1092,7 +1017,12 @@ export default class IntegrationClient {
       // requests whose body exceeds 64kb — exported .docx files routinely do.
       keepalive: false
     };
-    return this.documentRequest(url, options).then(parseEnvelopeDocument);
+    return this.documentRequest(url, options).then(async (val) => {
+      const { parseEnvelopeDocument } = await import(
+        '../../elements/components/DocxEditor/history/validation'
+      );
+      return parseEnvelopeDocument(val);
+    });
   }
 
   // List an envelope's version-history rows, newest first (readable on signed
@@ -1104,7 +1034,11 @@ export default class IntegrationClient {
       form_key: this.formKey
     });
     const url = `${API_URL}document/envelope/${envelopeId}/versions/?${params}`;
-    return parseVersionList(await this.documentRequest(url));
+    const raw = await this.documentRequest(url);
+    const { parseVersionList } = await import(
+      '../../elements/components/DocxEditor/history/validation'
+    );
+    return parseVersionList(raw);
   }
 
   async getEnvelopeVersion(envelopeId: string, versionId: string) {
@@ -1112,11 +1046,13 @@ export default class IntegrationClient {
       fuser_key: initInfo().userId,
       form_key: this.formKey
     });
-    return parseDocxVersion(
-      await this.documentRequest(
-        `${API_URL}document/envelope/${envelopeId}/versions/${versionId}/?${params}`
-      )
+    const raw = await this.documentRequest(
+      `${API_URL}document/envelope/${envelopeId}/versions/${versionId}/?${params}`
     );
+    const { parseDocxVersion } = await import(
+      '../../elements/components/DocxEditor/history/validation'
+    );
+    return parseDocxVersion(raw);
   }
 
   // Close a session, uploading the final SFDT (gzipped) and its anchored change
@@ -1145,9 +1081,13 @@ export default class IntegrationClient {
     formData.append('authors', JSON.stringify(payload.authors));
     const url = `${API_URL}document/envelope/${envelopeId}/versions/${sessionId}/close/`;
     const options = { method: 'POST', body: formData, keepalive: false };
-    return this.documentRequest(url, options).then((value) =>
-      value === null ? null : parseDocxVersion(value)
-    );
+    return this.documentRequest(url, options).then(async (value) => {
+      if (value === null) return null;
+      const { parseDocxVersion } = await import(
+        '../../elements/components/DocxEditor/history/validation'
+      );
+      return parseDocxVersion(value);
+    });
   }
 
   // Restore an older version: its docx becomes the live document, saved as a new
@@ -1167,7 +1107,12 @@ export default class IntegrationClient {
     if (collaboratorId) formData.append('collaborator_id', collaboratorId);
     const url = `${API_URL}document/envelope/${envelopeId}/versions/${versionId}/restore/`;
     const options = { method: 'POST', body: formData, keepalive: false };
-    return this.documentRequest(url, options).then(parseEnvelopeDocument);
+    return this.documentRequest(url, options).then(async (val) => {
+      const { parseEnvelopeDocument } = await import(
+        '../../elements/components/DocxEditor/history/validation'
+      );
+      return parseEnvelopeDocument(val);
+    });
   }
 
   // Rename (or clear the name of) a version. Returns the updated version row.
@@ -1179,7 +1124,12 @@ export default class IntegrationClient {
     formData.append('name', name);
     const url = `${API_URL}document/envelope/${envelopeId}/versions/${versionId}/`;
     const options = { method: 'PATCH', body: formData, keepalive: false };
-    return this.documentRequest(url, options).then(parseDocxVersion);
+    return this.documentRequest(url, options).then(async (val) => {
+      const { parseDocxVersion } = await import(
+        '../../elements/components/DocxEditor/history/validation'
+      );
+      return parseDocxVersion(val);
+    });
   }
 
   // Finalize an edited docx envelope for signing: the backend converts it to

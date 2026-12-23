@@ -3,22 +3,21 @@
     "sourceMap": true,
     "declaration": true,
     "outDir": "dist",
-    "declarationMap": true,
+    "declarationMap": false,
     "module": "esnext",
     "jsx": "react-jsx",
     "jsxImportSource": "@emotion/react",
-    "target": "es5",
+    "target": "es2022",
     "moduleResolution": "node",
     "allowSyntheticDefaultImports": true,
-    "lib": ["dom", "dom.iterable", "esnext"],
+    "lib": ["dom", "dom.iterable", "es2022"],
     "skipLibCheck": true,
     "esModuleInterop": true,
     "strict": true,
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "noEmit": false, // This is true in feathery-frontend, but needs to be false here
-    "downlevelIteration": true // This enables to iterate the string set (Form/utils)
+    "noEmit": false
   },
   // Test-only helpers import devDependencies and must stay out of dist.
   "exclude": [

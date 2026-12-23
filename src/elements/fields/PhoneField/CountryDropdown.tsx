@@ -3,7 +3,7 @@ import React, { forwardRef, useEffect, useMemo, useRef, useState } from 'react';
 import countryData, {
   firebaseSMSCountries
 } from '../../components/data/countries';
-import { authState } from '../../../auth/LoginForm';
+import { authState } from '../../../auth/authState';
 import * as validation from '../../../utils/validation';
 import { DROPDOWN_Z_INDEX } from '../index';
 

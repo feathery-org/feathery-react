@@ -1,4 +1,13 @@
-import IntegrationClient from './integrationClient';
+import BaseClient from './baseClient';
+import type IntegrationClient from './integrationClient';
+import {
+  API_URL,
+  CDN_URL,
+  S3_URL,
+  STATIC_URL,
+  updateLocalBackendUrl,
+  updateRegionApiUrls
+} from './urls';
 import { isAsciiTextField } from '../ascii';
 import {
   fieldValues,
@@ -35,7 +44,6 @@ import {
   setFontFallbacks
 } from '../fonts';
 import { initializeIntegrations } from '../../integrations/utils';
-import { loadLottieLight } from '../../elements/components/Lottie';
 import { downloadAllFileUrls, featheryDoc, featheryWindow } from '../browser';
 import {
   forgetLinkToken,
@@ -45,10 +53,10 @@ import {
   retainLinkToken,
   type LinkRedemption
 } from '../accessLink';
-import { authState } from '../../auth/LoginForm';
-import { loadQRScanner } from '../../elements/fields/QRScanner/qrLoader';
+import { authState } from '../../auth/authState';
 import { gatherTrustedFormFields } from '../../integrations/trustedform';
-import { RequestOptions, SUPERSEDED_WRITE } from '../offlineRequestHandler';
+import { SUPERSEDED_WRITE } from '../offlineErrors';
+import type { RequestOptions } from '../offlineQueueProxy';
 import {
   completeUpload,
   failUpload,
@@ -57,7 +65,7 @@ import {
 } from '../fileUploadProgress';
 import debounce from 'lodash.debounce';
 import type { DebouncedFunc } from 'lodash';
-import { v4 as uuidv4 } from 'uuid';
+import { generateId } from '../id';
 import { GetConfigParams, RunComputerAgentOptions } from '../internalState';
 import {
   dataHubAction as apiDataHubAction,
@@ -66,10 +74,6 @@ import {
   forwardInboxEmail,
   ForwardInboxEmailOptions,
   generateFormDocuments as apiGenerateFormDocuments,
-  getApiUrl,
-  getCdnUrl,
-  getS3Url,
-  getStaticUrl,
   HubActionOptions,
   HubAssociation,
   inviteFormCollaborator as apiInviteFormCollaborator,
@@ -78,13 +82,9 @@ import {
   parseAPIError,
   pollForCompletion,
   SanctionsScreenParams,
-  screenSanctions as apiScreenSanctions,
-  setEnvironment,
-  setLocalBackendUrl,
-  setRequestHeaderProvider,
-  URL_ENUM
+  screenSanctions as apiScreenSanctions
 } from '@feathery/client-utils';
-import { linkHeadersForUrl, resolveSecret } from '../accessLinkRequest';
+import { resolveSecret } from '../accessLinkRequest';
 import {
   FEATHERY_INTERACTION_EVENT,
   isInteractionDetected,
@@ -93,50 +93,18 @@ import {
 import { EventQueue } from '../eventQueue';
 import { getFieldsSetOnlyByLogic } from '../fieldValueSources';
 import { STEP_EVENT_LOAD, STEP_EVENT_SUBMIT } from '../stepEvents';
+import { consumePrefetchedSchemaFetch } from '../../bootstrap/prefetch';
+
+export {
+  API_URL,
+  CDN_URL,
+  STATIC_URL,
+  S3_URL,
+  updateRegionApiUrls,
+  updateLocalBackendUrl
+};
 
 declare const __PACKAGE_VERSION__: string;
-
-setEnvironment('production');
-try {
-  setEnvironment((process.env.BACKEND_ENV || 'production') as URL_ENUM);
-} catch (e) {} // process.env won't exist in production build
-
-// client-utils builds the requests behind its own API helpers, so the SDK hands
-// it the credentials it holds and client-utils cannot see: the access link a
-// form was opened with, and the collaborator a session is acting as. Registered
-// beside the environment because this module is the first thing the SDK loads,
-// and the provider has to be in place before the first request goes out.
-setRequestHeaderProvider(linkHeadersForUrl);
-
-export let API_URL = getApiUrl();
-export let CDN_URL = getCdnUrl();
-export let STATIC_URL = getStaticUrl();
-export let S3_URL = getS3Url();
-
-const refreshApiUrls = () => {
-  API_URL = getApiUrl();
-  CDN_URL = getCdnUrl();
-  STATIC_URL = getStaticUrl();
-  S3_URL = getS3Url();
-};
-
-export const updateRegionApiUrls = (region: string) => {
-  const environmentMap: Record<string, URL_ENUM> = {
-    au: 'productionAU',
-    ca: 'productionCA',
-    eu: 'productionEU',
-    jp: 'productionJP'
-  };
-  if (!environmentMap[region]) return;
-
-  setEnvironment(environmentMap[region]);
-  refreshApiUrls();
-};
-
-export const updateLocalBackendUrl = (url?: string | null) => {
-  setLocalBackendUrl(url);
-  refreshApiUrls();
-};
 
 // An event held until the user interacts, with the submit queue it follows
 interface HeldEvent {
@@ -192,7 +160,68 @@ const trackStepAnswers = (answers: Promise<unknown>) => {
   stepAnswersInFlight = settled;
 };
 
-export default class FeatheryClient extends IntegrationClient {
+let cachedIntegrationClientClass: typeof IntegrationClient | null = null;
+
+type IntegrationOnlyMethods = Omit<IntegrationClient, keyof BaseClient>;
+
+// eslint-disable-next-line @typescript-eslint/no-empty-interface
+interface FeatheryClient extends IntegrationOnlyMethods {}
+
+class FeatheryClient extends BaseClient {
+  private _integrationClientInstance: IntegrationClient | null = null;
+  private _integrationClientPromise: Promise<IntegrationClient> | null = null;
+
+  private _syncIntegrationClient(inst: IntegrationClient): IntegrationClient {
+    inst.formKey = this.formKey;
+    inst.version = this.version;
+    inst._noSave = this._noSave;
+    inst.draft = this.draft;
+    inst.bypassCDN = this.bypassCDN;
+    inst.ignoreNetworkErrors = this.ignoreNetworkErrors;
+    inst.offlineRequestHandler = this.offlineRequestHandler;
+    inst._fetch = this._fetch.bind(this);
+    return inst;
+  }
+
+  private _getIntegrationClientSync(): IntegrationClient | null {
+    if (this._integrationClientInstance) {
+      return this._syncIntegrationClient(this._integrationClientInstance);
+    }
+    if (cachedIntegrationClientClass) {
+      const IC = cachedIntegrationClientClass;
+      this._integrationClientInstance = new IC(
+        this.formKey,
+        this.ignoreNetworkErrors,
+        this.draft,
+        this.bypassCDN
+      );
+      return this._syncIntegrationClient(this._integrationClientInstance);
+    }
+    return null;
+  }
+
+  private async _getIntegrationClient(): Promise<IntegrationClient> {
+    const syncInst = this._getIntegrationClientSync();
+    if (syncInst) return syncInst;
+    if (!this._integrationClientPromise) {
+      this._integrationClientPromise = import('./integrationClient').then(
+        ({ default: IC }) => {
+          cachedIntegrationClientClass = IC;
+          const inst = new IC(
+            this.formKey,
+            this.ignoreNetworkErrors,
+            this.draft,
+            this.bypassCDN
+          );
+          this._integrationClientInstance = inst;
+          return inst;
+        }
+      );
+    }
+    const inst = await this._integrationClientPromise;
+    return this._syncIntegrationClient(inst);
+  }
+
   private submissionResults = new WeakMap<
     Promise<unknown>,
     Promise<PromiseSettledResult<unknown>[]>
@@ -553,7 +582,7 @@ export default class FeatheryClient extends IntegrationClient {
         .resetRetryAttemptsByUrl(url, {
           fieldKey: servar.key
         })
-        .catch((error) =>
+        .catch((error: any) =>
           console.warn('Error resetting upload retries', error)
         );
 
@@ -689,7 +718,10 @@ export default class FeatheryClient extends IntegrationClient {
         if (needLottie) return true; // Already loaded
         const { loading_icon: li, loading_icon_type: lit } = button.properties;
         needLottie = li && lit === 'application/json';
-        if (needLottie) loadLottieLight();
+        if (needLottie)
+          import('../../elements/components/Lottie').then(
+            ({ loadLottieLight }) => loadLottieLight()
+          );
       });
       step.servar_fields.some((field: any) => {
         const fieldType = field.servar.type;
@@ -699,7 +731,10 @@ export default class FeatheryClient extends IntegrationClient {
         }
         if (!needQRScanner) {
           needQRScanner = fieldType === 'qr_scanner';
-          if (needQRScanner) loadQRScanner();
+          if (needQRScanner)
+            import('../../elements/fields/QRScanner/qrLoader').then(
+              ({ loadQRScanner }) => loadQRScanner()
+            );
         }
       });
       step.images.forEach((image: any) => {
@@ -742,26 +777,33 @@ export default class FeatheryClient extends IntegrationClient {
       options.headers['Accept-Language'] = language;
     }
 
-    return this._fetch(url, options, true, false, suppressAuthError).then(
-      async (response) => {
-        if (!response) return {};
+    const prefetched = consumePrefetchedSchemaFetch(url);
+    const requestPromise = prefetched
+      ? prefetched.then((response) =>
+          response !== undefined
+            ? response
+            : this._fetch(url, options, true, false, suppressAuthError)
+        )
+      : this._fetch(url, options, true, false, suppressAuthError);
 
-        let res = await response.json();
-        if (res.data) {
-          res = getABVariant(res);
-          this._loadFormPackages(res);
-        }
-        initState.defaultErrors = res.default_errors;
-        initState.isTestEnv = !res.production;
-        // Cache the loaded schema so in-form consumers can scan it — e.g. the
-        // document-editor container resolves its document from the Generate
-        // Documents button action that targets it. Otherwise formSchemas is only
-        // populated via init({ preloadForms }), which hosted forms don't use.
-        if (res.steps) initState.formSchemas[this.formKey] = res;
-        registerTextVariableFields(res);
-        return res;
+    return requestPromise.then(async (response) => {
+      if (!response) return {};
+
+      let res = await response.json();
+      if (res.data) {
+        res = getABVariant(res);
+        this._loadFormPackages(res);
       }
-    );
+      initState.defaultErrors = res.default_errors;
+      initState.isTestEnv = !res.production;
+      // Cache the loaded schema so in-form consumers can scan it — e.g. the
+      // document-editor container resolves its document from the Generate
+      // Documents button action that targets it. Otherwise formSchemas is only
+      // populated via init({ preloadForms }), which hosted forms don't use.
+      if (res.steps) initState.formSchemas[this.formKey] = res;
+      registerTextVariableFields(res);
+      return res;
+    });
   }
 
   async fetchForm(initVals: any, language?: string) {
@@ -1095,7 +1137,7 @@ export default class FeatheryClient extends IntegrationClient {
       return;
     }
 
-    const uniqueId = uuidv4();
+    const uniqueId = generateId();
     let markSent: () => void = () => {};
     const sending = new Promise<void>((resolve) => (markSent = resolve));
     const req = (async () => {
@@ -1350,7 +1392,7 @@ export default class FeatheryClient extends IntegrationClient {
       // from earlier steps, including a confirmation step with no fields.
       await this.offlineRequestHandler
         .resetAnswerWriteRetries()
-        .catch((error) =>
+        .catch((error: any) =>
           console.warn('Error resetting saved answer retries', error)
         );
       // With autosave, a field save already on its way lands before the step's
@@ -1511,7 +1553,7 @@ export default class FeatheryClient extends IntegrationClient {
       ...eventData,
       ...(userId ? { fuser_key: userId } : {}),
       __feathery_sdk_version: __PACKAGE_VERSION__,
-      event_id: uuidv4()
+      event_id: generateId()
     };
     if (collaboratorId) data.collaborator_user = collaboratorId;
     if (this.formFill) data.robin_fill = true;
@@ -1837,7 +1879,9 @@ export default class FeatheryClient extends IntegrationClient {
   }) {
     const { userId, sdkKey } = initInfo();
     const payload = this.draft
-      ? await this.generateEnvelopesForEditor({
+      ? await (
+          (await this._getIntegrationClient()) as any
+        ).generateEnvelopesForEditor({
           documentIds,
           signers: [],
           repeatable,
@@ -1948,3 +1992,83 @@ export default class FeatheryClient extends IntegrationClient {
     return { hubs: [] };
   }
 }
+
+const LAZY_INTEGRATION_METHODS: (keyof IntegrationOnlyMethods)[] = [
+  'fetchPlaidLinkToken',
+  'fetchPlaidVerificationStatus',
+  'submitPlaidUserData',
+  'fetchArgyleUserToken',
+  'listSalesforceDocumentSync',
+  'retrySalesforceDocumentSync',
+  'listAccountCredentials',
+  'selectAccountCredential',
+  'disconnectAccount',
+  'deleteAccountCredential',
+  'startAccountConnect',
+  'getAccountConnectStatus',
+  'completeAccountConnect',
+  'browseAccountResources',
+  'saveAccountConfig',
+  'triggerFlinksIframeAuthorization',
+  'triggerFlinksLoginId',
+  'addressSearchResults',
+  'addressDetail',
+  'verifyRecaptchaToken',
+  'setupPaymentIntent',
+  'retrievePaymentMethodData',
+  'createPayment',
+  'createCheckoutSession',
+  'sendEmailOTP',
+  'sendSMSMessage',
+  'verifyOTP',
+  'generateEnvelopes',
+  'saveEnvelopeFile',
+  'listEnvelopeVersions',
+  'getEnvelopeVersion',
+  'closeEnvelopeVersion',
+  'restoreEnvelopeVersion',
+  'renameEnvelopeVersion',
+  'finalizeEnvelope',
+  'downloadEnvelopePdf',
+  'getCurrentEnvelope',
+  'finalizeEnvelopeReview',
+  'sendDocusignEnvelope',
+  'getDocusignEnvelope',
+  'getDocusignBrands',
+  'updateDocusignEnvelope',
+  'uploadFileToEgnyte',
+  'createEgnyteFolder',
+  'listEgnyteFolder',
+  'getEgnyteFile',
+  'generateQuikEnvelopes',
+  'getQuikForms',
+  'getQuikFormRoles',
+  'getQuikAccountForms',
+  'pollPersonaResponse',
+  'telesignSilentVerification',
+  'telesignPhoneType',
+  'telesignSendOTP',
+  'telesignVerifyOTP',
+  'sendEmail',
+  'alloyJourneyApplication',
+  'createLoanProCustomerWithAuthorizedEmail',
+  'searchLoanProCustomerByAuthorizedEmail',
+  'schwabCreateContact',
+  'customRolloutAction',
+  'fetchSalesforcePicklistOptions'
+];
+
+for (const method of LAZY_INTEGRATION_METHODS) {
+  (FeatheryClient.prototype as any)[method] = function (
+    this: FeatheryClient,
+    ...args: any[]
+  ) {
+    const syncIc = (this as any)._getIntegrationClientSync();
+    if (syncIc) return (syncIc as any)[method](...args);
+    return (this as any)
+      ._getIntegrationClient()
+      .then((ic: any) => ic[method](...args));
+  };
+}
+
+export default FeatheryClient;

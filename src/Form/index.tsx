@@ -100,30 +100,21 @@ import { isEmptyArray, justInsert, justRemove, toList } from '../utils/array';
 import { InlineErrors, shiftInlineErrorRows } from '../utils/inlineErrors';
 import FeatheryClient from '../utils/featheryClient';
 import { ConnectionLockedError } from '../integrations/connectAccount/errors';
-import { useFirebaseRecaptcha } from '../integrations/firebase';
-import { openPlaidLink } from '../integrations/plaid';
 import {
-  addToCart,
-  checkForPaymentCheckoutCompletion,
-  getCart,
   getLiveOrTestProduct,
-  getSimplifiedProducts,
   isProductInPurchaseSelections,
-  purchaseCart,
-  removeFromCart,
-  setupPaymentMethod,
   usePayments
-} from '../integrations/stripe';
+} from '../integrations/stripe/lite';
 import {
   ActionData,
   filterTrackedFields,
   trackEvent
 } from '../integrations/utils';
-import DevNavBar from './components/DevNavBar';
 import FeatherySpinner from '../elements/components/Spinner';
 import CallbackQueue from '../utils/callbackQueue';
 import {
   downloadAllFileUrls,
+  featheryDoc,
   featheryWindow,
   isIOS,
   openTab,
@@ -140,7 +131,6 @@ import FormOff, {
 import LinkContinue from '../elements/components/LinkContinue';
 import { canPersistLinkSecret } from '../utils/accessLink';
 import type { LinkConfirmOutcome, LinkRedemption } from '../utils/accessLink';
-import Lottie from '../elements/components/Lottie';
 import Watermark from '../elements/components/Watermark';
 import { publishDocumentPacket } from '../elements/components/DocumentEditor/useDocumentPacket';
 import Grid from './grid';
@@ -168,9 +158,8 @@ import {
   getFormContext,
   waitForPendingStepSubmission
 } from '../utils/formContext';
-import { FormWebMCPTools, hasWebMCPRuntime } from '../utils/formTools/webmcp';
 import { getPrivateActions } from '../utils/sensitiveActions';
-import { v4 as uuidv4 } from 'uuid';
+import { generateId } from '../utils/id';
 import internalState, {
   CreateEgnyteFolderParams,
   FormToolsCallbacks,
@@ -234,47 +223,44 @@ import {
   isRunnableStepEventRule,
   REQUIRED_FLOW_ACTIONS
 } from '../utils/elementActions';
-import { openArgyleLink } from '../integrations/argyle';
-import { authState } from '../auth/LoginForm';
+import { authState } from '../auth/authState';
 import {
   getAuthIntegrationMetadata,
   isTerminalStepAuth
 } from '../auth/internal/utils';
-import Auth from '../auth/internal/AuthIntegrationInterface';
 import { CloseIcon } from '../elements/components/icons';
 import useLoader, { InitialLoader } from '../hooks/useLoader';
-import { installRecaptcha, verifyRecaptcha } from '../integrations/recaptcha';
 import { fieldAllowedFromList } from './grid/Element/utils/utils';
-import { triggerPersona } from '../integrations/persona';
 import Collaborator from '../utils/entities/Collaborator';
 import { flushFormRerender } from '../utils/entities/Field';
 import {
-  useOfflineRequestHandler,
-  verifyConnectivity
-} from '../utils/offlineRequestHandler';
+  useOfflineRequestHandlerLazy as useOfflineRequestHandler,
+  verifyConnectivityLazy as verifyConnectivity
+} from '../utils/offlineQueueProxy';
 import {
   isFetchNetworkError,
   removeCustomErrorHandler,
   setCustomErrorHandler
 } from '../utils/error';
-import { verifyAlloyId } from '../integrations/alloy';
-import { useFlinksConnect } from '../integrations/flinks';
-import ConnectAccountModal, {
-  SavedAccountCredential
-} from '../integrations/connectAccount/ConnectAccountModal';
 import {
-  CONFIG_COMPONENTS,
+  useFirebaseRecaptchaLite as useFirebaseRecaptcha,
+  useFlinksConnectLazy as useFlinksConnect
+} from './core/lazyHooks';
+import {
+  computeFormCapabilities,
+  prefetchCapabilities
+} from './core/capabilities';
+import type { SavedAccountCredential } from '../integrations/connectAccount/ConnectAccountModal';
+import {
+  ACCOUNT_CONNECT_POPUP_NAME,
   PROVIDER_LABELS,
+  PROVIDERS_WITH_CONFIG,
   SALESFORCE_PROVIDER,
   configFieldKey,
   connectionFieldKey,
-  hasEmailIdentity
-} from '../integrations/connectAccount/providers';
-import {
-  ACCOUNT_CONNECT_POPUP_NAME,
   getPopupFeatures,
-  runOAuthPopup
-} from '../integrations/connectAccount/oauthPopup';
+  hasEmailIdentity
+} from '../integrations/connectAccount/providerMeta';
 import { isNum } from '../utils/primitives';
 import {
   documentSourceUploadFields,
@@ -283,18 +269,9 @@ import {
   isDocusignSignAction,
   buildDocumentReviewTrigger
 } from '../utils/document';
-import QuikFormViewer from '../elements/components/QuikFormViewer';
-import DataMappingModal from '../elements/components/dataMapping/DataMappingModal';
-import { createSchwabContact } from '../integrations/schwab';
 import { getLoginStep } from '../auth/utils';
 import usePollFuserData from '../hooks/usePollFuserData';
-import { SharedCodeInfo } from './definitions';
-import {
-  extractExportedCodeInfoArray,
-  handleRuleError,
-  runClientSideLogic,
-  runServerSideLogic
-} from './logic';
+import type { ExtractedSharedCodeInfo, SharedCodeInfo } from './definitions';
 import { useCheckButtonAction } from './hooks/useCheckButtonAction';
 import ActionToast from './components/ActionToast';
 import FileUploadToast from './components/FileUploadToast';
@@ -315,6 +292,26 @@ import {
   printFinalizedFiles,
   PRINT_LOAD_ERROR
 } from '../utils/reviewPrint';
+
+const DevNavBar = React.lazy(() => import('./components/DevNavBar'));
+const Lottie = React.lazy(() => import('../elements/components/Lottie'));
+const QuikFormViewer = React.lazy(
+  () => import('../elements/components/QuikFormViewer')
+);
+const DataMappingModal = React.lazy(
+  () => import('../elements/components/dataMapping/DataMappingModal')
+);
+const ConnectAccountModal = React.lazy(
+  () => import('../integrations/connectAccount/ConnectAccountModal')
+);
+const FormWebMCPTools = React.lazy(() =>
+  import('../utils/formTools/webmcp').then((m) => ({
+    default: m.FormWebMCPTools
+  }))
+);
+
+const hasWebMCPRuntime = () =>
+  typeof (featheryDoc() as any)?.modelContext?.registerTool === 'function';
 
 // Long enough to batch signature strokes and files picked one after another
 const FILE_AUTOSAVE_DELAY_MS = 1000;
@@ -924,15 +921,26 @@ function Form({
   const hasRedirected = useRef<boolean>(false);
   const elementClicks = useRef<any>({}).current;
 
-  const extractedSharedCodeInfo = useMemo(() => {
-    if (sharedCodes.length < 1) {
-      return [];
-    }
+  const extractedSharedCodeRef = useRef<{
+    source: SharedCodeInfo[];
+    value: ExtractedSharedCodeInfo[];
+  }>({ source: [], value: [] });
 
-    return extractExportedCodeInfoArray(
+  const getExtractedSharedCodeInfo = useCallback(async () => {
+    if (sharedCodes.length < 1) return [];
+    if (extractedSharedCodeRef.current.source === sharedCodes) {
+      return extractedSharedCodeRef.current.value;
+    }
+    const { extractExportedCodeInfoArray } = await import('./sharedCodeParser');
+    const parsed = extractExportedCodeInfoArray(
       Object.values(sharedCodes) as SharedCodeInfo[]
     );
-  }, [sharedCodes]);
+    extractedSharedCodeRef.current = { source: sharedCodes, value: parsed };
+    if (internalState[_internalId]) {
+      (internalState[_internalId] as any).extractedSharedCodeInfo = parsed;
+    }
+    return parsed;
+  }, [sharedCodes, _internalId]);
 
   // All mount and unmount logic should live here
   useEffect(() => {
@@ -1489,14 +1497,17 @@ function Form({
           )
             await toAwait;
 
+          let logicMod: typeof import('./logic') | null = null;
           try {
+            logicMod = await import('./logic');
             if (logicRule.server_side) {
-              await runServerSideLogic(logicRule, client, _draft);
+              await logicMod.runServerSideLogic(logicRule, client, _draft);
             } else {
-              await runClientSideLogic(
+              const parsedSharedCode = await getExtractedSharedCodeInfo();
+              await logicMod.runClientSideLogic(
                 logicRule,
                 client,
-                extractedSharedCodeInfo,
+                parsedSharedCode,
                 internalState[_internalId],
                 connectorFields,
                 props
@@ -1505,7 +1516,15 @@ function Form({
           } catch (e: any) {
             const errorMessage =
               e.reason?.message ?? e.error?.message ?? e.message;
-            handleRuleError(errorMessage, logicRule);
+            if (logicMod) {
+              logicMod.handleRuleError(errorMessage, logicRule);
+            } else {
+              console.warn(
+                `Error while running logic rule: ${logicRule.name}`,
+                `  On Event: ${logicRule.trigger_event}`,
+                `  Error Message: ${errorMessage ?? ''}`
+              );
+            }
           }
         }
       }
@@ -1583,12 +1602,17 @@ function Form({
     newStep = JSON.parse(JSON.stringify(newStep));
 
     // This could be a redirect from Stripe following a successful payment checkout
-    checkForPaymentCheckoutCompletion(
-      steps,
-      client,
-      updateFieldValues,
-      integrations?.stripe
-    );
+    if (integrations?.stripe) {
+      import('../integrations/stripe').then(
+        ({ checkForPaymentCheckoutCompletion }) =>
+          checkForPaymentCheckoutCompletion(
+            steps,
+            client,
+            updateFieldValues,
+            integrations?.stripe
+          )
+      );
+    }
 
     // create fields only once and seal it
     let fields = internalState[_internalId]?.fields;
@@ -1599,6 +1623,22 @@ function Form({
 
     const newVisiblePositions = getVisiblePositions(newStep, _internalId);
     preloadStepFields(newStep, newVisiblePositions).catch(() => {});
+
+    let stripeProducts: Record<string, any> = {};
+    let stripeCart: any = {};
+    if (integrations?.stripe) {
+      const stripeMod = await import('../integrations/stripe');
+      stripeProducts = stripeMod.getSimplifiedProducts(
+        integrations.stripe,
+        updateFieldValues,
+        client
+      );
+      stripeCart = stripeMod.getCart(
+        integrations.stripe,
+        updateFieldValues,
+        client
+      );
+    }
 
     setFormInternalState(
       _internalId,
@@ -1804,12 +1844,8 @@ function Form({
         // Same for the document_review rules its signing action fires.
         runDocumentReviewLogic,
         fields,
-        products: Object.seal(
-          getSimplifiedProducts(integrations?.stripe, updateFieldValues, client)
-        ),
-        cart: Object.seal(
-          getCart(integrations?.stripe, updateFieldValues, client)
-        ),
+        products: Object.seal(stripeProducts),
+        cart: Object.seal(stripeCart),
         collaborator: Object.seal(
           new Collaborator(
             session?.collaborator?.template_label ?? '',
@@ -2269,7 +2305,12 @@ function Form({
           setConnectorFields(res.connector_fields);
         }
 
-        if (res.production) installRecaptcha(steps);
+        prefetchCapabilities(computeFormCapabilities({ ...res, steps }));
+        if (res.production) {
+          import('../integrations/recaptcha').then(({ installRecaptcha }) =>
+            installRecaptcha(steps)
+          );
+        }
         return steps;
       });
     // fetch values separately because this request
@@ -2797,6 +2838,7 @@ function Form({
             integrationData,
             targetElement: getCardElement(field.servar.key)
           };
+          const { setupPaymentMethod } = await import('../integrations/stripe');
           const actionResult = await setupPaymentMethod(actionData);
           return actionResult ?? {};
         }
@@ -2842,6 +2884,7 @@ function Form({
       const pmField = activeStep.servar_fields.find(
         ({ servar: { type } }: any) => type === 'payment_method'
       );
+      const { purchaseCart } = await import('../integrations/stripe');
       const errors = await purchaseCart({
         triggerElement,
         pmField,
@@ -3025,7 +3068,11 @@ function Form({
       const animationData = await fetch(bp.loading_icon).then((response) =>
         response.json()
       );
-      loader = <Lottie animationData={animationData} />;
+      loader = (
+        <React.Suspense fallback={<FeatherySpinner />}>
+          <Lottie animationData={animationData} />
+        </React.Suspense>
+      );
     }
     setLoaders((loaders: Record<string, any>) => ({
       ...loaders,
@@ -3137,6 +3184,7 @@ function Form({
 
     try {
       if (button.properties.captcha_verification && !initState.isTestEnv) {
+        const { verifyRecaptcha } = await import('../integrations/recaptcha');
         const invalid = await verifyRecaptcha(client);
         if (invalid) {
           closePreOpenedWindows(preOpenedWindows);
@@ -3510,6 +3558,7 @@ function Form({
       } else if (type === ACTION_TRIGGER_PERSONA) {
         await Promise.all([submitPromise, client.flushCustomFields()]);
         const personaMeta = integrations?.persona.metadata ?? {};
+        const { triggerPersona } = await import('../integrations/persona');
         triggerPersona(
           personaMeta,
           flowOnSuccess(i),
@@ -3520,14 +3569,17 @@ function Form({
         break;
       } else if (type === ACTION_ALLOY_VERIFY_ID) {
         await Promise.all([submitPromise, client.flushCustomFields()]);
+        const { verifyAlloyId } = await import('../integrations/alloy');
         await verifyAlloyId(action, integrations?.alloy, flowOnSuccess(i));
         break;
       } else if (type === ACTION_SCHWAB_CREATE_CONTACT) {
         await Promise.all([submitPromise, client.flushCustomFields()]);
+        const { createSchwabContact } = await import('../integrations/schwab');
         await createSchwabContact(client, setElementError);
         break;
       } else if (type === ACTION_TRIGGER_PLAID) {
         await submitPromise;
+        const { openPlaidLink } = await import('../integrations/plaid');
         await openPlaidLink(
           client,
           flowOnSuccess(i),
@@ -3540,6 +3592,7 @@ function Form({
         break;
       } else if (type === ACTION_TRIGGER_ARGYLE) {
         await Promise.all([submitPromise, client.flushCustomFields()]);
+        const { openArgyleLink } = await import('../integrations/argyle');
         await openArgyleLink(client, flowOnSuccess(i), integrations?.argyle);
         break;
       } else if (type === ACTION_TRIGGER_FLINKS) {
@@ -3626,6 +3679,9 @@ function Form({
           if (alreadyConnected || chooseCredential) {
             popup?.close();
           } else {
+            const { runOAuthPopup } = await import(
+              '../integrations/connectAccount/oauthPopup'
+            );
             const result = await runOAuthPopup(client, provider, popup);
             updateFieldValues({
               [connectionKey]: hasEmailIdentity(provider)
@@ -3659,7 +3715,7 @@ function Form({
           if (
             alreadyConnected ||
             chooseCredential ||
-            CONFIG_COMPONENTS[provider]
+            PROVIDERS_WITH_CONFIG.has(provider)
           ) {
             // The flow advances from the modal's onSaved, which only a
             // provider's config component calls - the respondent has not
@@ -3721,6 +3777,9 @@ function Form({
         await ensurePhoneValidator();
         if (validators.phone(phoneNum)) {
           try {
+            const { default: Auth } = await import(
+              '../auth/internal/AuthIntegrationInterface'
+            );
             await Auth.sendSms(phoneNum, client);
           } catch (e) {
             setElementError((e as Error).message);
@@ -3751,7 +3810,9 @@ function Form({
         const prom =
           type === ACTION_VERIFY_EMAIL
             ? client.verifyOTP(pin, 'email-otp')
-            : Auth.verifySMSOTP(params);
+            : import('../auth/internal/AuthIntegrationInterface').then(
+                ({ default: Auth }) => Auth.verifySMSOTP(params)
+              );
         await prom.catch((e: Error) => {
           let message = '';
           if (e.message === 'Please try again')
@@ -3770,6 +3831,9 @@ function Form({
         const email = fieldValues[action.auth_target_field_key] as string;
         if (validators.email(email)) {
           try {
+            const { default: Auth } = await import(
+              '../auth/internal/AuthIntegrationInterface'
+            );
             await Auth.sendMagicLink(email);
           } catch (e) {
             setElementError((e as Error).message);
@@ -3780,6 +3844,9 @@ function Form({
           break;
         }
       } else if (type === ACTION_OAUTH_LOGIN) {
+        const { default: Auth } = await import(
+          '../auth/internal/AuthIntegrationInterface'
+        );
         const auth = await Auth.oauthRedirect(action.oauth_type, client);
         if (auth && auth.result) {
           const loginStep: any = getLoginStep(steps, integrations);
@@ -3789,8 +3856,13 @@ function Form({
             });
           }
         }
-      } else if (type === ACTION_LOGOUT) await Auth.inferAuthLogout();
-      else if (type === ACTION_NEW_SUBMISSION) await updateUserId(uuidv4());
+      } else if (type === ACTION_LOGOUT) {
+        const { default: Auth } = await import(
+          '../auth/internal/AuthIntegrationInterface'
+        );
+        await Auth.inferAuthLogout();
+      } else if (type === ACTION_NEW_SUBMISSION)
+        await updateUserId(generateId());
       else if (type === ACTION_NEXT) {
         if (!confirmLeavingStep()) break;
         await goToNewStep({
@@ -3808,8 +3880,10 @@ function Form({
         const actionSuccess = await purchaseProductsAction(element);
         if (!actionSuccess) break;
       } else if (type === ACTION_SELECT_PRODUCT_TO_PURCHASE) {
+        const { addToCart } = await import('../integrations/stripe');
         addToCart(action, updateFieldValues, integrations?.stripe, client);
       } else if (type === ACTION_REMOVE_PRODUCT_FROM_PURCHASE) {
+        const { removeFromCart } = await import('../integrations/stripe');
         removeFromCart(action, updateFieldValues, integrations?.stripe, client);
       } else if (type === ACTION_VERIFY_COLLABORATOR) {
         const val = fieldValues[action.email_field_key] as string;
@@ -4646,18 +4720,24 @@ function Form({
         {stepLoader}
         {children}
         {showQuikFormViewer && (
-          <QuikFormViewer
-            html={quikHTMLPayload}
-            setShow={setShowQuikFormViewer}
-          />
+          <React.Suspense fallback={null}>
+            <QuikFormViewer
+              html={quikHTMLPayload}
+              setShow={setShowQuikFormViewer}
+            />
+          </React.Suspense>
         )}
         {dataMappingState.show && (
-          <DataMappingModal
-            hubs={dataMappingState.hubs}
-            client={client}
-            responsiveStyles={globalCSS}
-            onClose={() => setDataMappingState((p) => ({ ...p, show: false }))}
-          />
+          <React.Suspense fallback={null}>
+            <DataMappingModal
+              hubs={dataMappingState.hubs}
+              client={client}
+              responsiveStyles={globalCSS}
+              onClose={() =>
+                setDataMappingState((p) => ({ ...p, show: false }))
+              }
+            />
+          </React.Suspense>
         )}
         {reviewViewerPayload && (
           <React.Suspense fallback={null}>
@@ -4691,7 +4771,9 @@ function Form({
         {flinksFrame}
         <Grid step={activeStep} form={form} viewport={viewport} />
         {enableFormTools && hasWebMCPRuntime() && (
-          <FormWebMCPTools formUuid={_internalId} />
+          <React.Suspense fallback={null}>
+            <FormWebMCPTools formUuid={_internalId} />
+          </React.Suspense>
         )}
         {popupOptions && (
           <CloseIcon
@@ -4706,17 +4788,19 @@ function Form({
           />
         )}
         {initState.isTestEnv && (
-          <DevNavBar
-            allSteps={steps}
-            curStep={activeStep}
-            changeStep={(stepKey: string) => {
-              if (trackHashes.current) navigate(getNewStepUrl(stepKey));
-              else setStepKey(stepKey);
-            }}
-            formName={formName}
-            draft={_draft}
-            visible={!hideTestUI}
-          />
+          <React.Suspense fallback={null}>
+            <DevNavBar
+              allSteps={steps}
+              curStep={activeStep}
+              changeStep={(stepKey: string) => {
+                if (trackHashes.current) navigate(getNewStepUrl(stepKey));
+                else setStepKey(stepKey);
+              }}
+              formName={formName}
+              draft={_draft}
+              visible={!hideTestUI}
+            />
+          </React.Suspense>
         )}
         {global.firebase && (
           <div
@@ -4741,68 +4825,73 @@ function Form({
         />
 
         {connectAccountModal && (
-          <ConnectAccountModal
-            show
-            provider={connectAccountModal.provider}
-            credentials={connectAccountModal.credentials}
-            chooseCredential={connectAccountModal.chooseCredential}
-            canSaveCredential={connectAccountModal.canSaveCredential}
-            lockedByOwner={connectAccountModal.lockedByOwner}
-            onCredentialSelected={updateFieldValues}
-            onDisconnected={updateFieldValues}
-            client={client}
-            accountEmail={
-              hasEmailIdentity(connectAccountModal.provider)
-                ? (fieldValues[
-                    connectionFieldKey(connectAccountModal.provider)
-                  ] as string)
-                : ''
-            }
-            onChangeAccount={async (saveCredential = false) => {
-              // window.open must stay the first statement: the modal's
-              // button handler invokes this synchronously from a real click,
-              // and any await ahead of it would break the user-gesture chain
-              // the popup relies on.
-              const popup = featheryWindow().open(
-                'about:blank',
-                ACCOUNT_CONNECT_POPUP_NAME,
-                getPopupFeatures()
-              );
-              // The modal's handler doesn't await/catch this beyond reading
-              // the returned message, so a rejection here must not escape -
-              // otherwise a blocked popup or a failed re-auth leaves
-              // "Change account" looking inert with no explanation.
-              try {
-                const result = await runOAuthPopup(
-                  client,
-                  connectAccountModal.provider,
-                  popup,
-                  saveCredential
-                );
-                updateFieldValues({
-                  [connectionFieldKey(connectAccountModal.provider)]:
-                    hasEmailIdentity(connectAccountModal.provider)
-                      ? result.account_email ?? ''
-                      : 'true'
-                });
-              } catch (error) {
-                if (error instanceof ConnectionLockedError) return error;
-                return error instanceof Error
-                  ? error.message
-                  : 'Unable to connect your account.';
+          <React.Suspense fallback={null}>
+            <ConnectAccountModal
+              show
+              provider={connectAccountModal.provider}
+              credentials={connectAccountModal.credentials}
+              chooseCredential={connectAccountModal.chooseCredential}
+              canSaveCredential={connectAccountModal.canSaveCredential}
+              lockedByOwner={connectAccountModal.lockedByOwner}
+              onCredentialSelected={updateFieldValues}
+              onDisconnected={updateFieldValues}
+              client={client}
+              accountEmail={
+                hasEmailIdentity(connectAccountModal.provider)
+                  ? (fieldValues[
+                      connectionFieldKey(connectAccountModal.provider)
+                    ] as string)
+                  : ''
               }
-            }}
-            onSaved={async (values) => {
-              updateFieldValues(values);
-              closeConnectAccountModal();
-              await connectAccountModal.onFlowSuccess();
-            }}
-            onClose={() => {
-              closeConnectAccountModal();
-              clearButtonActionState();
-              connectAccountModal.onAsyncEnd();
-            }}
-          />
+              onChangeAccount={async (saveCredential = false) => {
+                // window.open must stay the first statement: the modal's
+                // button handler invokes this synchronously from a real click,
+                // and any await ahead of it would break the user-gesture chain
+                // the popup relies on.
+                const popup = featheryWindow().open(
+                  'about:blank',
+                  ACCOUNT_CONNECT_POPUP_NAME,
+                  getPopupFeatures()
+                );
+                // The modal's handler doesn't await/catch this beyond reading
+                // the returned message, so a rejection here must not escape -
+                // otherwise a blocked popup or a failed re-auth leaves
+                // "Change account" looking inert with no explanation.
+                try {
+                  const { runOAuthPopup } = await import(
+                    '../integrations/connectAccount/oauthPopup'
+                  );
+                  const result = await runOAuthPopup(
+                    client,
+                    connectAccountModal.provider,
+                    popup,
+                    saveCredential
+                  );
+                  updateFieldValues({
+                    [connectionFieldKey(connectAccountModal.provider)]:
+                      hasEmailIdentity(connectAccountModal.provider)
+                        ? result.account_email ?? ''
+                        : 'true'
+                  });
+                } catch (error) {
+                  if (error instanceof ConnectionLockedError) return error;
+                  return error instanceof Error
+                    ? error.message
+                    : 'Unable to connect your account.';
+                }
+              }}
+              onSaved={async (values) => {
+                updateFieldValues(values);
+                closeConnectAccountModal();
+                await connectAccountModal.onFlowSuccess();
+              }}
+              onClose={() => {
+                closeConnectAccountModal();
+                clearButtonActionState();
+                connectAccountModal.onAsyncEnd();
+              }}
+            />
+          </React.Suspense>
         )}
       </form>
     </ReactPortal>
@@ -4852,9 +4941,9 @@ export function JSForm({
 
 export default function ReactForm(props: Props) {
   let [internalId, setInternalId] = useState('');
-  // Cannot use uuidv4 on server-side
+  // Cannot use generateId on server-side
   if (!internalId && runningInClient()) {
-    internalId = uuidv4();
+    internalId = generateId();
     setInternalId(internalId);
   }
   return <JSForm {...props} _internalId={internalId} />;

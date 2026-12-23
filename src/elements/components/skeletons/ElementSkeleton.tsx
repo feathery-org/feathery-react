@@ -1,6 +1,10 @@
 import { useMemo } from 'react';
 import { keyframes } from '@emotion/react';
 import ResponsiveStyles from '../../styles';
+import {
+  LABEL_TEXT_ALIGN_DEFAULT,
+  getLabelGapDefault
+} from '../../utils/labelStyleResolver';
 
 interface ElementSkeletonProps {
   responsiveStyles: ResponsiveStyles;
@@ -43,8 +47,15 @@ const shimmerStyles = {
 
 function applyStyles(element: any, styles: any) {
   const type = element._type;
-  styles.addTargets('fc', 'sub-fc', 'field');
+  styles.addTargets('fc', 'sub-fc', 'field', 'fieldLabel');
   styles.applyFontStyles('fc', false, true);
+  styles.applyFontStyles('fieldLabel', false, true, 'label_', true);
+  styles.apply('fieldLabel', 'label_gap', (a: any) =>
+    a === undefined || type === 'checkbox' ? {} : { marginBottom: `${a}px` }
+  );
+  styles.apply('fieldLabel', 'label_text_align', (a: any) =>
+    a === undefined ? { textAlign: LABEL_TEXT_ALIGN_DEFAULT } : { textAlign: a }
+  );
   switch (type) {
     case 'checkbox':
       styles.applyHeight('sub-fc');
@@ -195,6 +206,11 @@ export default function ElementSkeleton({
       </div>
     );
   }
+  const servar = element.servar;
+  const showLabel = Boolean(servar?.name && type !== 'checkbox');
+  const markRequired =
+    servar?.required && element.styles?.mark_required_asterisk;
+
   return (
     <div
       css={{
@@ -206,6 +222,27 @@ export default function ElementSkeleton({
         ...styles.getTarget('fc')
       }}
     >
+      {showLabel && (
+        <label
+          style={{
+            marginBottom: `${getLabelGapDefault(servar.type)}px`,
+            display: 'inline-block',
+            whiteSpace: 'pre-wrap',
+            overflowWrap: 'anywhere',
+            ...styles.getTarget('fieldLabel')
+          }}
+        >
+          {servar.name}
+          {markRequired && (
+            <span
+              aria-hidden='true'
+              style={{ color: '#e11900', marginLeft: '2px' }}
+            >
+              *
+            </span>
+          )}
+        </label>
+      )}
       {type === 'pin_input' ? (
         <div
           css={{

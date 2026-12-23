@@ -1,5 +1,5 @@
 import { useContext } from 'react';
-import { AuthContext } from './LoginForm';
+import { AuthContext } from './authState';
 
 const useAuthClient = () => useContext(AuthContext);
 

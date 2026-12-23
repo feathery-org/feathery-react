@@ -1,25 +1,24 @@
-import {
+import type {
   FieldOptions,
   FieldProperties,
   FieldStyles
 } from './fieldHelperFunctions';
-import Field from './entities/Field';
-import { InlineErrors } from './inlineErrors';
-import SimplifiedProduct from '../integrations/stripe/SimplifiedProduct';
-import Cart from '../integrations/stripe/Cart';
-import Collaborator from './entities/Collaborator';
-import FeatheryClient from './featheryClient';
-import { LogicRule, Subgrid } from '../types/Form';
+import type Field from './entities/Field';
+import type { InlineErrors } from './inlineErrors';
+import type SimplifiedProduct from '../integrations/stripe/SimplifiedProduct';
+import type Cart from '../integrations/stripe/Cart';
+import type Collaborator from './entities/Collaborator';
+import type FeatheryClient from './featheryClient';
+import type { DocumentReviewTrigger, LogicRule, Subgrid } from '../types/Form';
 import type { FormActionHandlers } from './formActions/utils';
 import type { FormToolsStepWrites } from './formTools/types';
 import type { TableHandlers } from './formActions/tables';
-import {
+import type {
   ExtractionActionOptions,
   FillQuikParams,
   ForwardInboxEmailOptions,
   PageSelectionInput
 } from '@feathery/client-utils';
-import type { DocumentReviewTrigger } from '../types/Form';
 
 export type AlloyEntities = Record<string, any>[];
 export type LoanProCustomerObject = Record<string, any>;

@@ -4,7 +4,6 @@ import { featheryWindow, runningInClient } from './browser';
 import { fileRetryStatus, initInfo } from './init';
 import { withLinkRequestHeaders } from './accessLinkRequest';
 import type FeatheryClient from './featheryClient';
-import { isInteractionDetected } from './interactionState';
 import {
   checkResponseSuccess,
   FormAuthenticationError,
@@ -20,6 +19,13 @@ import {
   queueUpload,
   startUpload
 } from './fileUploadProgress';
+import {
+  AnswersPendingError,
+  SUPERSEDED_WRITE,
+  trackUnload,
+  untrackUnload
+} from './offlineErrors';
+export { AnswersPendingError, SUPERSEDED_WRITE, untrackUnload };
 
 // Constants for the IndexedDB database
 const DB_NAME = 'requestsDB';
@@ -197,28 +203,6 @@ const rejectedAnswersMessage = (request: SerializedRequest) =>
     ? `Some answers from step "${request.stepKey}" could not be saved. Please go back and submit that step again.`
     : REJECTED_ANSWERS_MESSAGE;
 
-/**
- * Completing the form is refused while the user still has answers queued, or
- * answers the server rejected that were not submitted again, because the
- * server would act on the submission without them.
- */
-export class AnswersPendingError extends Error {
-  constructor(
-    message = 'Some answers are still being saved. Please try again.'
-  ) {
-    super(message);
-    this.name = 'AnswersPendingError';
-    Object.setPrototypeOf(this, AnswersPendingError.prototype);
-  }
-}
-
-/**
- * runOrSaveRequest resolves with this when a write fails after a newer write to
- * the same step snapshot or file field has landed. Nothing was lost, so the
- * caller keeps the newer write's outcome.
- */
-export const SUPERSEDED_WRITE = Symbol('superseded write');
-
 let _connectivityCache: { online: boolean; timestamp: number } | null = null;
 let _connectivityProbe: Promise<boolean> | null = null;
 const CONNECTIVITY_CACHE_TTL_MS = 3_000;
@@ -265,32 +249,6 @@ export async function verifyConnectivity(): Promise<boolean> {
   return _connectivityProbe;
 }
 
-const beforeUnloadEventHandler = (event: any) => {
-  // allow navigation if user has not interacted with form
-  if (!isInteractionDetected()) return;
-
-  event.preventDefault();
-  // Support legacy browsers, e.g. Chrome/Edge < 119
-  event.returnValue = true;
-};
-
-let unloadCounter = 0;
-
-const trackUnload = () => {
-  if (unloadCounter === 0)
-    featheryWindow().addEventListener('beforeunload', beforeUnloadEventHandler);
-  unloadCounter++;
-};
-
-export const untrackUnload = (force = false) => {
-  unloadCounter = force ? 0 : unloadCounter - 1;
-  if (unloadCounter === 0)
-    featheryWindow().removeEventListener(
-      'beforeunload',
-      beforeUnloadEventHandler
-    );
-};
-
 export const markFileUploadRetrySuccess = (
   fieldKey?: string,
   formKey?: string
@@ -314,7 +272,7 @@ export function useOfflineRequestHandler(client: FeatheryClient) {
     if (!runningInClient() || !client) return;
 
     const handleOnline = () =>
-      client.offlineRequestHandler.replayRequests().catch((error) => {
+      client.offlineRequestHandler.replayRequests().catch((error: any) => {
         console.warn('Error replaying saved answers', error);
       });
     handleOnline();

@@ -37,8 +37,8 @@ const docxNode = {
 describe('Container document editor wiring', () => {
   // docxDirtyRegistry is keyed by the same id the Form guards Next/Back with,
   // so the editor must be handed the form instance id, not the form's key.
-  it('passes the form instance id down as the editor formId', () => {
-    const { getByTestId } = render(
+  it('passes the form instance id down as the editor formId', async () => {
+    const { findByTestId } = render(
       <Container
         node={docxNode}
         viewport='desktop'
@@ -49,7 +49,7 @@ describe('Container document editor wiring', () => {
       />
     );
 
-    const editor = getByTestId('docx-editor');
+    const editor = await findByTestId('docx-editor');
     expect(editor).toHaveAttribute('data-form-id', 'internal-form-id');
     expect(editor).toHaveAttribute('data-container-id', 'container-1');
   });

@@ -1,11 +1,13 @@
 const { CleanWebpackPlugin } = require('clean-webpack-plugin');
 const webpack = require('webpack');
 const pkg = require('./package.json');
+
 module.exports = {
   entry: './src/index.tsx',
+  devtool: false,
   output: {
     filename: 'index.js',
-    chunkFilename: '[name].[contenthash].js',
+    chunkFilename: 'c-[contenthash:10].js',
     globalObject: 'this' /* So window references don't break in NextJS */,
     library: {
       name: 'Feathery',
@@ -33,7 +35,18 @@ module.exports = {
         // .d.ts files get matched by ts
         test: /\.(ts|tsx)?$/,
         exclude: /node_modules/,
-        use: 'ts-loader'
+        use: {
+          loader: 'ts-loader',
+          options: {
+            // Rollup owns declaration generation; emitting .d.ts here races
+            // with Rollup and leaks internal type files into dist/.
+            compilerOptions: {
+              declaration: false,
+              declarationMap: false,
+              sourceMap: false
+            }
+          }
+        }
       },
       {
         test: /\.(js|jsx)$/,

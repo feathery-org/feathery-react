@@ -1,35 +1,15 @@
-import { installPlaid } from './plaid';
-import { installFirebase } from './firebase';
-import { initializeTagManager } from './googleTagManager';
-import { installSegment } from './segment';
-import { installStripe } from './stripe';
-import TagManager from 'react-gtm-module';
-import {
-  gaInstalled,
-  installGoogleAnalytics,
-  trackGAEvent
-} from './googleAnalytics';
-import Auth from '../auth/internal/AuthIntegrationInterface';
-import FeatheryClient from '../utils/featheryClient';
-import { installArgyle } from './argyle';
-import { installHeap } from './heap';
+import { authState } from '../auth/authState';
 import { featheryWindow } from '../utils/browser';
-import { installIntercom } from './intercom';
-import { installAmplitude } from './amplitude';
-import { installMixpanel } from './mixpanel';
-import {
-  installRudderStack,
-  rudderStackInstalled,
-  trackRudderEvent
-} from './rudderstack';
-import { fieldValues, initInfo } from '../utils/init';
-import { installPersona } from './persona';
-import { authState } from '../auth/LoginForm';
-import { installTrustedForm } from './trustedform';
-import { installAlloy } from './alloy';
 import { applyCspNonce, getCspNonce } from '../utils/csp';
+import { fieldValues, initInfo } from '../utils/init';
+import type FeatheryClient from '../utils/featheryClient';
 
 const IMPORTED_URLS = new Set();
+
+let gtmInitialized = false;
+let gtmModule: any = null;
+let gaModule: any = null;
+let rudderModule: any = null;
 
 export function dynamicImport(
   dependencies: any,
@@ -68,6 +48,12 @@ export function dynamicImport(
           (prev, url) => prev.then(() => loadNoncedScript(url)),
           Promise.resolve()
         );
+  }
+
+  if (!global.scriptjsLoadPromise) {
+    global.scriptjsLoadPromise = import(
+      /* webpackChunkName: "scriptjs" */ 'scriptjs'
+    );
   }
 
   if (parallel) {
@@ -110,27 +96,120 @@ export async function initializeIntegrations(
   integs: Record<string, any>,
   featheryClient: FeatheryClient
 ) {
-  await Promise.all([
-    installArgyle(!!integs.argyle),
-    installPlaid(!!integs.plaid),
-    installFirebase(integs.firebase),
-    installStripe(integs.stripe),
-    installSegment(integs.segment),
-    installGoogleAnalytics(integs['google-analytics']),
-    installHeap(integs.heap),
-    installAmplitude(integs.amplitude),
-    installMixpanel(integs.mixpanel),
-    installIntercom(integs['intercom-embedded']),
-    installRudderStack(integs.rudderstack),
-    installPersona(integs.persona),
-    installAlloy(integs.alloy),
-    installTrustedForm(integs.trustedform, featheryClient.formKey)
-  ]);
+  if (!integs) return;
+
+  const tasks: Promise<any>[] = [];
+
+  if (integs.argyle) {
+    tasks.push(
+      import('./argyle').then(({ installArgyle }) => installArgyle(true))
+    );
+  }
+  if (integs.plaid) {
+    tasks.push(
+      import('./plaid').then(({ installPlaid }) => installPlaid(true))
+    );
+  }
+  if (integs.firebase) {
+    tasks.push(
+      import('./firebase').then(({ installFirebase }) =>
+        installFirebase(integs.firebase)
+      )
+    );
+  }
+  if (integs.stripe) {
+    tasks.push(
+      import('./stripe').then(({ installStripe }) =>
+        installStripe(integs.stripe)
+      )
+    );
+  }
+  if (integs.segment) {
+    tasks.push(
+      import('./segment').then(({ installSegment }) =>
+        installSegment(integs.segment)
+      )
+    );
+  }
+  if (integs['google-analytics']) {
+    tasks.push(
+      import('./googleAnalytics').then((mod) => {
+        gaModule = mod;
+        return mod.installGoogleAnalytics(integs['google-analytics']);
+      })
+    );
+  }
+  if (integs.heap) {
+    tasks.push(
+      import('./heap').then(({ installHeap }) => installHeap(integs.heap))
+    );
+  }
+  if (integs.amplitude) {
+    tasks.push(
+      import('./amplitude').then(({ installAmplitude }) =>
+        installAmplitude(integs.amplitude)
+      )
+    );
+  }
+  if (integs.mixpanel) {
+    tasks.push(
+      import('./mixpanel').then(({ installMixpanel }) =>
+        installMixpanel(integs.mixpanel)
+      )
+    );
+  }
+  if (integs['intercom-embedded']) {
+    tasks.push(
+      import('./intercom').then(({ installIntercom }) =>
+        installIntercom(integs['intercom-embedded'])
+      )
+    );
+  }
+  if (integs.rudderstack) {
+    tasks.push(
+      import('./rudderstack').then((mod) => {
+        rudderModule = mod;
+        return mod.installRudderStack(integs.rudderstack);
+      })
+    );
+  }
+  if (integs.persona) {
+    tasks.push(
+      import('./persona').then(({ installPersona }) =>
+        installPersona(integs.persona)
+      )
+    );
+  }
+  if (integs.alloy) {
+    tasks.push(
+      import('./alloy').then(({ installAlloy }) => installAlloy(integs.alloy))
+    );
+  }
+  if (integs.trustedform) {
+    tasks.push(
+      import('./trustedform').then(({ installTrustedForm }) =>
+        installTrustedForm(integs.trustedform, featheryClient.formKey)
+      )
+    );
+  }
+
+  await Promise.all(tasks);
 
   const gtm = integs['google-tag-manager'];
-  if (gtm) initializeTagManager(gtm);
+  if (gtm) {
+    const [{ initializeTagManager }, tagManagerMod] = await Promise.all([
+      import('./googleTagManager'),
+      import('react-gtm-module')
+    ]);
+    gtmModule = tagManagerMod.default ?? tagManagerMod;
+    initializeTagManager(gtm);
+    gtmInitialized = true;
+  }
   if (integs.firebase) {
     authState.authFormKey = featheryClient.formKey;
+    const { default: Auth } = await import(
+      '../auth/internal/AuthIntegrationInterface'
+    );
     return Auth.inferLoginOnLoad(featheryClient);
   }
 }
@@ -173,21 +252,20 @@ export function trackEvent(
   if (stepId) metadata.stepId = stepId;
 
   // Google Tag Manager
-  // @ts-expect-error TS(2551): Property 'initialized' does not exist on type '{ d... Remove this comment to see the full error message
-  if (TagManager.initialized) {
+  if (gtmInitialized && gtmModule?.initialized) {
     let gtmData = { ...metadata };
     if (fieldData?.['google-tag-manager'])
       gtmData = { ...gtmData, ...fieldData['google-tag-manager'] };
-    TagManager.dataLayer({ dataLayer: { ...gtmData, event: title } });
+    gtmModule.dataLayer({ dataLayer: { ...gtmData, event: title } });
   }
   // RudderStack
-  if (rudderStackInstalled) {
+  if (rudderModule?.rudderStackInstalled) {
     const rudderData: Record<string, any> = { ...metadata };
     if (title === 'FeatheryFormComplete') rudderData.fieldData = fieldValues;
-    trackRudderEvent(title, rudderData, integrations?.rudderstack);
+    rudderModule.trackRudderEvent(title, rudderData, integrations?.rudderstack);
   }
   // Google Analytics
-  if (gaInstalled) trackGAEvent(formName, title, stepId);
+  if (gaModule?.gaInstalled) gaModule.trackGAEvent(formName, title, stepId);
   // Segment
   if (featheryWindow().analytics) {
     const segmentData: any = { ...metadata };

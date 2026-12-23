@@ -13,6 +13,8 @@ import {
   findSelectionServars,
   initInfo,
   initState,
+  remountAllForms,
+  rerenderAllForms,
   restoredFileKeys,
   setFieldValuesByLogic,
   normalizeKnownAsciiValues
@@ -20,13 +22,13 @@ import {
 import { toSelectionFieldValue } from './fieldHelperFunctions';
 import throttle from 'lodash.throttle';
 import { ACTION_EXECUTION_ORDER, ACTION_STORE_FIELD } from './elementActions';
-import { featheryDoc, featheryWindow } from './browser';
+import { featheryDoc, isElementInViewport } from './browser';
 import { getFilenameFromUrl } from './fileNames';
-import { DEFAULT_MOBILE_BREAKPOINT } from '../elements/styles';
-import internalState from './internalState';
-import { setSavedStepKey } from './stepHelperFunctions';
+import { DEFAULT_MOBILE_BREAKPOINT } from '../elements/breakpoints';
 import { createHttpHelpers } from '@feathery/client-utils';
 import { applyCspNonce, applyCspNonceToTree } from './csp';
+
+export { isElementInViewport, remountAllForms, rerenderAllForms };
 
 export function isStoreFieldValueAction(el: any) {
   (el.properties?.actions ?? []).some(
@@ -443,25 +445,6 @@ export function registerRenderCallback(
   };
 }
 
-export function rerenderAllForms() {
-  Object.values(initInfo().renderCallbacks).forEach(
-    (formCbs: Record<string, any>) =>
-      Object.values(formCbs).forEach((cb: any) => cb())
-  );
-}
-
-export function remountAllForms(saveCurrentStep?: boolean) {
-  if (saveCurrentStep) {
-    // Save current step keys from internal state before remounting
-    Object.entries(internalState).forEach(([formId, state]) => {
-      if (state?.currentStep?.key) {
-        setSavedStepKey(formId, state.currentStep.key);
-      }
-    });
-  }
-  Object.values(initInfo().remountCallbacks).forEach((cb) => cb());
-}
-
 // Reorders by leaving non-execution order actions in place and moving actons with specific
 // exceution orders to the end.  Non-priority order actions are
 // essenially order 0 (before others).
@@ -563,21 +546,6 @@ function getConnectorFieldValues(connectorFields: string[]) {
     );
   _fieldValues.feathery_user_id = initState.userId;
   return _fieldValues;
-}
-
-export function isElementInViewport(el: any) {
-  const rect = el.getBoundingClientRect();
-
-  const height =
-    featheryWindow().innerHeight || featheryDoc().documentElement.clientHeight;
-  const width =
-    featheryWindow().innerWidth || featheryDoc().documentElement.clientWidth;
-  return (
-    rect.top >= 0 &&
-    rect.left >= 0 &&
-    rect.bottom <= height &&
-    rect.right <= width
-  );
 }
 
 export function httpHelpers(client: any, connectorFields: string[] = []) {

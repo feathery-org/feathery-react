@@ -1,5 +1,5 @@
 import { featheryWindow } from '../browser';
-import { untrackUnload } from '../offlineRequestHandler';
+import { untrackUnload } from '../offlineErrors';
 import { initState } from '../init';
 
 let conflictAlertShown = false;

@@ -1,4 +1,4 @@
-import { authState } from '../LoginForm';
+import { authState } from '../authState';
 import {
   firebaseLoginOnLoad,
   isHrefFirebaseMagicLink,

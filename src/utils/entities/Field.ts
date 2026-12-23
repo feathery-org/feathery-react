@@ -2,8 +2,7 @@ import {
   defaultClient,
   FeatheryFieldTypes,
   fieldValues,
-  findSelectionServars,
-  normalizeKnownAsciiValues
+  findSelectionServars
 } from '../init';
 import debounce from 'lodash.debounce';
 import { realignFilePathMap, rerenderAllForms } from '../formHelperFunctions';
@@ -22,9 +21,10 @@ import {
   OPERATOR_CODE,
   ResolvedComparisonRule
 } from '../logic';
-import { dataURLToFile, isBase64Image } from '../image';
 import internalState from '../internalState';
 import { markFieldsSetByLogic } from '../fieldValueSources';
+
+import { parseUserVal } from '../parseUserVal';
 
 /**
  * Represents a field in a form.  Part of the SDK coding model.
@@ -506,22 +506,7 @@ export default class Field {
 function isArrayIndex(property: unknown): boolean {
   return typeof property === 'string' && /^\d+$/.test(property);
 }
-
-export function parseUserVal(
-  userVal: FeatheryFieldTypes,
-  key: string,
-  formKey?: string
-) {
-  let val: FeatheryFieldTypes | File = normalizeKnownAsciiValues(
-    {
-      [key]: userVal
-    },
-    formKey
-  )[key];
-  if (isBase64Image(val)) val = dataURLToFile(val, `${key}.png`);
-  // If the value is a file type, convert the file or files (if repeated) to Promises
-  return val instanceof File ? Promise.resolve(val) : val;
-}
+export { parseUserVal };
 
 // Debounce the rerenders.
 // Note: Even though we flushFieldUpdates at the end of event handling, this

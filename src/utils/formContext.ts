@@ -37,11 +37,14 @@ import type { FormRuntimeEvent } from './internalState';
 import { validateElements } from './validation';
 import { getPanelRuntimeSnapshot } from './panelRuntime';
 import { linkRequestHeaders } from './accessLink';
-import { fillFields, FillFieldInput } from './formActions/fillFields';
-import { liveDocumentAccessor } from '../robin/document/mounts';
-import { navigateToStep } from './formActions/navigateToStep';
-import { clickElement } from './formActions/clickElement';
-import { runLogicRule, RunLogicRuleParams } from './formActions/runLogicRule';
+import type { FillFieldInput } from './formActions/fillFields';
+import { createFallbackLiveDocumentAccessor } from './robinBridge';
+import type { RunLogicRuleParams } from './formActions/runLogicRule';
+import type {
+  SetTableCellsInput,
+  SetTableFindingsInput,
+  TableRowTarget
+} from './formActions/tables';
 import {
   addTableRow,
   deleteTableRow,
@@ -52,14 +55,11 @@ import {
   getTableRows,
   saveTableEdits,
   setTableCells,
-  SetTableCellsInput,
   setTableFindings,
-  SetTableFindingsInput,
-  TableRowTarget,
   triggerTableAction
 } from './formActions/tables';
 import { STEP_EVENT_SKIP } from './stepEvents';
-import { AnswersPendingError } from './offlineRequestHandler';
+import { AnswersPendingError } from './offlineErrors';
 import { buildHubFileRefs } from './hubFileRefs';
 import {
   ExtractionActionOptions,
@@ -212,20 +212,30 @@ export const getFormContext = (formUuid: string) => {
       };
     },
     // Acting for the person on the current step, with the same checks as their own edits and clicks
-    fillFields: (fields: FillFieldInput[]) => fillFields(formUuid, fields),
-    // Robin's document editing: the mounted document's descriptor for the request context, one bridge
-    // payload in and its response out, and the end of the editing turn when Robin's turn settles
-    liveDocument: liveDocumentAccessor(formUuid, {
+    fillFields: async (fields: FillFieldInput[]) => {
+      const { fillFields } = await import('./formActions/fillFields');
+      return fillFields(formUuid, fields);
+    },
+    // Robin's document editing: delegates lazily through robinBridge so forms
+    // without a document editor never bundle src/robin/document or zod.
+    liveDocument: createFallbackLiveDocumentAccessor(formUuid, {
       hasDocumentElement: () =>
         formHasDocumentElement(internalState[formUuid]?.steps)
     }),
     // Moves through the step's own navigation like the person's click, unlike goToStep
-    navigateToStep: (stepKey: string) => navigateToStep(formUuid, stepKey),
-    clickElement: (elementId: string, repeatIndex?: number) =>
-      clickElement(formUuid, elementId, repeatIndex),
+    navigateToStep: async (stepKey: string) => {
+      const { navigateToStep } = await import('./formActions/navigateToStep');
+      return navigateToStep(formUuid, stepKey);
+    },
+    clickElement: async (elementId: string, repeatIndex?: number) => {
+      const { clickElement } = await import('./formActions/clickElement');
+      return clickElement(formUuid, elementId, repeatIndex);
+    },
     // Runs one of the designer's tool rules for the person and reports what it changed
-    runLogicRule: (ruleId: string, params?: RunLogicRuleParams) =>
-      runLogicRule(formUuid, ruleId, params),
+    runLogicRule: async (ruleId: string, params?: RunLogicRuleParams) => {
+      const { runLogicRule } = await import('./formActions/runLogicRule');
+      return runLogicRule(formUuid, ruleId, params);
+    },
     // Reads and edits a table on the current step through its own grid, where the person's edits land
     getTableRows: (
       tableId: string,

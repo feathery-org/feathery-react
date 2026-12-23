@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { useNavigate } from '../../hooks/router';
-import { authState } from '../LoginForm';
+import { authState } from '../authState';
 import { getUrlHash, setUrlStepHash } from '../../utils/stepHelperFunctions';
 import { getAuthIntegrationMetadata, hasAuthGatedSteps } from './utils';
 import { initState } from '../../utils/init';

@@ -23,9 +23,15 @@ import {
   replaceTextVariables,
   TEXT_VARIABLE_PATTERN
 } from '../../../elements/components/TextNodes';
-import DocumentEditorContainer from '../../../elements/components/DocumentEditor/DocumentEditorContainer';
 import { ShadowDomHtmlContent } from '../../../utils/ShadowDomHtmlContent';
 import { featheryDoc, featheryWindow } from '../../../utils/browser';
+
+const DocumentEditorContainer = React.lazy(
+  () =>
+    import(
+      '../../../elements/components/DocumentEditor/DocumentEditorContainer'
+    )
+);
 
 const EDITOR_IFRAME_PROTOCOLS = ['http:', 'https:'];
 
@@ -165,14 +171,15 @@ export const StyledContainer = forwardRef<HTMLDivElement, StyledContainerProps>(
 
     if (node.properties.document_editor) {
       children.push(
-        <DocumentEditorContainer
-          key={`docx:${node.id}`}
-          containerId={node.id}
-          formId={formId}
-          editMode={editMode}
-          previewType={documentEditorPreviewType}
-          assistantEnabled={assistantEnabled}
-        />
+        <React.Suspense key={`docx:${node.id}`} fallback={null}>
+          <DocumentEditorContainer
+            containerId={node.id}
+            formId={formId}
+            editMode={editMode}
+            previewType={documentEditorPreviewType}
+            assistantEnabled={assistantEnabled}
+          />
+        </React.Suspense>
       );
     }
 
