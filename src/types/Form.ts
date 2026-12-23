@@ -18,6 +18,11 @@ export type Trigger = {
   // Other servars changed by the same interaction, e.g. the city/state/country
   // an address autocomplete fills alongside the address line.
   _relatedServarIds?: string[];
+  // The table whose cell edit fired a change, so a rule bound to the table
+  // runs for a column no form field element backs (a hidden field).
+  _elementId?: string;
+  // Table cell edits only: every edited row of the column, `repeatIndex` first.
+  rowIndices?: number[];
   text?: string;
   type:
     | 'button'

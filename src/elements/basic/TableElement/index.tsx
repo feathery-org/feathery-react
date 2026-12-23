@@ -35,7 +35,7 @@ import { Pagination } from './Pagination';
 import { ActionButtons, UnverifyIcon } from './Actions';
 import { EmptyState } from './EmptyState';
 import { EditableCell } from './EditableCell';
-import { getNextEditableCell } from './utils';
+import { getNextEditableCell, writesAfterRowDeletes } from './utils';
 import { DeleteConfirm } from './DeleteConfirm';
 import { useTableData } from './useTableData';
 import { useTableMutations } from './useTableMutations';
@@ -163,7 +163,9 @@ function TableElement({
   submitCustom = () => {},
   editMode = false,
   buttonLoaders = {},
-  client
+  client,
+  servarByKey,
+  onCellsChange
 }: any) {
   const styles = useMemo(
     () => applyTableStyles(responsiveStyles),
@@ -181,6 +183,11 @@ function TableElement({
       ? !!element.properties?.hub_id_field_key
       : !!element.properties?.hub_id) &&
     !editMode;
+  // Only a table whose columns are form fields reports cell edits to change
+  // rules: any other source saves its rows elsewhere, under keys that are not
+  // fields a rule could be bound to.
+  const reportsCellChanges =
+    (element.properties?.data_source ?? 'fields') === 'fields';
 
   const wantsSpreadsheet = element.properties?.display_mode === 'spreadsheet';
 
@@ -314,6 +321,15 @@ function TableElement({
       : undefined
   });
 
+  // The form hands over a new callback every render; the edit handlers must
+  // not change identity with it.
+  const onCellsChangeRef = useRef(onCellsChange);
+  onCellsChangeRef.current = onCellsChange;
+  const onCellsChangeStable = useCallback(
+    (writes: CellWrite[]) => onCellsChangeRef.current?.(writes),
+    []
+  );
+
   const fieldMutations = useTableMutations({
     columns: baseColumns,
     rowDefaults: element.properties?.row_defaults,
@@ -325,7 +341,8 @@ function TableElement({
     setCurrentPage,
     setSearchQuery,
     searchQuery,
-    onMutate
+    onMutate,
+    onCellsChange: reportsCellChanges ? onCellsChangeStable : undefined
   });
 
   // Hub writes go to the Data Hub, and 2d_array writes replace the whole array
@@ -363,7 +380,12 @@ function TableElement({
 
   const isSpreadsheet = wantsSpreadsheet;
   const hubLocked = isHub && (hub.loading || hub.rowsStale);
-  const canEdit = enableEditing && !isTransposed && !hubLocked;
+  // A flipped field-backed table edits like an upright one: each cell is still
+  // one (field, row) pair. A flipped Hub or 2d_array table stays read-only, and
+  // no flipped table adds or deletes rows, which would be adding or deleting
+  // its columns.
+  const canEdit =
+    enableEditing && !hubLocked && !(isTransposed && (isHub || is2dArray));
   // Locking stale rows must not turn an editable table into a row action.
   const allowsRowClick =
     !isSpreadsheet &&
@@ -372,12 +394,15 @@ function TableElement({
   // A 2d_array table has no columns to add a row to until its header row
   // exists.
   const canAddRows =
-    canEdit && enableAddDeleteRows && (!is2dArray || arraySource.canAddRow);
+    canEdit &&
+    enableAddDeleteRows &&
+    !isTransposed &&
+    (!is2dArray || arraySource.canAddRow);
   // The spreadsheet has its own trailing "add row" strip and a row-header
   // context menu, so the toolbar button would be a second way to do the same
   // thing.
   const showAddRow = canAddRows && !isSpreadsheet;
-  const canDeleteRows = canEdit && enableAddDeleteRows;
+  const canDeleteRows = canAddRows;
   const hasOverflowMenu = actions.length > 1;
   const showStandaloneDeleteColumn = canDeleteRows && !hasOverflowMenu;
   // Sending a Hub row back for review lives where delete does: in the
@@ -450,11 +475,13 @@ function TableElement({
           paginatedRowIndices,
           columns.length,
           { rowIndex, colIndex },
-          backward
+          backward,
+          // A flipped table's first column holds the field names.
+          isTransposed ? 1 : 0
         )
       );
     },
-    [paginatedRowIndices, columns.length]
+    [paginatedRowIndices, columns.length, isTransposed]
   );
   const handleCancelDelete = useCallback(() => setDeleteRowIndex(null), []);
   const deleteIconRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
@@ -673,8 +700,9 @@ function TableElement({
    * those are enforced when the step is submitted.
    */
   const cellRules = useMemo(
-    () => (isHub ? hub.cellRules : fieldCellRules(columns)),
-    [isHub, hub.cellRules, columns]
+    // The table's own columns, not the stand-ins a flipped table renders.
+    () => (isHub ? hub.cellRules : fieldCellRules(baseColumns, servarByKey)),
+    [isHub, hub.cellRules, baseColumns, servarByKey]
   );
 
   /**
@@ -862,12 +890,18 @@ function TableElement({
     // deletion already submits every column.
     if (writes.length)
       handleCellsEdit(writes, {
-        submitAllColumns: pendingAddRowsRef.current.size > 0
+        submitAllColumns: pendingAddRowsRef.current.size > 0,
+        // With rows being deleted too, the change is reported below, by the
+        // rows the edits end up on.
+        notify: !deletedRows.length
       });
     pendingEdits.clear();
     if (deletedRows.length) {
       bumpRowIdentity();
       deletedRows.forEach((rowIndex) => handleDeleteRow(rowIndex));
+      const kept = writesAfterRowDeletes(writes, deletedRows);
+      if (kept.length && reportsCellChanges && !editMode)
+        onCellsChangeStable(kept);
     }
     // Nothing is provisional any more (a Hub row still without an entry is
     // tracked by the Hub source itself).
@@ -877,6 +911,10 @@ function TableElement({
     handleCellsEdit,
     handleDeleteRow,
     bumpRowIdentity,
+    onCellsChangeStable,
+    isHub,
+    reportsCellChanges,
+    editMode,
     isSaveBlocked,
     is2dArray,
     arraySource.handleSaveEdits
@@ -1209,7 +1247,9 @@ function TableElement({
           : {})
       })),
       rowCount: baseNumRows,
-      canEditCells: canEdit,
+      // Host and assistant writes go through the grid's (row, column) paths,
+      // which a flipped table does not have.
+      canEditCells: canEdit && !isTransposed,
       canAddRows,
       canDeleteRows,
       showsActions: !isSpreadsheet && actions.length > 0,
@@ -1862,7 +1902,8 @@ function TableElement({
                           handleTransposedSort(rowIndex);
                         } else if (
                           isTransposed &&
-                          originalRowIndex !== undefined
+                          originalRowIndex !== undefined &&
+                          !canEdit
                         ) {
                           e.stopPropagation();
                           const originalRowData: Record<string, any> = {};
@@ -1929,13 +1970,15 @@ function TableElement({
                               </span>
                             </div>
                           ) : canEdit &&
+                            !isFirstColInTranspose &&
                             !(
                               isHub && hub.readOnlyKeys.has(column.field_key)
                             ) ? (
                             <EditableCell
                               value={cellValue}
-                              fieldKey={column.field_key}
-                              rowIndex={rowIndex}
+                              fieldKey={cellFieldKey}
+                              rowIndex={originalRowIndex ?? rowIndex}
+                              options={cellRules[cellFieldKey]?.options}
                               isEditing={
                                 editingCell?.rowIndex === rowIndex &&
                                 editingCell?.colIndex === colIndex
