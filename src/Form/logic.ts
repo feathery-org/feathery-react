@@ -561,6 +561,39 @@ function areFieldValuesEqual(previous: unknown, next: unknown): boolean {
   return false;
 }
 
+// Starts watching a client-side rule run for the submission's activity log.
+// Call the returned function when the run ends, with its error if it failed.
+export const clientRuleRunLogger = (
+  client: any,
+  logicRule: LogicRule,
+  stepKey?: string
+) => {
+  if (!client.logsActivity()) return undefined;
+
+  const before: Record<string, unknown> = { ...fieldValues };
+  const startedAt = Date.now();
+  return (error?: string) => {
+    const after: Record<string, unknown> = fieldValues;
+    const changedFields = Object.keys({ ...before, ...after }).filter(
+      (key) => !areFieldValuesEqual(before[key], after[key])
+    );
+    client.recordActivity({
+      type: 'rule.run',
+      status: error === undefined ? 'ok' : 'error',
+      step_key: stepKey,
+      payload: {
+        rule_id: logicRule.id,
+        name: logicRule.name,
+        trigger: logicRule.trigger_event,
+        server_side: false,
+        duration_ms: Date.now() - startedAt,
+        changed_fields: changedFields,
+        ...(error === undefined ? {} : { error })
+      }
+    });
+  };
+};
+
 export const runServerSideLogic = async (
   logicRule: ServerSideLogicRule,
   client: any,
