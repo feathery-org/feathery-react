@@ -181,6 +181,8 @@ describe('ButtonGroupField option extensions', () => {
     const disabled = getByRole('button', { name: 'Revocable' });
     expect(disabled).toHaveAttribute('aria-disabled', 'true');
     expect(disabled).toHaveAttribute('tabindex', '-1');
+    // Styled with the field's Disabled style, like checkbox group options
+    expect(disabled).toHaveStyle({ filter: 'brightness(0.9)' });
     fireEvent.click(disabled);
     expect(onClick).not.toHaveBeenCalled();
     fireEvent.click(getByRole('button', { name: 'Irrevocable' }));
@@ -278,7 +280,7 @@ describe('ButtonGroupField option extensions', () => {
 
   it('shows the static options in the builder canvas', () => {
     fieldValues.people = ['p1', 'p2', 'p3'];
-    const { queryAllByRole, container } = renderField(
+    const { queryAllByRole } = renderField(
       element({}, { options_source_field_key: 'people' }),
       { editMode: 'editable' }
     );
@@ -286,37 +288,6 @@ describe('ButtonGroupField option extensions', () => {
       'Revocable',
       'Irrevocable'
     ]);
-    // ...with a note that the live form reads them from the field
-    expect(
-      container.querySelector('[data-feathery-option-source-note]')?.textContent
-    ).toBe('Options from people');
-  });
-
-  it('notes a source field the builder has only by id', () => {
-    const { container } = renderField(
-      element(
-        {},
-        { options_source_field: 'abc', options_source_field_type: 'hidden' }
-      ),
-      { editMode: 'editable' }
-    );
-    expect(
-      container.querySelector('[data-feathery-option-source-note]')?.textContent
-    ).toBe('Options from a field');
-  });
-
-  it('adds no source note on the live form or without a source', () => {
-    fieldValues.people = ['p1'];
-    const live = renderField(
-      element({}, { options_source_field_key: 'people' })
-    );
-    expect(
-      live.container.querySelector('[data-feathery-option-source-note]')
-    ).toBeNull();
-    const plain = renderField(element(), { editMode: 'editable' });
-    expect(
-      plain.container.querySelector('[data-feathery-option-source-note]')
-    ).toBeNull();
   });
 
   it('does not give sourced options the static images or icons', () => {
@@ -377,23 +348,6 @@ describe('ButtonGroupField option extensions', () => {
     ).toBe('選択肢がありません');
   });
 
-  it('prefers the custom empty-state text over the translation', () => {
-    fieldValues.people = [];
-    const { container } = renderField(
-      element(
-        {},
-        {
-          options_source_field_key: 'people',
-          no_options_text: 'Add a person first',
-          translate: { no_options: '選択肢がありません' }
-        }
-      )
-    );
-    expect(
-      container.querySelector('[data-feathery-option-empty]')?.textContent
-    ).toBe('Add a person first');
-  });
-
   it('registers sourced labels for text variables', () => {
     fieldValues.people = ['p1', 'p2'];
     fieldValues.people_names = ['Tim Barr', 'John Bond'];
@@ -420,7 +374,6 @@ describe('ButtonGroupField option extensions', () => {
         description_font_color: '6b7280',
         tag_background_color: 'eef2ff',
         tag_font_color: '3730a3',
-        indicator_color: 'd1d5db',
         selected_indicator_color: '2563eb',
         selected_shadow_spread_radius: 3,
         selected_shadow_color: '2563eb33'
@@ -436,35 +389,10 @@ describe('ButtonGroupField option extensions', () => {
       backgroundColor: '#eef2ff',
       color: '#3730a3'
     });
-    expect(styles.getTarget('indicator').color).toBe('#d1d5db');
     expect(styles.getTarget('indicatorSelected').color).toBe('#2563eb');
     expect(styles.getTarget('active').boxShadow).toBe(
       '0px 0px 0px 3px #2563eb33'
     );
-  });
-
-  it('keeps the selected indicator color under a mobile unselected override', () => {
-    const el: any = element(
-      {},
-      {},
-      { indicator_color: 'd1d5db', selected_indicator_color: '2563eb' }
-    );
-    el.mobile_styles = { indicator_color: '9ca3af' };
-    const styles = applyFieldStyles(el, new ResponsiveStyles(el, [], true));
-    const selected = styles.getTarget('indicatorSelected');
-    expect(selected.color).toBe('#2563eb');
-    expect(selected['@media (max-width: 478px)']).toEqual({
-      color: '#2563eb'
-    });
-    expect(styles.getTarget('indicator')['@media (max-width: 478px)']).toEqual({
-      color: '#9ca3af'
-    });
-  });
-
-  it('falls back to the unselected indicator color when selected', () => {
-    const el = element({}, {}, { indicator_color: 'd1d5db' });
-    const styles = applyFieldStyles(el, new ResponsiveStyles(el, [], false));
-    expect(styles.getTarget('indicatorSelected').color).toBe('#d1d5db');
   });
 
   it("passes 'transparent' and '#'-prefixed colors through", () => {

@@ -1,7 +1,8 @@
 import React from 'react';
 
 const SIZE = 16;
-const DEFAULT_COLOR = '#9ca3af';
+const DEFAULT_COLOR = '#D1D5DB';
+const DEFAULT_SELECTED_COLOR = '#9ca3af';
 
 /**
  * Radio dot or checkbox shown at the start of a button group option. It only
@@ -41,10 +42,10 @@ export default function OptionIndicator({
         borderRadius: radio ? '50%' : '4px',
         borderStyle: 'solid',
         borderWidth: radio && selected ? '5px' : '1.5px',
-        // The indicator colors (mobile overrides included) set `color`, which
+        // The selected color (mobile override included) sets `color`, which
         // the border and a checked box's fill follow
-        color: DEFAULT_COLOR,
-        ...styles.getTarget(selected ? 'indicatorSelected' : 'indicator'),
+        color: selected ? DEFAULT_SELECTED_COLOR : DEFAULT_COLOR,
+        ...(selected ? styles.getTarget('indicatorSelected') : {}),
         borderColor: 'currentColor',
         // The centre shows the option's own background, so it suits light
         // and dark themes alike

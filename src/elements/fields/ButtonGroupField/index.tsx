@@ -17,8 +17,8 @@ import { fieldValues } from '../../../utils/init';
 import OptionIndicator from './OptionIndicator';
 import { registerDynamicOptionLabels } from '../../../utils/optionLabels';
 
-// Fallback for the empty state when the form sets no text or translation for
-// it, matching the multiselect dropdown's
+// Fallback for the empty state when the form has no translation for it,
+// matching the multiselect dropdown's
 const DEFAULT_NO_OPTIONS = 'No options';
 
 function ButtonGroupField({
@@ -101,18 +101,6 @@ function ButtonGroupField({
     );
   }, [servar.key, sourceLabelsKey]);
 
-  // In the builder, say where the options come from, since the canvas shows
-  // the static ones in their place
-  const sourceKey =
-    properties.options_source_field_key ||
-    (properties.options_source_field ? '' : null);
-  const editSourceNote =
-    editMode && sourceKey !== null
-      ? sourceKey
-        ? `Options from ${sourceKey}`
-        : 'Options from a field'
-      : '';
-
   const showIndicator = !!properties.show_option_indicator;
   const showAvatars = !!properties.show_option_avatars;
   const indicatorType = servar.metadata?.multiple ? 'checkbox' : 'radio';
@@ -145,25 +133,10 @@ function ButtonGroupField({
         }}
         {...elementProps}
       >
-        {editSourceNote && (
-          <div
-            data-feathery-option-source-note=''
-            css={{
-              width: '100%',
-              fontSize: '0.85em',
-              fontStyle: 'italic',
-              opacity: 0.7
-            }}
-          >
-            {editSourceNote}
-          </div>
-        )}
         {fromSource && !options.length && (
           // The source field has no values yet, so there's nothing to choose
           <div data-feathery-option-empty='' css={{ width: '100%' }}>
-            {properties.no_options_text ||
-              properties.translate?.no_options ||
-              DEFAULT_NO_OPTIONS}
+            {properties.translate?.no_options || DEFAULT_NO_OPTIONS}
           </div>
         )}
         {options.map((option: any, index: number) => {
@@ -240,7 +213,9 @@ function ButtonGroupField({
                 boxSizing: 'border-box',
                 cursor: optionLocked ? 'not-allowed' : 'pointer',
                 ...responsiveStyles.getTarget('field'),
-                ...(optionDisabled ? { opacity: 0.5 } : {}),
+                ...(optionDisabled
+                  ? responsiveStyles.getTarget('disabled')
+                  : {}),
                 '&:hover': hoverStylesGuard(
                   optionInactive
                     ? {}
