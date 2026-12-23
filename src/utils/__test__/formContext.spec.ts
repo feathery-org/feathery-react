@@ -478,6 +478,92 @@ describe('feathery.generateDocuments logic-rule method routing', () => {
     expect(flow.mock.calls[1][0]).not.toHaveProperty('editor_read_only');
   });
 
+  describe('editorContainer', () => {
+    const steps = {
+      review: {
+        subgrids: [
+          { id: 'plain-grid', key: 'Plain', properties: {} },
+          {
+            id: 'grid-uuid',
+            key: 'ContractEditor',
+            properties: { document_editor: true }
+          }
+        ]
+      }
+    };
+
+    beforeEach(() => {
+      setFormInternalState(uuid, {
+        fields: {},
+        client,
+        steps,
+        generateEnvelopeFlow: flow
+      } as any);
+    });
+
+    it.each(['grid-uuid', 'ContractEditor'])(
+      'targets the container named by %s through editor_mode',
+      async (ref) => {
+        await getFormContext(uuid).generateDocuments({
+          documentIds: ['tpl-1'],
+          envelopeAction: 'open_in_editor',
+          toolbarActions: ['sign'],
+          editorContainer: ref
+        });
+        expect(flow.mock.calls[0][0].editor_mode).toBe('grid-uuid');
+        expect(flow.mock.calls[0][0].envelope_action).toBe('open_in_editor');
+      }
+    );
+
+    it('leaves editor_mode off without a container', async () => {
+      await getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        envelopeAction: 'open_in_editor'
+      });
+      expect(flow.mock.calls[0][0]).not.toHaveProperty('editor_mode');
+    });
+
+    it('rejects a container that is not a document editor', async () => {
+      await expect(
+        getFormContext(uuid).generateDocuments({
+          documentIds: ['tpl-1'],
+          envelopeAction: 'open_in_editor',
+          editorContainer: 'Plain'
+        })
+      ).rejects.toThrow('no document editor container with id or key Plain');
+      expect(flow).not.toHaveBeenCalled();
+    });
+
+    it("requires envelopeAction 'open_in_editor'", async () => {
+      await expect(
+        getFormContext(uuid).generateDocuments({
+          documentIds: ['tpl-1'],
+          envelopeAction: 'sign',
+          editorContainer: 'grid-uuid'
+        })
+      ).rejects.toThrow(
+        "editorContainer requires envelopeAction 'open_in_editor'"
+      );
+      expect(flow).not.toHaveBeenCalled();
+    });
+
+    it('requires a mounted <Form />', async () => {
+      setFormInternalState(uuid, {
+        fields: {},
+        client,
+        steps,
+        generateEnvelopeFlow: undefined
+      } as any);
+      await expect(
+        getFormContext(uuid).generateDocuments({
+          documentIds: ['tpl-1'],
+          envelopeAction: 'open_in_editor',
+          editorContainer: 'grid-uuid'
+        })
+      ).rejects.toThrow('editorContainer requires a mounted <Form />');
+    });
+  });
+
   it('captures independent Quik copies before flushing saved fields', async () => {
     const signerIds = { '1own': 'person-first' };
     const source = {
@@ -1152,7 +1238,12 @@ describe('feathery.dataHubAction form file references', () => {
       draft: false,
       getNoSave: () => false
     };
-    setFormInternalState(uuid, { fields: {}, client, steps } as any);
+    setFormInternalState(uuid, {
+      fields: {},
+      client,
+      steps,
+      generateEnvelopeFlow: undefined
+    } as any);
   });
 
   it('files form fields on create/update only', async () => {

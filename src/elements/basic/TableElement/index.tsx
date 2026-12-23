@@ -73,6 +73,8 @@ import {
 import { sampleRowCount, validationColors } from './spreadsheet/styles';
 import { AddColumnHandler, CellWrite, GetCellShading } from './types';
 import { STATUS_HUB_FIELD_ID, UNVERIFY_ACTION_LABEL } from './hubStatus';
+import { use2dArrayTableSource } from './use2dArrayTableSource';
+import { exampleArrayColumns } from './exampleData';
 import { TrashIcon } from '../../components/icons';
 import { clearUnsavedWork, setUnsavedWork } from '../../../utils/unsavedWork';
 import {
@@ -97,6 +99,7 @@ import { TABLE_CLASS } from './classNames';
 
 const rowHiddenMessage = (rowIndex: number) =>
   `Row ${rowIndex} is hidden by a column filter right now.`;
+const EMPTY_ERRORS: string[] = [];
 
 // An entry id a form field holds as its value, alone or in a list. One the
 // form's host wrote into a field never counts, even if the person later picks
@@ -201,10 +204,35 @@ function TableElement({
     blockRefetch: hasPendingEdits
   });
 
+  // 2d_array tables read every row from one hidden field holding an array of
+  // arrays, whose first row is the headers (live forms only; the builder
+  // renders placeholder columns because the value is not known until runtime).
+  const is2dArray = element.properties?.data_source === '2d_array' && !editMode;
+  const arraySource = use2dArrayTableSource({
+    element,
+    updateFieldValues,
+    submitCustom,
+    onMutate,
+    dataVersion,
+    enabled: is2dArray
+  });
+  const is2dArrayPreview =
+    element.properties?.data_source === '2d_array' && editMode;
+
   const elementForData = useMemo(() => {
+    // Both Hub and 2d_array derive their columns rather than using the
+    // designer-configured ones; the builder preview has no value to derive
+    // from, so it falls back to placeholders.
+    const sourceColumns = () => {
+      if (isHub) return hub.hubColumns;
+      if (is2dArray) return arraySource.arrayColumns;
+      if (is2dArrayPreview) return exampleArrayColumns();
+      return null;
+    };
+    const derivedColumns = sourceColumns();
     const properties = {
       ...element.properties,
-      ...(isHub ? { columns: hub.hubColumns } : {}),
+      ...(derivedColumns ? { columns: derivedColumns } : {}),
       // Features the spreadsheet has no place for. They are overridden here
       // rather than cleared off the element, so switching back to the classic
       // table restores whatever the builder had configured.
@@ -219,7 +247,15 @@ function TableElement({
         : {})
     };
     return { ...element, properties };
-  }, [isHub, element, hub.hubColumns, wantsSpreadsheet]);
+  }, [
+    isHub,
+    is2dArray,
+    is2dArrayPreview,
+    element,
+    hub.hubColumns,
+    arraySource.arrayColumns,
+    wantsSpreadsheet
+  ]);
 
   const {
     // search
@@ -271,7 +307,11 @@ function TableElement({
       ? sampleRowCount(element.styles?.height_unit, element.styles?.height)
       : undefined,
     dataVersion,
-    externalFieldValues: isHub ? hub.hubFieldValues : undefined
+    externalFieldValues: isHub
+      ? hub.hubFieldValues
+      : is2dArray
+      ? arraySource.arrayFieldValues
+      : undefined
   });
 
   const fieldMutations = useTableMutations({
@@ -288,22 +328,28 @@ function TableElement({
     onMutate
   });
 
-  // In Hub mode the writes go to the Data Hub instead of form field values.
+  // Hub writes go to the Data Hub, and 2d_array writes replace the whole array
+  // in its hidden field, instead of writing one field per column.
+  // Stable across renders, unlike the source objects themselves.
+  const hasExternalSource = isHub || is2dArray;
+  const activeSource = isHub ? hub : is2dArray ? arraySource : null;
   const {
     handleAddRow,
     handleInsertRow,
     handleDeleteRow,
     handleCellEdit,
     handleCellsEdit
-  } = isHub
+  } = activeSource
     ? {
-        handleAddRow: hub.handleAddRow,
-        handleInsertRow: hub.handleInsertRow,
-        handleDeleteRow: hub.handleDeleteRow,
-        handleCellEdit: hub.handleCellEdit,
-        handleCellsEdit: hub.handleCellsEdit
+        handleAddRow: activeSource.handleAddRow,
+        handleInsertRow: activeSource.handleInsertRow,
+        handleDeleteRow: activeSource.handleDeleteRow,
+        handleCellEdit: activeSource.handleCellEdit,
+        handleCellsEdit: activeSource.handleCellsEdit
       }
     : fieldMutations;
+
+  const sourceErrors = activeSource?.errors ?? EMPTY_ERRORS;
 
   /**
    * Adding a column only has a meaning for a data source that owns its own
@@ -323,7 +369,10 @@ function TableElement({
     !isSpreadsheet &&
     !isTransposed &&
     (!enableEditing || (isHub && hub.loading));
-  const canAddRows = canEdit && enableAddDeleteRows;
+  // A 2d_array table has no columns to add a row to until its header row
+  // exists.
+  const canAddRows =
+    canEdit && enableAddDeleteRows && (!is2dArray || arraySource.canAddRow);
   // The spreadsheet has its own trailing "add row" strip and a row-header
   // context menu, so the toolbar button would be a second way to do the same
   // thing.
@@ -455,9 +504,9 @@ function TableElement({
     setDeleteRowIndex(null);
     bumpRowIdentity();
     handleAddRow();
-    // Hub mutations don't own search/pagination; mirror the field-mode UX so the
-    // new row is visible (field mode does this inside useTableMutations).
-    if (isHub) {
+    // Only useTableMutations owns search/pagination, so the other sources
+    // mirror the field-mode UX here to keep the new row visible.
+    if (hasExternalSource) {
       if (searchQuery) setSearchQuery('');
       if (enablePagination) setCurrentPage(0);
     }
@@ -470,7 +519,7 @@ function TableElement({
   }, [
     handleAddRow,
     bumpRowIdentity,
-    isHub,
+    hasExternalSource,
     searchQuery,
     setSearchQuery,
     enablePagination,
@@ -799,6 +848,15 @@ function TableElement({
     if (isSaveBlocked) return;
     const { writes, deletedRows } = pendingEdits;
     if (!writes.length && !deletedRows.length) return;
+    if (is2dArray) {
+      // The whole array is one value, so edits and deletions go up together
+      // as a single write.
+      arraySource.handleSaveEdits(writes, deletedRows);
+      pendingEdits.clear();
+      if (deletedRows.length) bumpRowIdentity();
+      setPendingAddRows(new Set());
+      return;
+    }
     // With rows added since the last save, the edits go up with every column
     // in full so those rows' default and blank cells are saved too. A row
     // deletion already submits every column.
@@ -819,7 +877,9 @@ function TableElement({
     handleCellsEdit,
     handleDeleteRow,
     bumpRowIdentity,
-    isSaveBlocked
+    isSaveBlocked,
+    is2dArray,
+    arraySource.handleSaveEdits
   ]);
 
   const revision = useMemo(() => uuidv4(), [pendingEdits, pendingAddRows]);
@@ -969,6 +1029,9 @@ function TableElement({
     // otherwise Discard would leave an empty row (and, for a Hub, one that
     // blocks every background refetch) that nothing else can clean up.
     if (isHub) hub.discardNewRows();
+    // The rows live in one array value, not in one field per column.
+    else if (is2dArray)
+      arraySource.handleRemoveRowsLocal([...pendingAddRowsRef.current]);
     else {
       [...pendingAddRowsRef.current]
         .sort((a, b) => b - a)
@@ -981,6 +1044,8 @@ function TableElement({
     bumpRowIdentity,
     isHub,
     hub.discardNewRows,
+    is2dArray,
+    arraySource.handleRemoveRowsLocal,
     fieldMutations.handleRemoveRowLocal
   ]);
 
@@ -1595,10 +1660,10 @@ function TableElement({
           )}
         </div>
       )}
-      {isHub && hub.errors.length > 0 && (
+      {sourceErrors.length > 0 && (
         <div role='alert' className={TABLE_CLASS.error} css={errorBannerStyle}>
           <ul>
-            {hub.errors.map((error, index) => (
+            {sourceErrors.map((error: string, index: number) => (
               <li key={`${error}-${index}`}>{error}</li>
             ))}
           </ul>

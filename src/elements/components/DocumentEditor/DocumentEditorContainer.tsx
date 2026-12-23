@@ -10,7 +10,7 @@ import DocxEditor from '../DocxEditor';
 import EditorPreview from './EditorPreview';
 import DocumentTabs from './DocumentTabs';
 import PptxDocumentPacket from './PptxDocumentPacket';
-import { useDocumentPacket } from './useDocumentPacket';
+import { pendingPacket, useDocumentPacket } from './useDocumentPacket';
 import {
   EDITOR_PLACEHOLDER_ERROR_COLOR,
   EDITOR_PLACEHOLDER_STYLE
@@ -19,6 +19,7 @@ import SignedEnvelopeView from '../DocxEditor/SignedEnvelopeView';
 import FeatheryClient, { API_URL } from '../../../utils/featheryClient';
 import {
   envelopeSourceUrl,
+  type DocumentPacket,
   type EditorEnvelope as Envelope
 } from './documentPacket';
 import { featheryWindow, openTab } from '../../../utils/browser';
@@ -85,6 +86,32 @@ function resolveTargetAction(containerId?: string): {
     }
   }
   return {};
+}
+
+type TargetAction = ReturnType<typeof resolveTargetAction>;
+
+// A packet from feathery.generateDocuments carries its own action, since no
+// button holds it.
+function sdkTarget(packet?: DocumentPacket): TargetAction | undefined {
+  return packet?.action
+    ? { action: packet.action, formKey: packet.formKey }
+    : undefined;
+}
+
+// The action behind the documents on screen: the packet's own, else the button
+// that targets this container. `adoptPacket` runs only once a new packet has
+// opened, so a failed regenerate can't pair the old document with new signers.
+function useTargetAction(containerId?: string) {
+  const [sdk, setSdk] = useState(() => sdkTarget(pendingPacket(containerId)));
+  const adoptPacket = useCallback(
+    (packet: DocumentPacket) => setSdk(sdkTarget(packet)),
+    []
+  );
+  const target = useMemo(
+    () => sdk ?? resolveTargetAction(containerId),
+    [sdk, containerId]
+  );
+  return { target, adoptPacket };
 }
 
 // How it was sent: this session's record, else the backend's.
@@ -187,11 +214,8 @@ export default function DocumentEditorContainer({
   previewType?: 'docx' | 'pptx' | 'generic';
   assistantEnabled?: boolean;
 }) {
-  const {
-    action: targetAction,
-    formKey,
-    buttonId
-  } = useMemo(() => resolveTargetAction(containerId), [containerId]);
+  const { target, adoptPacket } = useTargetAction(containerId);
+  const { action: targetAction, formKey, buttonId } = target;
   // Carries the form key and draft flag so getCurrentEnvelope,
   // finalizeEnvelope, and finalizeEnvelopeReview scope to the workflow and
   // resolve unpublished draft document overrides in draft preview.
@@ -240,6 +264,7 @@ export default function DocumentEditorContainer({
     editMode,
     load: loadCurrentEnvelope,
     beforeReplace,
+    onPacketOpened: adoptPacket,
     saveOnSwitch: (current, next) =>
       current?.type !== 'pptx' || next?.type !== 'pptx'
   });

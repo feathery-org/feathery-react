@@ -1717,10 +1717,10 @@
     minimatch "^3.1.2"
     strip-json-comments "^3.1.1"
 
-"@feathery/client-utils@0.27.2":
-  version "0.27.2"
-  resolved "https://registry.yarnpkg.com/@feathery/client-utils/-/client-utils-0.27.2.tgz#9dc8f9fc498e3552fed75fcb24579f495633b9a8"
-  integrity sha512-rxR7pVNpFNXnHV6fiEkPWk/4veOsNGBWpZwzizPRU9Gx2EAwtLVua3m34CbMNcapdaLl4iGM2rKKP/xwjZ1CTw==
+"@feathery/client-utils@0.28.0":
+  version "0.28.0"
+  resolved "https://registry.yarnpkg.com/@feathery/client-utils/-/client-utils-0.28.0.tgz#67554540445d0c2871e0c50a62b43df19f7fca1b"
+  integrity sha512-75zCbfBZGTpJ6gdom0frkQ79uWmDnCTAi1NSB9OnHzHXHbpvqHGOreyPqeJu+I32Laj9htLx5KHcye4ggDdv1A==
 
 "@fingerprintjs/fingerprintjs@5.1.0":
   version "5.1.0"
