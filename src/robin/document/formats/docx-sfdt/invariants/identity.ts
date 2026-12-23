@@ -1,11 +1,31 @@
 /**
  * Structural identity: a content control holds what its place requires (inlines inside a
- * paragraph, blocks among blocks) and a paragraph holds inlines, so the native document never
- * receives a block the editor would drop on open.
+ * paragraph, blocks among blocks), a paragraph holds inlines, and a table, row, or cell holds at
+ * least one row, cell, or block, so the editor never opens a container it would drop or fail on
  */
 import type { Invariant } from '../../../pack';
+import type { NfNode } from '../../../tree';
 import { KIND } from '../adapter/keys';
 import { refusal } from './common';
+
+const NON_EMPTY_LIST: Partial<Record<string, string>> = {
+  [KIND.table]: 'rows',
+  [KIND.row]: 'cells',
+  [KIND.cell]: 'blocks'
+};
+
+function missingContent(node: NfNode, placementKey: string): boolean {
+  if (node.kind === KIND.paragraph) return !Array.isArray(node.inlines);
+  const listKey = NON_EMPTY_LIST[node.kind];
+  if (listKey) {
+    const list = node[listKey];
+    return !Array.isArray(list) || list.length === 0;
+  }
+  if (node.kind !== KIND.control) return false;
+  const inInlines =
+    placementKey === 'inlines' || placementKey.endsWith('/inlines');
+  return inInlines ? !Array.isArray(node.inlines) : !Array.isArray(node.blocks);
+}
 
 export const controlShape: Invariant = {
   name: 'control',
@@ -14,26 +34,19 @@ export const controlShape: Invariant = {
     const bad = [...created, ...changed]
       .map((id) => after.get(id))
       .filter(
-        (n) => n && (n.kind === KIND.control || n.kind === KIND.paragraph)
-      )
-      .filter((n) => {
-        if (n?.kind === KIND.paragraph) return !Array.isArray(n.inlines);
-        const key = after.placement(n?.id as string)?.key ?? '';
-        const inInlines = key === 'inlines' || key.endsWith('/inlines');
-        return inInlines
-          ? !Array.isArray(n?.inlines)
-          : !Array.isArray(n?.blocks);
-      });
+        (n): n is NfNode =>
+          !!n && missingContent(n, after.placement(n.id)?.key ?? '')
+      );
     if (!bad.length) return [];
     return [
       refusal(
         'control',
-        `control(s) ${bad
-          .map((n) => n?.id)
+        `node(s) ${bad
+          .map((n) => n.id)
           .join(
             ', '
-          )} hold the wrong content for their place: a control inside a paragraph holds inlines, a control among blocks holds blocks, a paragraph holds inlines, empty when it has none.`,
-        bad.map((n) => ({ id: n?.id })),
+          )} hold the wrong content for their place: a control inside a paragraph holds inlines, a control among blocks holds blocks, a paragraph holds inlines (empty when it has none), and a table, row, or cell holds at least one row, cell, or block.`,
+        bad.map((n) => ({ id: n.id })),
         ['control']
       )
     ];
