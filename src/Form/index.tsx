@@ -74,6 +74,7 @@ import {
   getVisiblePositions
 } from '../utils/hideAndRepeats';
 import { getValueBoundReferences } from '../utils/valueBounds';
+import { getStyleStateReferences } from '../utils/styleStates';
 import {
   ensurePhoneValidator,
   isFieldValid,
@@ -1039,8 +1040,13 @@ function Form({
   // Figure out which fields are used in hide rules so that observed changes can be used
   // to trigger rerenders
   const hideIfFieldReferences = useMemo(() => {
-    if (activeStep) return getHideIfReferences(getAllElements(activeStep));
-    return new Set<string>();
+    if (!activeStep) return new Set<string>();
+    // Fields in style state conditions change how elements look, so they
+    // need the same rerenders as fields in hide rules.
+    return new Set([
+      ...getHideIfReferences(getAllElements(activeStep)),
+      ...getStyleStateReferences(activeStep.style_states)
+    ]);
   }, [activeStep?.id]);
 
   // Same idea for fields interpolated as {{key}} into text, buttons, tooltips,
