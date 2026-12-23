@@ -51,7 +51,11 @@ import {
   parseEnvelopeDocument,
   parseVersionList
 } from '../../elements/components/DocxEditor/history/validation';
-import { isDocusignSignAction, signsViaDocusign } from '../document';
+import {
+  isDocusignSignAction,
+  signsViaDocusign,
+  type FinalizeEnvelopeResponse
+} from '../document';
 import {
   withActiveRequestFormKey,
   withLinkRequestHeaders
@@ -1195,7 +1199,7 @@ export default class IntegrationClient {
     envelopeId: string,
     signers: Record<string, any>[] = [],
     signMethod?: string
-  ) {
+  ): Promise<FinalizeEnvelopeResponse> {
     const { userId } = initInfo();
     const url = `${API_URL}document/envelope/${envelopeId}/finalize/`;
     const options = {

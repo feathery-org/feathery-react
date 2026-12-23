@@ -36,7 +36,8 @@ import {
   isDocusignSignAction,
   fillerSigns,
   signButtonLabel,
-  signsViaDocusign
+  signsViaDocusign,
+  type FinalizeEnvelopeResponse
 } from '../../../utils/document';
 import { rebindRevisionGroups } from '../../../utils/documentEditorPrimitives';
 import {
@@ -576,7 +577,7 @@ export default function DocumentEditorContainer({
   const runSigningAction = useCallback(
     async (draft: boolean) => {
       if (!envelope) return;
-      let finalized: Record<string, any> | undefined;
+      let finalized: FinalizeEnvelopeResponse | undefined;
       // Both backends need a PDF carrying signature fields, and generation
       // skipped that conversion to keep the docx editable. One-way: this draft
       // stops being editable. Throws so nothing is sent unfinalized. It's also
@@ -660,7 +661,7 @@ export default function DocumentEditorContainer({
 
       // A signer id comes back only when the filler signs first. Without one
       // the envelope is someone else's to sign, so there's nothing to open.
-      if (!finalized?.signer_id) {
+      if (!finalized?.signer_id && !finalized?.sign_url) {
         if (finalized?.invited) {
           showSent('feathery');
           announce?.('Sent for Signature', targetAction?.documents);
@@ -668,7 +669,11 @@ export default function DocumentEditorContainer({
         return;
       }
       showSent('feathery');
-      const url = getSignUrl(finalized.signer_id, targetAction?.redirect);
+      const url = getSignUrl(
+        finalized.signer_id,
+        targetAction?.redirect,
+        finalized.sign_url
+      );
       setSignUrls((current) => ({ ...current, [envelope.id]: url }));
       if (targetAction?.redirect) featheryWindow().location.href = url;
       else openTab(url);
@@ -698,11 +703,15 @@ export default function DocumentEditorContainer({
         signerEntries(),
         'feathery'
       );
-      if (!finalized?.signer_id) {
+      if (!finalized?.signer_id && !finalized?.sign_url) {
         setOperationError('This document is waiting on another signer.');
         return;
       }
-      const url = getSignUrl(finalized.signer_id, targetAction?.redirect);
+      const url = getSignUrl(
+        finalized.signer_id,
+        targetAction?.redirect,
+        finalized.sign_url
+      );
       setSignUrls((current) => ({ ...current, [envelope.id]: url }));
       if (targetAction?.redirect) featheryWindow().location.href = url;
       else openTab(url);

@@ -281,7 +281,8 @@ import {
   editorContainerId,
   getSignUrl,
   isDocusignSignAction,
-  buildDocumentReviewTrigger
+  buildDocumentReviewTrigger,
+  type EnvelopeSignerResponse
 } from '../utils/document';
 import QuikFormViewer from '../elements/components/QuikFormViewer';
 import DataMappingModal from '../elements/components/dataMapping/DataMappingModal';
@@ -1661,10 +1662,19 @@ function Form({
               // Only ever opened as a signer: the batch returns the filler's
               // own token when they sign it, and there's nothing for them to
               // open when it doesn't.
-              const signers = data.signers ?? [];
-              const signerId = signers.find((s: any) => s.signer_id)?.signer_id;
-              if (signerId) openTab(getSignUrl(signerId, action.redirect));
-              else if (signers.some((s: any) => s.invited))
+              const signers: EnvelopeSignerResponse[] = data.signers ?? [];
+              const matchedSigner = signers.find(
+                (s) => s.signer_id || s.sign_url
+              );
+              if (matchedSigner)
+                openTab(
+                  getSignUrl(
+                    matchedSigner.signer_id,
+                    action.redirect,
+                    matchedSigner.sign_url
+                  )
+                );
+              else if (signers.some((s) => s.invited))
                 showEnvelopeOutcome(
                   ENVELOPE_FLOW_TOAST_ID,
                   'Sent for Signature',
@@ -3998,11 +4008,14 @@ function Form({
             // One entry comes back per signable envelope, carrying an id only
             // when the filler signs it first. One signer link covers the rest
             // of the batch they can sign.
-            const responseSigners = data.signers ?? [];
-            const matchedSigner = responseSigners.find((s: any) => s.signer_id);
+            const responseSigners: EnvelopeSignerResponse[] =
+              data.signers ?? [];
+            const matchedSigner = responseSigners.find(
+              (s) => s.signer_id || s.sign_url
+            );
             if (!matchedSigner) {
               // Nothing in the batch for the filler to sign themselves.
-              if (responseSigners.some((s: any) => s.invited))
+              if (responseSigners.some((s) => s.invited))
                 showEnvelopeOutcome(
                   envelopeId,
                   'Sent for Signature',
@@ -4011,7 +4024,11 @@ function Form({
               return;
             }
             // Sign files
-            const url = getSignUrl(matchedSigner.signer_id, action.redirect);
+            const url = getSignUrl(
+              matchedSigner.signer_id,
+              action.redirect,
+              matchedSigner.sign_url
+            );
             if (action.redirect) {
               const eventData: Record<string, any> = {
                 step_key: activeStep.key,

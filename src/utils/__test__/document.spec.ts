@@ -3,8 +3,10 @@ import {
   documentSourceUploadFields,
   editorContainerId,
   fillerSigns,
+  getSignUrl,
   isDocusignSignAction
 } from '../document';
+import { initState } from '../init';
 
 describe('documentSourceUploadFields', () => {
   const upload = { id: 'f-up', key: 'IdUpload', type: 'file_upload' };
@@ -249,5 +251,143 @@ describe('fillerSigns', () => {
     expect(fillerSigns([{ filler: true }])).toBe(true);
     // Someone else may sign first, so the press can just invite them
     expect(fillerSigns([{ filler: true }, { filler: false }])).toBe(false);
+  });
+});
+
+describe('getSignUrl', () => {
+  let origRegion: string;
+  let origSdkKey: string;
+  let origUserId: string | undefined;
+
+  beforeEach(() => {
+    origRegion = initState.region;
+    origSdkKey = initState.sdkKey;
+    origUserId = initState.userId;
+    initState.region = '';
+    initState.sdkKey = 'test-sdk-key';
+    initState.userId = 'user-42';
+  });
+
+  afterEach(() => {
+    initState.region = origRegion;
+    initState.sdkKey = origSdkKey;
+    initState.userId = origUserId;
+    jest.restoreAllMocks();
+  });
+
+  it('uses custom domain sign_url without redirect', () => {
+    expect(
+      getSignUrl('signer-uuid', undefined, 'https://docs.acme.com/to/uuid')
+    ).toBe('https://docs.acme.com/to/uuid');
+  });
+
+  it('appends string redirect to custom domain sign_url', () => {
+    expect(
+      getSignUrl(
+        'signer-uuid',
+        'https://acme.com/thanks?step=done',
+        'https://docs.acme.com/to/uuid'
+      )
+    ).toBe(
+      'https://docs.acme.com/to/uuid?redirect=https%3A%2F%2Facme.com%2Fthanks%3Fstep%3Ddone'
+    );
+  });
+
+  it('appends boolean redirect (current form URL + _id) to custom domain sign_url', () => {
+    const result = new URL(
+      getSignUrl('signer-uuid', true, 'https://docs.acme.com/to/uuid')
+    );
+    expect(result.origin).toBe('https://docs.acme.com');
+    expect(result.pathname).toBe('/to/uuid');
+    const redirectTarget = new URL(result.searchParams.get('redirect') ?? '');
+    expect(redirectTarget.searchParams.get('_id')).toBe('user-42');
+  });
+
+  it('uses subdomain sign_url and preserves existing query parameters', () => {
+    const withoutRedirect = getSignUrl(
+      'signer-uuid',
+      undefined,
+      'https://acme.document.feathery.io/to/uuid?locale=en&preview=1'
+    );
+    expect(withoutRedirect).toBe(
+      'https://acme.document.feathery.io/to/uuid?locale=en&preview=1'
+    );
+
+    const withRedirect = getSignUrl(
+      'signer-uuid',
+      'https://acme.com/next',
+      'https://acme.document.feathery.io/to/uuid?locale=en&preview=1'
+    );
+    expect(withRedirect).toBe(
+      'https://acme.document.feathery.io/to/uuid?locale=en&preview=1&redirect=https%3A%2F%2Facme.com%2Fnext'
+    );
+  });
+
+  it('allows local http:// sign_url for local development', () => {
+    expect(
+      getSignUrl(
+        'signer-uuid',
+        'https://acme.com/done',
+        'http://localhost:3002/to/uuid'
+      )
+    ).toBe(
+      'http://localhost:3002/to/uuid?redirect=https%3A%2F%2Facme.com%2Fdone'
+    );
+  });
+
+  it('falls back to document.feathery.io when sign_url is omitted across US and non-US regions', () => {
+    initState.region = '';
+    expect(getSignUrl('signer-us')).toBe(
+      'https://document.feathery.io/to/signer-us'
+    );
+
+    initState.region = 'us';
+    expect(getSignUrl('signer-us-explicit')).toBe(
+      'https://document.feathery.io/to/signer-us-explicit'
+    );
+
+    initState.region = 'eu';
+    expect(getSignUrl('signer-eu')).toBe(
+      'https://eu.document.feathery.io/to/signer-eu'
+    );
+
+    initState.region = 'jp';
+    expect(getSignUrl('signer-jp', 'https://example.jp/done')).toBe(
+      'https://jp.document.feathery.io/to/signer-jp?redirect=https%3A%2F%2Fexample.jp%2Fdone'
+    );
+  });
+
+  it('falls back when sign_url is empty, whitespace, non-local http, or invalid', () => {
+    initState.region = 'jp';
+    expect(getSignUrl('tok-1', undefined, '')).toBe(
+      'https://jp.document.feathery.io/to/tok-1'
+    );
+    expect(getSignUrl('tok-1', undefined, '   ')).toBe(
+      'https://jp.document.feathery.io/to/tok-1'
+    );
+    expect(getSignUrl('tok-1', undefined, null)).toBe(
+      'https://jp.document.feathery.io/to/tok-1'
+    );
+    expect(getSignUrl('tok-1', undefined, 'http://evil.example.com/to/x')).toBe(
+      'https://jp.document.feathery.io/to/tok-1'
+    );
+    expect(getSignUrl('tok-1', undefined, 'javascript:alert(1)')).toBe(
+      'https://jp.document.feathery.io/to/tok-1'
+    );
+  });
+
+  it.each([
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'ftp://example.com/file',
+    '/relative/path'
+  ])('rejects non-http(s) redirect URL cleanly: %s', (badRedirect) => {
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    expect(
+      getSignUrl('signer-uuid', badRedirect, 'https://docs.acme.com/to/uuid')
+    ).toBe('https://docs.acme.com/to/uuid');
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Invalid redirect URL')
+    );
   });
 });
