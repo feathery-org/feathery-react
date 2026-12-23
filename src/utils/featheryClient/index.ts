@@ -17,6 +17,7 @@ import {
 } from '../init';
 import { dataURLToFile, isBase64Image } from '../image';
 import { encodeGetParams } from '../primitives';
+import { getStepFieldElements } from '../hideAndRepeats';
 import {
   getABVariant,
   isStoreFieldValueAction,
@@ -598,7 +599,7 @@ export default class FeatheryClient extends IntegrationClient {
   setDefaultFormValues({ steps, additionalValues }: any) {
     const values: Record<string, any> = {};
     steps.forEach((step: any) => {
-      step.servar_fields.forEach((field: any) => {
+      getStepFieldElements(step).forEach((field: any) => {
         const servar = field.servar;
         if (isBase64Image(additionalValues[servar.key])) {
           // All base64 strings need to be wrapped in a File

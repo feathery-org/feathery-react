@@ -7,6 +7,7 @@ import { FieldOptions, formatAllFormFields } from './fieldHelperFunctions';
 import {
   defaultClient,
   FieldValues,
+  fieldValues,
   getFieldValues,
   initState,
   setFieldValues,
@@ -53,6 +54,7 @@ import {
 import { STEP_EVENT_SKIP } from './stepEvents';
 import { AnswersPendingError } from './offlineRequestHandler';
 import { buildHubFileRefs } from './hubFileRefs';
+import { getRuleElements } from '../elementRuntime/formInstances';
 import {
   ExtractionActionOptions,
   FillQuikParams,
@@ -125,6 +127,13 @@ export const getFormContext = (formUuid: string) => {
     formId: formState.formId,
     _getInternalUserId: () => initState._internalUserId,
     fields: formState.fields,
+    // Element instances on the current step, by instance key
+    elements: getRuleElements(
+      formUuid,
+      formState.currentStep,
+      formState.elementDefinitions,
+      fieldValues
+    ),
     products: formState.products,
     cart: formState.cart,
     collaborator: formState.collaborator,
@@ -264,7 +273,7 @@ export const getFormContext = (formUuid: string) => {
 
       const hideIfMap: Record<string, any> = {};
       getAllElements(step).forEach(([el, type]) => {
-        if (!el.hide_ifs.length) return;
+        if (!el.hide_ifs?.length) return;
         const id = type === 'field' ? el.servar.key : el.id;
         hideIfMap[id] = {
           elementType: type,

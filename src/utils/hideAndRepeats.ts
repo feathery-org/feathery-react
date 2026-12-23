@@ -29,7 +29,7 @@ function getHideIfReferences(
 ): Set<string> {
   const refSet = new Set<string>();
   elements.forEach(([element]) => {
-    element.hide_ifs.forEach((hideRule) => {
+    (element.hide_ifs ?? []).forEach((hideRule) => {
       // add the left side field
       refSet.add(hideRule.field_key);
       // add any right side fields
@@ -113,6 +113,11 @@ function getTextVariableReferences(elements: [any, string][]): Set<string> {
   elements.forEach(([element]) => {
     const matches = JSON.stringify(element ?? '').match(TEXT_VARIABLE_PATTERN);
     matches?.forEach((match) => refSet.add(match.slice(2, -2)));
+    // An element instance's data source can read its rows from a field
+    if (element?.definition_id)
+      Object.values(element.properties ?? {}).forEach((value: any) => {
+        if (value?.source === 'field') refSet.add(value.field_key);
+      });
   });
   return refSet;
 }
@@ -165,7 +170,18 @@ const stepElementTypes = [
   'images',
   'videos',
   'tables',
-  'tabs'
+  'tabs',
+  'element_instances'
+];
+
+/**
+ * Everything on a step that holds a field value: its servar fields plus the
+ * field-kind element instances, which carry a servar without being in
+ * `servar_fields`.
+ */
+const getStepFieldElements = (step: any): any[] => [
+  ...(step?.servar_fields ?? []),
+  ...(step?.element_instances ?? []).filter((instance: any) => instance.servar)
 ];
 
 const getPositionKey = (node: any) => {
@@ -275,7 +291,10 @@ function getVisibleElements(
   repeat = false
 ) {
   return elementTypes.flatMap((type) =>
-    step[type].flatMap((el: any) => {
+    (type === 'servar_fields'
+      ? getStepFieldElements(step)
+      : step[type]
+    ).flatMap((el: any) => {
       const repeatGrid = getRepeatedContainer(step, el);
       const elKey = getPositionKey(el);
       const elements: any[] = [];
@@ -301,6 +320,7 @@ export {
   getTextVariableReferences,
   getVisibleElements,
   getVisiblePositions,
+  getStepFieldElements,
   stepElementTypes,
   getPositionKey
 };

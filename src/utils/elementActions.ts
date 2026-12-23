@@ -57,6 +57,9 @@ export function hasFlowActions(actions: any[]) {
 
 const stepEvents = ['submit', 'load'];
 const elementEvents = ['view', 'change', 'action'];
+// Raised by an element instance's emit(). Scoped to the instance and the
+// event name it emitted.
+const ELEMENT_EVENT = 'element_event';
 // Fired after a toolbar action on the Generate Documents review screen.
 const DOCUMENT_REVIEW_EVENT = 'document_review';
 
@@ -85,6 +88,13 @@ export function canRunAction(
     // filter means every action.
     const allowed: string[] = logicRule.metadata?.review_actions ?? [];
     return allowed.length === 0 || allowed.includes(props.trigger?.action);
+  }
+  if (event === ELEMENT_EVENT) {
+    const trigger = props.trigger ?? {};
+    return (
+      (logicRule.elements ?? []).includes(trigger.id) &&
+      logicRule.metadata?.element_event === trigger.event
+    );
   }
   if (![...stepEvents, ...elementEvents].includes(event)) return true;
 

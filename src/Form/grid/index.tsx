@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useContext } from 'react';
 import Element from './Element';
 import {
   getPositionKey,
@@ -9,6 +9,9 @@ import { Container } from './Container';
 import { getRepeatedContainers } from '../../utils/repeat';
 import CalendlyEmbed from './CalendlyEmbed';
 import QuikFormViewer from '../../elements/components/QuikFormViewer';
+import ElementInstance from './Element/ElementInstance';
+import { SlotScopeContext } from '../../elementRuntime/slotScope';
+import type { SlotScope } from '../../elementRuntime/contract';
 
 export const Grid = ({ step, form, viewport }: any) => {
   if (!step || !form.visiblePositions) return null;
@@ -30,6 +33,8 @@ const Subgrid = ({ tree: node, form, viewport }: any) => {
         <Element form={form} node={node} />
       </Container>
     );
+  } else if (props.element_wrapper) {
+    return <ElementWrapper node={node} form={form} viewport={viewport} />;
   } else {
     const { customClickSelectionState, runElementActions } = form;
 
@@ -86,6 +91,41 @@ const Subgrid = ({ tree: node, form, viewport }: any) => {
       </Container>
     );
   }
+};
+
+/**
+ * A slot-bearing element instance: the wrapper container holds the instance
+ * plus one tagged container per slot. Only the instance renders in flow; it
+ * decides where (and how many times) each slot container appears.
+ */
+const ElementWrapper = ({ node, form, viewport }: any) => {
+  const parentScope = useContext(SlotScopeContext);
+  const children: any[] = node.children ?? [];
+  const instance = children.find((child) => child.type === 'element_instance');
+  if (!instance) return null;
+
+  const slots: Record<string, (scope?: SlotScope) => React.ReactNode> = {};
+  children.forEach((child) => {
+    const name = child.properties?.element_slot;
+    if (!name) return;
+    slots[name] = (scope) => (
+      // Keyed by index so each item of an `each` slot is its own subtree
+      <SlotScopeContext.Provider
+        key={`${name}:${scope?.index ?? ''}`}
+        value={{ ...parentScope, ...scope }}
+      >
+        <Subgrid tree={child} form={form} viewport={viewport} />
+      </SlotScopeContext.Provider>
+    );
+  });
+
+  return (
+    <Container node={node} form={form} viewport={viewport}>
+      <Container node={instance} form={form} viewport={viewport}>
+        <ElementInstance node={instance} form={form} slots={slots} />
+      </Container>
+    </Container>
+  );
 };
 
 const buildStepGrid = (step: any, viewport: string, visiblePositions: any) => {
@@ -153,6 +193,7 @@ const typeMap = {
   videos: 'video',
   tables: 'table',
   tabs: 'tab',
+  element_instances: 'element_instance',
   subgrids: 'container'
 };
 

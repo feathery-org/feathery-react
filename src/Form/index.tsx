@@ -70,9 +70,12 @@ import {
 import {
   getHideIfReferences,
   getPositionKey,
+  getStepFieldElements,
   getTextVariableReferences,
   getVisiblePositions
 } from '../utils/hideAndRepeats';
+import { preloadStepElements } from './grid/Element/ElementInstance';
+import type { ElementDefinitionEntry } from '../elementRuntime/contract';
 import { getValueBoundReferences } from '../utils/valueBounds';
 import {
   ensurePhoneValidator,
@@ -549,6 +552,9 @@ function Form({
 
   const [connectorFields, setConnectorFields] = useState<any>();
   const [logicRules, setLogicRules] = useState<LogicRule[]>([]);
+  const [elementDefinitions, setElementDefinitions] = useState<
+    Record<string, ElementDefinitionEntry>
+  >({});
   const [sharedCodes, setSharedCodes] = useState<SharedCodeInfo[]>([]);
   // Per-extraction (and per-variant) file-upload field keys this form should
   // auto-submit before running the extraction, provided by the backend in the
@@ -1030,7 +1036,7 @@ function Form({
   const servarByKey = useMemo(() => {
     const servars = new Map<string, any>();
     Object.values(steps).forEach((step: any) =>
-      (step.servar_fields ?? []).forEach((field: any) =>
+      getStepFieldElements(step).forEach((field: any) =>
         servars.set(field.servar.key, field.servar)
       )
     );
@@ -1549,6 +1555,7 @@ function Form({
 
     const newVisiblePositions = getVisiblePositions(newStep, _internalId);
     preloadStepFields(newStep, newVisiblePositions).catch(() => {});
+    preloadStepElements(newStep, elementDefinitions);
 
     setFormInternalState(
       _internalId,
@@ -1559,6 +1566,7 @@ function Form({
         previousStepName: activeStep?.key ?? '',
         backNavMap,
         visiblePositions: newVisiblePositions,
+        elementDefinitions,
         client,
         // Runs the full Generate Documents flow for the
         // `feathery.generateDocuments` logic-rule method, mirroring the
@@ -1996,10 +2004,16 @@ function Form({
     callbackRef.current = new CallbackQueue(newStep, setLoaders);
     focusRef.current = null;
     // Hydrate field descriptions
-    newStep.servar_fields.forEach((field: any) => {
+    getStepFieldElements(newStep).forEach((field: any) => {
       const servar = field.servar;
       servar.name = replaceTextVariables(servar.name, field.repeat, true);
       const disabled = !fieldAllowedFromList(allowLists, servar.key);
+      if (servar.metadata?.element) {
+        // An instance's properties belong to its definition, so flag the node
+        field.field_disabled = disabled;
+        if (servar.required && disabled) servar.required = false;
+        return;
+      }
       const props = field.properties;
       props.disabled = props.disabled || disabled;
       if (servar.required && props.disabled) servar.required = false;
@@ -2031,7 +2045,7 @@ function Form({
       // validation errors or unexpected submissions when the field is shown again.
       // Only resets if value differs from default, minimizes unnecessary updates.
       const newFieldVals: Record<string, any> = {};
-      activeStep.servar_fields.forEach((sf: any) => {
+      getStepFieldElements(activeStep).forEach((sf: any) => {
         const key = getPositionKey(sf);
         const flags = visiblePositions[key];
         const isRepeated = !!getRepeatedContainer(activeStep, sf);
@@ -2145,6 +2159,7 @@ function Form({
         );
         formOffReason.current = res.formOff ? CLOSED : formOffReason.current;
         setLogicRules(res.logic_rules);
+        setElementDefinitions(res.element_definitions ?? {});
         setSharedCodes((prev) => res.shared_codes || prev);
         extractionFileFields.current = res.extraction_file_fields || {};
         // A payload from before the flag existed can't vouch for the form
@@ -4219,6 +4234,28 @@ function Form({
       }
     };
 
+  // An element instance's emit(): runs the `element_event` rules scoped to
+  // the instance and the event name
+  const elementOnEmit = (
+    instance: any,
+    event: string,
+    payload?: Record<string, unknown>
+  ) => {
+    if (!eventHasUserLogic('element_event')) return;
+    callbackRef.current.addCallback(
+      runUserLogic('element_event', () => ({
+        trigger: {
+          id: instance.id,
+          key: instance.key,
+          type: 'element',
+          event,
+          payload,
+          repeatIndex: instance.repeat ?? 0
+        }
+      }))
+    );
+  };
+
   const elementOnView =
     // be efficient and only create this function if we need it
     eventHasUserLogic('view')
@@ -4286,6 +4323,8 @@ function Form({
     buttonOnClick,
     tableOnClick,
     fieldOnChange,
+    elementOnEmit,
+    elementDefinitions,
     buttonLoaders,
     logicRules,
     inlineErrors,

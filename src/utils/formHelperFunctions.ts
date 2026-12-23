@@ -19,6 +19,7 @@ import {
 import throttle from 'lodash.throttle';
 import { ACTION_EXECUTION_ORDER, ACTION_STORE_FIELD } from './elementActions';
 import { featheryDoc, featheryWindow } from './browser';
+import { getStepFieldElements } from './hideAndRepeats';
 import { getFilenameFromUrl } from './fileNames';
 import { DEFAULT_MOBILE_BREAKPOINT } from '../elements/styles';
 import internalState from './internalState';
@@ -116,7 +117,8 @@ export const getAllElements = (step: any) => {
     ...step.buttons.map((e: any) => [e, 'button']),
     ...step.servar_fields.map((e: any) => [e, 'field']),
     ...step.subgrids.map((e: any) => [e, 'subgrid']),
-    ...(step.tabs?.map((e: any) => [e, 'tab']) ?? [])
+    ...(step.tabs?.map((e: any) => [e, 'tab']) ?? []),
+    ...(step.element_instances?.map((e: any) => [e, 'element']) ?? [])
   ];
 };
 
@@ -134,7 +136,7 @@ export const lookUpTrigger = (
     const element = step.texts.find((text: any) => text.id === elementID);
     payload = { text: element.properties.text };
   } else if (type === 'field') {
-    const element = step.servar_fields.find(
+    const element = getStepFieldElements(step).find(
       (field: any) => field.id === elementID
     );
     // servarId will remain undocumented and only used internally
@@ -147,6 +149,11 @@ export const lookUpTrigger = (
     // For tables, we don't look up additional properties from the step
     // All table-specific data is provided via additionalPayload
     payload = {};
+  } else if (type === 'element') {
+    const element = step.element_instances?.find(
+      (instance: any) => instance.id === elementID
+    );
+    payload = { key: element?.key ?? '' };
   }
   return { id: elementID, type, ...payload, ...additionalPayload };
 };

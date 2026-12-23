@@ -19,6 +19,8 @@ export type ThumbnailRendererProps = {
   formId?: string;
   formSettings?: ThumbnailFormSettings;
   values?: FieldValues;
+  /** The panel payload's `element_definitions`, to draw element instances. */
+  elementDefinitions?: Record<string, any>;
   viewport?: 'desktop' | 'mobile';
   className?: string;
   style?: Record<string, any>;
@@ -38,6 +40,7 @@ const ThumbnailRenderer = ({
   formId = '',
   formSettings = {},
   values = {},
+  elementDefinitions,
   viewport = 'desktop',
   className,
   style = {}
@@ -82,6 +85,7 @@ const ThumbnailRenderer = ({
     buttonOnClick: noop,
     tableOnClick: noop,
     fieldOnChange: () => noop,
+    elementDefinitions,
     buttonLoaders: {},
     inlineErrors: {},
     setInlineErrors: noop,

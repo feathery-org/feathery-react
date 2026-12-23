@@ -5,7 +5,7 @@ import { LINK_TOKEN_PARAM } from './accessLink';
 import { featheryWindow } from './browser';
 import Field from './entities/Field';
 import FeatheryClient from './featheryClient';
-import { getVisibleElements } from './hideAndRepeats';
+import { getStepFieldElements, getVisibleElements } from './hideAndRepeats';
 import { toBase64 } from './image';
 import { fieldValues } from './init';
 import { isObjectEmpty } from './primitives';
@@ -161,6 +161,8 @@ export function getDefaultFieldValue(field: any, asciiOnly = false) {
 function getRawDefaultFieldValue(field: any) {
   const servar = field.servar;
   const meta = servar.metadata;
+  // A field-kind element instance has no value until its element sets one
+  if (meta.element) return null;
   if (meta.default_value) {
     if (
       ['multiselect', 'dropdown_multi', 'button_group'].includes(servar.type)
@@ -370,7 +372,7 @@ export const formatStepFields = (
     ? getVisibleElements(step, visiblePositions, ['servar_fields']).map(
         ({ element }) => element
       )
-    : step.servar_fields;
+    : getStepFieldElements(step);
 
   const formattedFields: Record<
     string,
@@ -520,14 +522,15 @@ export function castHiddenVal(hfType: string, val: any) {
 function getServarAttrMap(steps: any) {
   const servarKeyToTypeMap: Record<
     string,
-    { type: string; repeated: boolean }
+    { type: string; repeated: boolean; element: boolean }
   > = {};
   if (steps) {
     Object.values(steps).forEach((step: any) => {
-      step.servar_fields.forEach(({ servar }: any) => {
+      getStepFieldElements(step).forEach(({ servar }: any) => {
         servarKeyToTypeMap[servar.key] = {
           type: servar.type,
-          repeated: servar.repeated
+          repeated: servar.repeated,
+          element: Boolean(servar.metadata?.element)
         };
       });
     });
@@ -558,8 +561,11 @@ export function saveInitialValuesAndUrlParams({
     const servarAttrMap = getServarAttrMap(steps);
     valuesToSubmit = { ...initialValues };
     Object.entries(valuesToSubmit).map(([key, val]) => {
-      const attrs = servarAttrMap[key] ?? {};
+      const attrs: Partial<typeof servarAttrMap[string]> =
+        servarAttrMap[key] ?? {};
       const hiddenFieldType = hiddenFields[key];
+      // An Elements v2 field keeps the value type its definition declares
+      if (attrs.element && !hiddenFieldType) return;
       valuesToSubmit[key] = hiddenFieldType
         ? castHiddenVal(hiddenFieldType, val)
         : castServarVal(attrs.type, val, attrs.repeated);

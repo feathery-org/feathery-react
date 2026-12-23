@@ -19,6 +19,7 @@ import {
 } from '../logic';
 import { dataURLToFile, isBase64Image } from '../image';
 import internalState from '../internalState';
+import { getStepFieldElements } from '../hideAndRepeats';
 
 /**
  * Represents a field in a form.  Part of the SDK coding model.
@@ -150,7 +151,7 @@ export default class Field {
         internalState[this._formUuid].steps
       ).reduce((field: any, step: any) => {
         if (field) return field;
-        return step.servar_fields.find(
+        return getStepFieldElements(step).find(
           (field: any) => field.servar.key === this._fieldKey
         );
       }, null);

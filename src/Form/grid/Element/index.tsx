@@ -41,6 +41,7 @@ import {
   stateFieldHasNoOptions
 } from '../../../utils/addressState';
 import { asciiElement, optionValue } from '../../../utils/asciiOptions';
+import ElementInstance from './ElementInstance';
 
 const Element = ({ node, form }: any) => {
   const el = useMemo(
@@ -117,6 +118,8 @@ const Element = ({ node, form }: any) => {
         client={form.client}
       />
     );
+  else if (type === 'element_instance')
+    return <ElementInstance node={el} form={form} onView={basicProps.onView} />;
   else if (type === 'image') return <Elements.ImageElement {...basicProps} />;
   else if (type === 'video') return <Elements.VideoElement {...basicProps} />;
   else if (type === 'table')

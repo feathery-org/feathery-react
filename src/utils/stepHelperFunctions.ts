@@ -151,8 +151,13 @@ export function isStepTerminal(step: any) {
   );
   if (hasTabLinks) return false;
 
+  // Field-kind element instances hold a field outside servar_fields
+  const fields = [
+    ...step.servar_fields,
+    ...(step.element_instances ?? []).filter((instance: any) => instance.servar)
+  ];
   if (
-    step.servar_fields.some((field: any) => field.servar.required) &&
+    fields.some((field: any) => field.servar.required) &&
     step.buttons.some((b: any) => b.properties.submit)
   ) {
     // Not terminal if there is a required field on the step that can be saved
@@ -166,7 +171,7 @@ export function isStepTerminal(step: any) {
       )
     )
   );
-  if (onlyExits && step.servar_fields.length === 0) return true;
+  if (onlyExits && fields.length === 0) return true;
 
   const hasNext = step.buttons.some((b: any) =>
     (b.properties.actions ?? []).some(
