@@ -198,7 +198,9 @@ describe('field decorations', () => {
   });
 
   it('pads the input and placeholder past a leading icon', () => {
-    const { container } = renderField(textElement({ input_icon: lock }));
+    const { container } = renderField(
+      textElement({ input_icon: lock }, { font_color: '112233' })
+    );
     expect(
       container.querySelector('[data-feathery-input-icon="IconLock"] svg')
     ).toBeTruthy();
@@ -208,6 +210,10 @@ describe('field decorations', () => {
     expect(
       appliedCss(container.querySelector('[data-feathery-input-icon]')!)
     ).toMatch(/inset-inline-start: 12px/);
+    // Colored like the field's text, as the tooltip icon is
+    expect(
+      appliedCss(container.querySelector('[data-feathery-input-icon]')!)
+    ).toMatch(/color: #112233/);
   });
 
   it('moves the icon with a mobile-only inner padding', () => {
@@ -235,27 +241,27 @@ describe('field decorations', () => {
   it('marks only fields that are not required as optional', () => {
     const element = textElement();
     expect(showsOptionalLabel(element, false)).toBe(false);
-    element.properties.show_optional_label = true;
+    element.styles.show_optional_label = true;
     expect(showsOptionalLabel(element, false)).toBe(true);
     expect(showsOptionalLabel(element, true)).toBe(false);
   });
 
-  it('shows the optional hint dimmed with custom text', () => {
+  it('shows the optional hint dimmed', () => {
     const { container } = renderField(
-      textElement({ show_optional_label: true, optional_label_text: 'Fac.' })
+      textElement({}, { show_optional_label: true })
     );
     const hint = container.querySelector('[data-feathery-optional-label]')!;
-    expect(hint.textContent).toBe('Fac.');
+    expect(hint.textContent).toBe('Optional');
     const style = getComputedStyle(hint);
     expect(style.opacity).toBe('0.6');
   });
 
   it("falls back to the form's translation of the optional hint", () => {
     const { container } = renderField(
-      textElement({
-        show_optional_label: true,
-        translate: { optional_label: '任意' }
-      })
+      textElement(
+        { translate: { optional_label: '任意' } },
+        { show_optional_label: true }
+      )
     );
     expect(
       container.querySelector('[data-feathery-optional-label]')?.textContent
@@ -265,8 +271,8 @@ describe('field decorations', () => {
   it('never shows a required field as optional, even on a trailing repeat row', () => {
     const { container } = renderField(
       textElement(
-        { show_optional_label: true },
-        { mark_required_asterisk: true },
+        {},
+        { show_optional_label: true, mark_required_asterisk: true },
         { required: true }
       ),
       // isFieldActuallyRequired turns this off on a repeat trigger's last row
@@ -280,7 +286,7 @@ describe('field decorations', () => {
 
   it('keeps the optional hint whole beside a long label', () => {
     const { container } = renderField(
-      textElement({ show_optional_label: true })
+      textElement({}, { show_optional_label: true })
     );
     const css = appliedCss(
       container.querySelector('[data-feathery-optional-label]')!
@@ -291,8 +297,8 @@ describe('field decorations', () => {
 
   it('aligns the optional hint with the label, which reads desktop styles', () => {
     const element = textElement(
-      { show_optional_label: true },
-      { label_text_align: 'left' }
+      {},
+      { show_optional_label: true, label_text_align: 'left' }
     );
     element.mobile_styles = { label_text_align: 'center' };
     const { container } = renderField(element, {}, true);
@@ -305,7 +311,7 @@ describe('field decorations', () => {
 
   it('keeps a centred label centred with the optional hint', () => {
     const { container } = renderField(
-      textElement({ show_optional_label: true }, { label_text_align: 'center' })
+      textElement({}, { show_optional_label: true, label_text_align: 'center' })
     );
     expect(container.querySelector('label')?.style.justifyContent).toBe(
       'center'

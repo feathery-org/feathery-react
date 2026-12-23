@@ -8,7 +8,7 @@ import { LABEL_TEXT_ALIGN_DEFAULT } from '../utils/labelStyleResolver';
 const DEFAULT_INPUT_PADDING = 12;
 const ICON_SIZE = 16;
 const ICON_GAP = 8;
-// Shown when neither the element nor the form's translations name the hint
+// Shown when the form's translations don't name the hint
 const DEFAULT_OPTIONAL_TEXT = 'Optional';
 
 const labelJustify: Record<string, string> = {
@@ -36,7 +36,6 @@ export function hasLeadingIcon(element: any): boolean {
 export function applyFieldDecorationStyles(styles: any) {
   styles.addTargets(
     'helperText',
-    'optionalLabel',
     'optionalLabelAlign',
     'optionalLabelRow',
     'inputIcon',
@@ -51,9 +50,6 @@ export function applyFieldDecorationStyles(styles: any) {
     // An explicit color replaces the default dimmed text
     a ? { color: cssColor(a), opacity: 1 } : {}
   );
-  styles.apply('optionalLabel', 'optional_label_color', (a: any) =>
-    a ? { color: cssColor(a), opacity: 1 } : {}
-  );
   // With a centred or end-aligned label the hint follows the label text
   // rather than being pushed to the end of the row. The label row and the
   // hint both read these desktop-only, as the label's own inline styles do,
@@ -65,9 +61,8 @@ export function applyFieldDecorationStyles(styles: any) {
     marginInlineStart:
       labelJustify[a ?? LABEL_TEXT_ALIGN_DEFAULT] === 'flex-start' ? 'auto' : 0
   }));
-  styles.apply('inputIcon', 'input_icon_color', (a: any) =>
-    a ? { color: cssColor(a), opacity: 1 } : {}
-  );
+  // The icon follows the field's font color, as the tooltip icon does
+  styles.applyColor('inputIcon', 'font_color', 'color');
   if (hasLeadingIcon(styles.element)) {
     const textStart = (padding: unknown) =>
       `${iconStart(padding) + ICON_SIZE + ICON_GAP}px !important`;
@@ -178,7 +173,8 @@ export function FieldHelperText({
 
 /** Whether to mark the field "Optional" next to its label */
 export function showsOptionalLabel(element: any, required: boolean): boolean {
-  return !!element.properties?.show_optional_label && !required;
+  // A label style, read like mark_required_asterisk
+  return !!element.styles?.show_optional_label && !required;
 }
 
 export function OptionalLabel({
@@ -188,12 +184,9 @@ export function OptionalLabel({
   element: any;
   responsiveStyles: any;
 }) {
-  const props = element.properties ?? {};
-  // The form's translations can name the default, as for other built-in text
+  // The form's translations can name it, as for other built-in text
   const text =
-    props.optional_label_text ||
-    props.translate?.optional_label ||
-    DEFAULT_OPTIONAL_TEXT;
+    element.properties?.translate?.optional_label || DEFAULT_OPTIONAL_TEXT;
   return (
     <span
       data-feathery-optional-label=''
@@ -205,8 +198,7 @@ export function OptionalLabel({
         whiteSpace: 'nowrap',
         fontWeight: 'normal',
         opacity: 0.6,
-        ...responsiveStyles.getTarget('optionalLabelAlign', true),
-        ...responsiveStyles.getTarget('optionalLabel')
+        ...responsiveStyles.getTarget('optionalLabelAlign', true)
       }}
     >
       {text}
