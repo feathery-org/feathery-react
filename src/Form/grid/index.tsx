@@ -9,6 +9,10 @@ import { Container } from './Container';
 import { getRepeatedContainers } from '../../utils/repeat';
 import CalendlyEmbed from './CalendlyEmbed';
 import QuikFormViewer from '../../elements/components/QuikFormViewer';
+import {
+  applyStyleStates,
+  getActiveStyleStates
+} from '../../utils/styleStates';
 
 export const Grid = ({ step, form, viewport }: any) => {
   if (!step || !form.visiblePositions) return null;
@@ -16,7 +20,8 @@ export const Grid = ({ step, form, viewport }: any) => {
   const formattedStep: any = buildStepGrid(
     JSON.parse(JSON.stringify(step)),
     viewport,
-    form.visiblePositions
+    form.visiblePositions,
+    form.formInstanceId
   );
 
   return <Subgrid tree={formattedStep.tree} form={form} viewport={viewport} />;
@@ -88,7 +93,12 @@ const Subgrid = ({ tree: node, form, viewport }: any) => {
   }
 };
 
-const buildStepGrid = (step: any, viewport: string, visiblePositions: any) => {
+const buildStepGrid = (
+  step: any,
+  viewport: string,
+  visiblePositions: any,
+  internalId?: string
+) => {
   step = convertStepToViewport(JSON.parse(JSON.stringify(step)), viewport);
 
   const map = buildGridMap(step);
@@ -96,13 +106,24 @@ const buildStepGrid = (step: any, viewport: string, visiblePositions: any) => {
   const repeatKeys = repeatGrids.map((repeatGrid: any) =>
     getPositionKey(repeatGrid)
   );
+  // Conditions can read repeated fields, so each repeat has its own answer.
+  const activeStatesByRepeat = new Map<number | undefined, string[]>();
+  const getActiveStates = (repeatIndex: number | undefined) => {
+    if (!activeStatesByRepeat.has(repeatIndex))
+      activeStatesByRepeat.set(
+        repeatIndex,
+        getActiveStyleStates(step.style_states, repeatIndex, internalId)
+      );
+    return activeStatesByRepeat.get(repeatIndex) as string[];
+  };
   const tree = buildGridTree(
     map,
     [],
     visiblePositions,
     repeatKeys,
     undefined,
-    false
+    false,
+    getActiveStates
   );
 
   return { map, tree };
@@ -199,10 +220,14 @@ const buildGridTree = (
   visiblePositions: VisiblePositions,
   repeatKeys: string[],
   repeatIndex: number | undefined,
-  lastRepeat: boolean
+  lastRepeat: boolean,
+  getActiveStates: (repeatIndex: number | undefined) => string[]
 ) => {
   const positionKey = getPositionKey({ position });
-  const node = { ...gridMap[positionKey] };
+  const node = applyStyleStates(
+    { ...gridMap[positionKey] },
+    getActiveStates(repeatIndex)
+  );
   if (!node) return;
 
   node.repeat = repeatIndex;
@@ -227,7 +252,8 @@ const buildGridTree = (
           visiblePositions,
           repeatKeys,
           index,
-          index === repeats.length - 1
+          index === repeats.length - 1,
+          getActiveStates
         );
       });
     } else {
@@ -239,7 +265,8 @@ const buildGridTree = (
         visiblePositions,
         repeatKeys,
         repeatIndex,
-        lastRepeat
+        lastRepeat,
+        getActiveStates
       );
     }
 
