@@ -525,9 +525,13 @@ describe('IntegrationClient', () => {
         editor_mode: 'overlay',
         documents: [{ envelope_id: 'env-1', pdf_url: 'https://x/1.pdf' }]
       };
-      global.fetch.mockResolvedValue({
-        ok: true,
-        json: jest.fn().mockResolvedValue(response)
+      let generationId;
+      global.fetch.mockImplementation(async (_url, init) => {
+        generationId = JSON.parse(init.body).generation_id;
+        return {
+          ok: true,
+          json: async () => ({ ...response, generation_id: generationId })
+        };
       });
       Object.assign(fieldValues, { signer_field: 'filler@example.com' });
 
@@ -554,7 +558,7 @@ describe('IntegrationClient', () => {
           ]
         })
       );
-      expect(result).toEqual(response);
+      expect(result).toEqual({ ...response, generation_id: generationId });
     });
 
     it('forwards signer exclusions, names, copy-specific signers, SMS and all-copy defaults to the API', async () => {
@@ -1703,6 +1707,39 @@ describe('IntegrationClient', () => {
           JSON.parse(calls[calls.length - 1][1].body).signer_exclusions
         ).toEqual(signerExclusions);
       }
+    });
+
+    it('gives each order of merged Word documents its own generation', async () => {
+      const client = new IntegrationClient('test_form_key');
+      const send = async (documents, extra = {}) => {
+        global.fetch.mockClear();
+        global.fetch.mockImplementation(async (_url, init) => ({
+          ok: true,
+          json: async () => ({
+            files: [],
+            generation_id: JSON.parse(init.body).generation_id
+          })
+        }));
+        await client.generateEnvelopes({
+          envelope_action: 'open_in_editor',
+          editor_mode: 'container-abc',
+          merge_word_docs: true,
+          run_async: false,
+          documents,
+          ...extra
+        });
+        return requestBody().generation_id;
+      };
+
+      const first = await send(['a', 'b']);
+      expect(first).toEqual(expect.any(String));
+      expect(await send(['a', 'b'])).toBe(first);
+      expect(await send(['b', 'a'])).not.toBe(first);
+      // Servers without merging reject the id, so other calls leave it off.
+      expect(await send(['a'])).toBeUndefined();
+      expect(
+        await send(['a', 'b'], { merge_word_docs: false })
+      ).toBeUndefined();
     });
 
     it('isolates merged review polling and refuses another request or an old server response', async () => {

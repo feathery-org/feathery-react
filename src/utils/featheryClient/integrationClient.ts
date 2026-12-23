@@ -1389,9 +1389,11 @@ export default class IntegrationClient {
     );
     // Derived from the request: a duplicate still hits the backend's running
     // lock, while a different grouping, visibility, draft or inline values
-    // gets its own cache.
+    // gets its own cache. So does a different order of Word documents to merge,
+    // since the first one's roles sign.
     const generationId =
       (mergeGroups?.length && (openInEditor || reviewBeforeSend)) ||
+      (mergeWordDocs && openInEditor && documentIds.length > 1) ||
       hasInlineValues
         ? uuidv5(
             JSON.stringify({ ...payload, draft }, (_key, value) =>

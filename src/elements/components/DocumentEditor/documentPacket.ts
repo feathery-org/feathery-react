@@ -14,7 +14,7 @@ export interface EditorEnvelope {
   signed: boolean;
   sent?: boolean;
   sent_via?: 'feathery' | 'docusign' | null;
-  /** Holds every document of its action, joined into one Word file. */
+  /** Holds every document of one generateDocuments call, joined together. */
   merged?: boolean;
 }
 

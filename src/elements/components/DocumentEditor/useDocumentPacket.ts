@@ -104,6 +104,9 @@ export function useDocumentPacket({
     if (previous?.documentId === tab.documentId) return previous.promise;
     const promise = current.current.load(tab.documentId).then((value) => {
       if (!value) throw new Error(`Could not load ${tab.label}. Please retry.`);
+      // Merged by a generateDocuments call whose signers and toolbar are gone,
+      // so opening it here would pair it with this container's button instead.
+      if (value.merged) return null;
       return value?.id
         ? ({
             ...value,
@@ -139,11 +142,8 @@ export function useDocumentPacket({
     const sequence = ++generation.current;
     resolveTab(current.current.tabs[0])
       .then((value) => {
-        if (sequence !== generation.current) return;
-        const [first] = current.current.tabs;
-        // The other documents are inside this one, so they get no tab.
-        if (value?.merged) setTabs([first]);
-        open(first, value);
+        if (sequence === generation.current)
+          open(current.current.tabs[0], value);
       })
       .catch((err) => {
         if (sequence !== generation.current) return;

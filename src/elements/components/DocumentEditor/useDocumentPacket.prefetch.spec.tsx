@@ -31,7 +31,7 @@ it('reuses a prefetched envelope URL when an unresolved tab is selected', async 
   expect(result.current.envelope?.file).toBe(prepared?.file);
 });
 
-it('opens a merged document alone after a reload', async () => {
+it('never opens a merged document without the call that made it', async () => {
   const load = jest.fn(async (documentId: string) => ({
     id: 'merged-envelope',
     document: documentId,
@@ -40,17 +40,17 @@ it('opens a merged document alone after a reload', async () => {
     signed: false,
     merged: true
   }));
+  // After a reload only the button's action is left, with its own signers.
   const { result } = renderHook(() =>
     useDocumentPacket({
       containerId: 'merged-test',
-      documents: ['first', 'second'],
+      documents: ['first'],
       load,
       beforeReplace: async () => {}
     })
   );
-  await waitFor(() =>
-    expect(result.current.envelope?.id).toBe('merged-envelope')
-  );
-  expect(result.current.tabs.map((tab) => tab.documentId)).toEqual(['first']);
-  expect(load).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(load).toHaveBeenCalledWith('first');
+  expect(result.current.envelope).toBeNull();
+  expect(result.current.error).toBeNull();
 });

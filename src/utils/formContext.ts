@@ -556,7 +556,9 @@ export const getFormContext = (formUuid: string) => {
       // one, in order: each starts on a new page and keeps its own styles,
       // headers and page setup. It's edited, saved and signed as one, using the
       // first template's signer roles. `merge: false` keeps them apart, which
-      // rejects, since a container holds one Word document.
+      // rejects, since a container holds one Word document. So does merging with
+      // document references or exclusions, or when any template fails. A merged
+      // document isn't reopened after a page reload; generate it again.
       editorContainer?: string;
       // Only for signMethod 'docusign': the subject and body of the envelope's
       // signing email, as sendDocusignEnvelope takes them.
