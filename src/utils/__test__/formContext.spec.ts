@@ -515,12 +515,29 @@ describe('feathery.generateDocuments logic-rule method routing', () => {
       }
     );
 
+    it.each([
+      [undefined, true],
+      [true, true],
+      [false, false]
+    ])('with merge %s, sends merge_word_docs %s', async (merge, expected) => {
+      await getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1', 'tpl-2'],
+        envelopeAction: 'open_in_editor',
+        editorContainer: 'grid-uuid',
+        merge
+      });
+      expect(flow.mock.calls[0][0].merge_word_docs).toBe(expected);
+      // The overlay's PDF merge stays off unless the call asks for it.
+      expect(flow.mock.calls[0][0].merge_docs).toBe(merge);
+    });
+
     it('leaves editor_mode off without a container', async () => {
       await getFormContext(uuid).generateDocuments({
         documentIds: ['tpl-1'],
         envelopeAction: 'open_in_editor'
       });
       expect(flow.mock.calls[0][0]).not.toHaveProperty('editor_mode');
+      expect(flow.mock.calls[0][0]).not.toHaveProperty('merge_word_docs');
     });
 
     it('rejects a container that is not a document editor', async () => {

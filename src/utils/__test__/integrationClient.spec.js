@@ -534,6 +534,7 @@ describe('IntegrationClient', () => {
       const result = await client.generateEnvelopes({
         envelope_action: 'open_in_editor',
         editor_mode: 'container-abc',
+        merge_word_docs: true,
         documents: ['word', 'slides'],
         envelope_signer_field_key: 'signer_field',
         editor_toolbar_actions: ['sign', 'download', 'save'],
@@ -544,6 +545,8 @@ describe('IntegrationClient', () => {
         expect.objectContaining({
           envelope_action: 'open_in_editor',
           editor_mode: 'container-abc',
+          merge_docs: false,
+          merge_word_docs: true,
           editor_toolbar_actions: ['sign', 'download', 'save'],
           signers: [
             { document_id: 'word', email: 'filler@example.com', filler: true },

@@ -552,8 +552,11 @@ export const getFormContext = (formUuid: string) => {
       // overlay instead when the documents can't be edited natively (mixed or
       // non-template sources, merge groups, PDF-converted templates); the
       // method then resolves like an overlay review, without editorContainer.
-      // A container holds one Word document, so generating several (including
-      // repeatable copies) rejects.
+      // Several Word documents (including repeatable copies) open joined into
+      // one, in order: each starts on a new page and keeps its own styles,
+      // headers and page setup. It's edited, saved and signed as one, using the
+      // first template's signer roles. `merge: false` keeps them apart, which
+      // rejects, since a container holds one Word document.
       editorContainer?: string;
       // Only for signMethod 'docusign': the subject and body of the envelope's
       // signing email, as sendDocusignEnvelope takes them.
@@ -977,6 +980,7 @@ export const getFormContext = (formUuid: string) => {
             custom_fields: customFields,
             repeatable,
             merge_docs: merge,
+            ...(containerId ? { merge_word_docs: merge !== false } : {}),
             merge_groups: mergeGroups,
             merged_file_name: mergedFileName,
             envelope_zip_name: zipName,

@@ -882,6 +882,7 @@ describe('DocumentEditorContainer signing outcomes', () => {
     });
     seed({
       sign_method: 'docusign',
+      merge_docs: true,
       editor_toolbar_actions: ['sign'],
       envelope_signer_field_key: 'signer_field',
       envelope_signers: [
@@ -926,6 +927,8 @@ describe('DocumentEditorContainer signing outcomes', () => {
     expect(action.sign_method).toBe('docusign');
     // The backend reads this button's signer phone mapping for SMS.
     expect(action.source_element_id).toBe('generate-button');
+    // Any merge happened at generation; DocuSign rejects the option.
+    expect(action.merge_docs).toBe(false);
     expect(params).toEqual({
       envelopes: [{ envelopeId: `envelope-${CONTAINER}` }],
       envelopeAction: 'sign',

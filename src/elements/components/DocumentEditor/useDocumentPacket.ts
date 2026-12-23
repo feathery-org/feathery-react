@@ -139,8 +139,11 @@ export function useDocumentPacket({
     const sequence = ++generation.current;
     resolveTab(current.current.tabs[0])
       .then((value) => {
-        if (sequence === generation.current)
-          open(current.current.tabs[0], value);
+        if (sequence !== generation.current) return;
+        const [first] = current.current.tabs;
+        // The other documents are inside this one, so they get no tab.
+        if (value?.merged) setTabs([first]);
+        open(first, value);
       })
       .catch((err) => {
         if (sequence !== generation.current) return;
