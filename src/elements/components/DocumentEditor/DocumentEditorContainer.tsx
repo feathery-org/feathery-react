@@ -10,7 +10,7 @@ import DocxEditor from '../DocxEditor';
 import EditorPreview from './EditorPreview';
 import DocumentTabs from './DocumentTabs';
 import PptxDocumentPacket from './PptxDocumentPacket';
-import { useDocumentPacket } from './useDocumentPacket';
+import { pendingPacket, useDocumentPacket } from './useDocumentPacket';
 import {
   EDITOR_PLACEHOLDER_ERROR_COLOR,
   EDITOR_PLACEHOLDER_STYLE
@@ -19,6 +19,7 @@ import SignedEnvelopeView from '../DocxEditor/SignedEnvelopeView';
 import FeatheryClient, { API_URL } from '../../../utils/featheryClient';
 import {
   envelopeSourceUrl,
+  type DocumentPacket,
   type EditorEnvelope as Envelope
 } from './documentPacket';
 import { featheryWindow, openTab } from '../../../utils/browser';
@@ -87,6 +88,32 @@ function resolveTargetAction(containerId?: string): {
   return {};
 }
 
+type TargetAction = ReturnType<typeof resolveTargetAction>;
+
+// A packet from feathery.generateDocuments carries its own action, since no
+// button holds it.
+function sdkTarget(packet?: DocumentPacket): TargetAction | undefined {
+  return packet?.action
+    ? { action: packet.action, formKey: packet.formKey }
+    : undefined;
+}
+
+// The action behind the documents on screen: the packet's own, else the button
+// that targets this container. `adoptPacket` runs only once a new packet has
+// opened, so a failed regenerate can't pair the old document with new signers.
+function useTargetAction(containerId?: string) {
+  const [sdk, setSdk] = useState(() => sdkTarget(pendingPacket(containerId)));
+  const adoptPacket = useCallback(
+    (packet: DocumentPacket) => setSdk(sdkTarget(packet)),
+    []
+  );
+  const target = useMemo(
+    () => sdk ?? resolveTargetAction(containerId),
+    [sdk, containerId]
+  );
+  return { target, adoptPacket };
+}
+
 // How it was sent: this session's record, else the backend's.
 function sentMethod(
   envelope: Envelope,
@@ -151,16 +178,22 @@ const wrap: WrapStyle = {
 // aspect-ratio keeps a content-sized host from collapsing it to 0.
 const editorWrap: WrapStyle = { ...wrap, aspectRatio: '16 / 10' };
 
-// Under a fixed-height host the ratio also turns that height into a
-// min-content width (height × 1.6) that widens every ancestor past the screen.
-// Containment on the ratio box itself doesn't stop that, so a parent shell
-// holds it to the width it is given.
-const editorWrapShell = {
+const shell = {
   width: '100%',
   height: '100%',
   minWidth: 0,
-  minHeight: 0,
-  contain: 'inline-size'
+  minHeight: 0
+} as const;
+
+// Under a fixed-height host the ratio also turns that height into a
+// min-content width (height × 1.6) that widens every ancestor past the screen,
+// as does the docx editor's px-sized page area. Containment on the ratio box
+// itself doesn't stop that, so a parent shell holds it to the width it is given,
+// or to Syncfusion's 200px minimum when a fit-width container gives it none.
+const editorWrapShell = {
+  ...shell,
+  contain: 'inline-size',
+  containIntrinsicInlineSize: '200px'
 } as const;
 
 // A container whose content is a document editor bound to a Document template.
@@ -181,11 +214,8 @@ export default function DocumentEditorContainer({
   previewType?: 'docx' | 'pptx' | 'generic';
   assistantEnabled?: boolean;
 }) {
-  const {
-    action: targetAction,
-    formKey,
-    buttonId
-  } = useMemo(() => resolveTargetAction(containerId), [containerId]);
+  const { target, adoptPacket } = useTargetAction(containerId);
+  const { action: targetAction, formKey, buttonId } = target;
   // Carries the form key and draft flag so getCurrentEnvelope,
   // finalizeEnvelope, and finalizeEnvelopeReview scope to the workflow and
   // resolve unpublished draft document overrides in draft preview.
@@ -234,6 +264,7 @@ export default function DocumentEditorContainer({
     editMode,
     load: loadCurrentEnvelope,
     beforeReplace,
+    onPacketOpened: adoptPacket,
     saveOnSwitch: (current, next) =>
       current?.type !== 'pptx' || next?.type !== 'pptx'
   });
@@ -823,7 +854,7 @@ export default function DocumentEditorContainer({
   const tabListId = `documents-${containerId ?? 'editor'}`;
   const showTabs =
     tabs.length > 1 && tabs.some((tab) => tab.envelope?.type === 'pptx');
-  const box = (child: React.ReactNode, style: WrapStyle = wrap) => (
+  const panel = (child: React.ReactNode, style: WrapStyle) => (
     <div css={{ ...style, display: 'flex', flexDirection: 'column' }}>
       {showTabs && (
         <DocumentTabs
@@ -858,13 +889,19 @@ export default function DocumentEditorContainer({
       </div>
     </div>
   );
-  const pptxBox = (child: React.ReactNode) => (
-    <div css={editorWrapShell}>{box(child, editorWrap)}</div>
-  );
+  // Every view keeps the same depth so switching tabs doesn't remount the tab list
+  const box = (
+    child: React.ReactNode,
+    style: WrapStyle = wrap,
+    outer: typeof shell | typeof editorWrapShell = shell
+  ) => <div css={outer}>{panel(child, style)}</div>;
+  const pptxBox = (child: React.ReactNode) =>
+    box(child, editorWrap, editorWrapShell);
+  const docxBox = (child: React.ReactNode) => box(child, wrap, editorWrapShell);
 
   if (editMode) {
     if (!previewType || previewType === 'docx')
-      return box(<DocxEditor preview hideDownload />);
+      return docxBox(<DocxEditor preview hideDownload />);
     const preview = <EditorPreview type={previewType} />;
     return previewType === 'pptx' ? pptxBox(preview) : box(preview);
   }
@@ -963,7 +1000,7 @@ export default function DocumentEditorContainer({
     );
   }
 
-  return box(
+  return docxBox(
     <>
       <DocxEditor
         source={source}

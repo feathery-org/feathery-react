@@ -89,6 +89,133 @@ it('clears only the former container when generation falls back to PDF overlay',
   );
 });
 
+describe('feathery.generateDocuments with an editor container', () => {
+  const renderFlow = async (id: string, generated: Record<string, any>) => {
+    const win = BrowserMod.featheryWindow();
+    win.__featheryDocxEditorDrafts = {};
+    jest.spyOn(BrowserMod, 'featheryWindow').mockReturnValue(win);
+    render(<JSForm formId='f1' _internalId={id} />);
+    await screen.findByTestId('btn');
+    const state = (setFormInternalState as jest.Mock).mock.calls.find(
+      ([formId, values]) => formId === id && values.generateEnvelopeFlow
+    )[1];
+    state.client.generateEnvelopes = jest.fn().mockResolvedValue(generated);
+    return { state, win };
+  };
+
+  const sdkAction = {
+    type: ACTION_GENERATE_ENVELOPES,
+    documents: ['tpl-1'],
+    envelope_action: 'open_in_editor',
+    editor_toolbar_actions: ['sign'],
+    editor_mode: 'grid-uuid',
+    run_async: true
+  };
+
+  it('hands the documents and its action to the container and resolves', async () => {
+    const envelopes = [
+      {
+        id: 'env-1',
+        document: 'tpl-1',
+        file: 'http://x/a.docx',
+        type: 'docx',
+        signed: false
+      }
+    ];
+    const { state, win } = await renderFlow('sdk-container', {
+      editor_mode: 'grid-uuid',
+      envelopes
+    });
+
+    let result: any;
+    await act(async () => {
+      result = await state.generateEnvelopeFlow!(sdkAction);
+    });
+
+    expect(result).toEqual(
+      expect.objectContaining({ editorContainer: 'grid-uuid', envelopes })
+    );
+    const packet = {
+      containerId: 'grid-uuid',
+      documents: ['tpl-1'],
+      envelopes,
+      action: sdkAction,
+      formKey: state.client.formKey
+    };
+    expect(win.__featheryDocxEditorDrafts['grid-uuid']).toEqual(packet);
+    expect(win.dispatchEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'feathery-docx-editor-refresh',
+        detail: packet
+      })
+    );
+    // The container owns the review; no overlay opens.
+    expect(
+      screen.queryByRole('dialog', { name: 'Review Your Forms' })
+    ).toBeNull();
+  });
+
+  it('rejects several Word documents and leaves the container alone', async () => {
+    const { state, win } = await renderFlow('sdk-container-many', {
+      editor_mode: 'grid-uuid',
+      envelopes: ['a', 'b'].map((id) => ({
+        id,
+        document: `tpl-${id}`,
+        file: `http://x/${id}.docx`,
+        type: 'docx',
+        signed: false
+      }))
+    });
+
+    await expect(state.generateEnvelopeFlow!(sdkAction)).rejects.toThrow(
+      'only one Word document at a time, but 2 were generated'
+    );
+    expect(win.__featheryDocxEditorDrafts).toEqual({});
+  });
+
+  it('still hands several presentations to the container', async () => {
+    const envelopes = ['a', 'b'].map((id) => ({
+      id,
+      document: `tpl-${id}`,
+      file: `http://x/${id}.pptx`,
+      type: 'pptx',
+      signed: false
+    }));
+    const { state, win } = await renderFlow('sdk-container-decks', {
+      editor_mode: 'grid-uuid',
+      envelopes
+    });
+
+    await act(async () => {
+      await state.generateEnvelopeFlow!(sdkAction);
+    });
+    expect(win.__featheryDocxEditorDrafts['grid-uuid'].envelopes).toEqual(
+      envelopes
+    );
+  });
+
+  it('clears the container and opens the overlay when the server falls back', async () => {
+    const { state, win } = await renderFlow('sdk-container-fallback', {
+      editor_mode: 'overlay',
+      documents: [
+        { type: 'form', pdf_url: 'http://x/a.pdf', envelope_id: 'env-1' }
+      ],
+      expires_at: '2999-01-01T00:00:00Z'
+    });
+
+    await act(async () => {
+      state.generateEnvelopeFlow!(sdkAction).catch(() => undefined);
+    });
+
+    await screen.findByRole('dialog', { name: 'Review Your Forms' });
+    expect(win.__featheryDocxEditorDrafts['grid-uuid']).toEqual({
+      containerId: 'grid-uuid',
+      documents: [],
+      envelopes: []
+    });
+  });
+});
+
 it('submits upload sources before a container action generates', async () => {
   // A container can't render an upload, so the server falls back to the
   // overlay and reads the upload saved on the server.

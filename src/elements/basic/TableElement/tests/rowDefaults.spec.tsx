@@ -53,24 +53,27 @@ describe('hubRowDefaults', () => {
   test('static entries copy their value; field entries copy the live field value', () => {
     expect(
       hubRowDefaults([staticOwner, fieldAccount], null, { account_id: 'a1' })
+        .data
     ).toEqual({ owner: 'acme', account: 'a1' });
   });
 
   test('an empty or missing form field leaves its column alone', () => {
-    expect(hubRowDefaults([fieldAccount], null, { account_id: '' })).toEqual(
-      {}
-    );
-    expect(hubRowDefaults([fieldAccount], null, {})).toEqual({});
+    expect(
+      hubRowDefaults([fieldAccount], null, { account_id: '' }).data
+    ).toEqual({});
+    expect(hubRowDefaults([fieldAccount], null, {}).data).toEqual({});
     // Not yet hydrated (field deleted server-side): nothing to read.
     expect(
       hubRowDefaults([{ ...fieldAccount, field_key: undefined }], null, {
         account_id: 'a1'
-      })
+      }).data
     ).toEqual({});
   });
 
   test('a static value may be empty', () => {
-    expect(hubRowDefaults([{ ...staticOwner, value: '' }], null, {})).toEqual({
+    expect(
+      hubRowDefaults([{ ...staticOwner, value: '' }], null, {}).data
+    ).toEqual({
       owner: ''
     });
   });
@@ -78,24 +81,28 @@ describe('hubRowDefaults', () => {
   test('only scalar field values are copied', () => {
     [['a1', 'a2'], [], [''], {}, { a: 1 }, [Promise.resolve()]].forEach(
       (account_id) =>
-        expect(hubRowDefaults([fieldAccount], null, { account_id })).toEqual({})
+        expect(
+          hubRowDefaults([fieldAccount], null, { account_id }).data
+        ).toEqual({})
     );
-    expect(hubRowDefaults([fieldAccount], null, { account_id: 0 })).toEqual({
+    expect(
+      hubRowDefaults([fieldAccount], null, { account_id: 0 }).data
+    ).toEqual({
       account: 0
     });
-    expect(hubRowDefaults([fieldAccount], null, { account_id: false })).toEqual(
-      { account: false }
-    );
+    expect(
+      hubRowDefaults([fieldAccount], null, { account_id: false }).data
+    ).toEqual({ account: false });
   });
 
   test('uses the live schema key: a renamed column keeps filling, a deleted one stops', () => {
     const renamed = [{ id: 'hf3', key: 'holder' }] as any;
-    expect(hubRowDefaults([staticOwner], renamed, {})).toEqual({
+    expect(hubRowDefaults([staticOwner], renamed, {}).data).toEqual({
       holder: 'acme'
     });
     const without = [{ id: 'other', key: 'other' }] as any;
-    expect(hubRowDefaults([staticOwner], without, {})).toEqual({});
-    expect(hubRowDefaults(undefined, null, {})).toEqual({});
+    expect(hubRowDefaults([staticOwner], without, {}).data).toEqual({});
+    expect(hubRowDefaults(undefined, null, {}).data).toEqual({});
   });
 });
 
@@ -121,7 +128,24 @@ describe('useHubTableSource row defaults', () => {
         row_defaults: rowDefaults
       }
     };
-    const client = { dataHubAction } as any;
+    const client = {
+      dataHubAction,
+      getHubSchemas: async () => ({
+        hubs: [
+          {
+            id: 'hub1',
+            key: 'contacts',
+            fields: ['name', 'account', 'owner'].map((key, index) => ({
+              id: 'hf' + (index + 1),
+              key,
+              type: 'text',
+              required: false,
+              unique: false
+            }))
+          }
+        ]
+      })
+    };
     const hook = renderHook(() =>
       useHubTableSource({ element, client, enabled: true })
     );
@@ -153,6 +177,29 @@ describe('useHubTableSource row defaults', () => {
       })
     );
     await waitFor(() => expect(hook.result.current.entryIds).toEqual(['e1']));
+  });
+
+  test('creates a scalar row with the surviving default after a column is deleted', async () => {
+    const { dataHubAction, hook } = setup([
+      {
+        hub_field_id: 'gone',
+        hub_field_key: 'old',
+        source: 'static',
+        value: 'x'
+      },
+      staticOwner
+    ]);
+    await waitFor(() => expect(hook.result.current.loading).toBe(false));
+    act(() => hook.result.current.handleInsertRow(0));
+    act(() =>
+      hook.result.current.handleCellEdit('__hub_table1_name', 0, 'Cara')
+    );
+    await waitFor(() => expect(hook.result.current.entryIds).toEqual(['e1']));
+    expect(dataHubAction).toHaveBeenCalledWith({
+      hubId: 'hub1',
+      operation: 'create',
+      data: { name: 'Cara', account: '', owner: 'acme' }
+    });
   });
 
   test('without defaults a new row is blank, as before', async () => {

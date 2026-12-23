@@ -573,6 +573,36 @@ describe('presentation document tabs', () => {
     await screen.findByTestId('pptx-editor:https://example.com/deck.pptx');
   });
 
+  it('keeps the tab list in place when switching from DOCX to PDF', async () => {
+    const packet = (featheryWindow() as any)[PENDING_DRAFTS_KEY][CONTAINER];
+    Object.assign(packet.envelopes[1], {
+      type: 'docx',
+      key: 'Letter.docx',
+      file: 'https://example.com/letter.docx'
+    });
+    packet.envelopes.push({
+      id: 'envelope-3',
+      document: 'third-template',
+      key: 'Signed.pdf',
+      file: 'https://example.com/signed.pdf',
+      type: 'pdf',
+      signed: true
+    });
+    render(<DocumentEditorContainer containerId={CONTAINER} />);
+    await screen.findByTestId('pptx-editor:https://example.com/deck.pptx');
+    fireEvent.click(screen.getByRole('tab', { name: 'Letter.docx' }));
+    await screen.findByTestId('docx-editor:https://example.com/letter.docx');
+    const tabList = screen.getByRole('tablist');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Signed.pdf' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId('docx-editor:https://example.com/letter.docx')
+      ).toBeNull()
+    );
+    expect(screen.getByRole('tablist')).toBe(tabList);
+  });
+
   it('keeps the active PPTX open when another tab has no current file', async () => {
     const packet = (featheryWindow() as any)[PENDING_DRAFTS_KEY][CONTAINER];
     packet.envelopes[1].file = null;
