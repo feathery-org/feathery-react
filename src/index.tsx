@@ -19,6 +19,7 @@ import { resolveLabelStyle } from './elements/utils/labelStyleResolver';
 import { getImageAltText } from './utils/accessibility';
 import DocxEditor, { DocxEditorProps } from './elements/components/DocxEditor';
 import { createFormToolActions } from './robin/frontendToolBridge/handlers';
+import { ElementRuntime } from './elementRuntime';
 import './utils/polyfills';
 
 const mountedForms: Record<string, Root> = {};
@@ -89,8 +90,17 @@ export {
   Feathery,
   StyledContainer,
   DocxEditor,
-  createFormToolActions
+  createFormToolActions,
+  ElementRuntime
 };
 
 export type { OPERATOR_CODE, FormContext, DocxEditorProps };
 export type { StyledContainerProps } from './Form/grid/StyledContainer';
+export type {
+  ElementManifest,
+  PropertyDef,
+  ElementInstanceData,
+  ElementHostProps,
+  LoadedElement,
+  ElementFrameMessage
+} from './elementRuntime';

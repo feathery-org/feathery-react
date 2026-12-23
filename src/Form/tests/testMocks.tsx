@@ -67,6 +67,10 @@ jest.mock('../../utils/hideAndRepeats', () => {
     getHideIfReferences: () => new Set(),
     getTextVariableReferences: () => new Set(),
     getPositionKey: () => 'k',
+    getStepFieldElements: (step: any) => [
+      ...(step?.servar_fields ?? []),
+      ...(step?.element_instances ?? []).filter((el: any) => el.servar)
+    ],
     getVisiblePositions: jest.fn(() => state.visiblePositions),
     _spies: state
   };
@@ -422,6 +426,9 @@ jest.mock('../../utils/featheryClient', () => {
     // Lets a test give the single step its own elements (e.g. a button whose
     // action gates the step) instead of the empty default.
     steps: null as any[] | null,
+    // The payload's element_definitions, for steps with element instances
+    elementDefinitions: undefined as Record<string, any> | undefined,
+    logicRules: [] as any[],
     // The form-level autosave setting
     autosave: false
   };
@@ -445,7 +452,8 @@ jest.mock('../../utils/featheryClient', () => {
         session_gated: state.sessionGated,
         completion_behavior: '',
         formOff: state.formOff,
-        logic_rules: [],
+        logic_rules: state.logicRules,
+        element_definitions: state.elementDefinitions,
         shared_codes: [],
         track_hashes: false,
         autosave: state.autosave
@@ -485,7 +493,11 @@ jest.mock('../../utils/featheryClient', () => {
     getAccountConnectStatus = jest.fn();
     inviteCollaborator = inviteCollaboratorSpy;
     redeemLink = redeemLinkSpy;
-    offlineRequestHandler = { dbHasRequest: async () => false };
+    offlineRequestHandler = {
+      dbHasRequest: async () => false,
+      // Client-side rule code gets http helpers bound to this
+      runOrSaveRequest: jest.fn()
+    };
   }
 
   return {

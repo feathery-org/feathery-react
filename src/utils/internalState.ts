@@ -20,6 +20,7 @@ import {
   PageSelectionInput
 } from '@feathery/client-utils';
 import type { DocumentReviewTrigger } from '../types/Form';
+import type { ElementDefinitionEntry } from '../elementRuntime/contract';
 
 export type AlloyEntities = Record<string, any>[];
 export type LoanProCustomerObject = Record<string, any>;
@@ -280,6 +281,8 @@ export interface FormInternalState {
   setUserProgress: React.Dispatch<React.SetStateAction<null>>;
   setDataMappingState?: (state: { show: boolean; hubs: any[] }) => void;
   steps: any;
+  // The panel payload's `${definition_id}:${version}` -> element definition
+  elementDefinitions?: Record<string, ElementDefinitionEntry>;
   setStepKey: (key: string) => void;
   updateFieldOptions: (newOptions: FieldOptions, repeatIndex?: number) => void;
   updateFieldStyles: (fieldKey: string, newStyles: FieldStyles) => void;

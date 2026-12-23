@@ -26,8 +26,14 @@ export type Trigger = {
     | 'addressSelect'
     | 'table'
     | 'tab'
-    | 'progress_bar';
+    | 'progress_bar'
+    | 'element';
   repeatIndex: number;
+  // Element-instance fields: the instance key, and for element events the
+  // emitted event name and its payload
+  key?: string;
+  event?: string;
+  payload?: Record<string, unknown>;
   // Table-specific fields
   rowIndex?: number;
   action?: string;

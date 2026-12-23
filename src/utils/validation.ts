@@ -9,6 +9,15 @@ import { fieldValues, initInfo } from './init';
 import { getVisibleElements, getVisiblePositions } from './hideAndRepeats';
 import { alignToSlider, getLinkedValue } from './valueBounds';
 import { Trigger } from '../types/Form';
+import internalState from './internalState';
+import { replaceTextVariables } from '../elements/components/TextNodes';
+import { getLoadedDefinition } from '../elementRuntime/loader';
+import { getPropertyOverrides } from '../elementRuntime/formInstances';
+import {
+  isEmptyValue,
+  resolveProperties,
+  validateValue
+} from '../elementRuntime/resolve';
 // @ts-ignore
 import isUrl from 'is-url';
 
@@ -79,7 +88,7 @@ function validateElements({
         key = element.id;
       }
 
-      let message = validateElement(element, repeat);
+      let message = validateElement(element, repeat, internalId);
 
       // We want to clear button errors when the button is not "relevant" to what the user is doing.
       // If the element is a button and was NOT the trigger or no trigger,
@@ -377,7 +386,8 @@ function validateElement(
     };
     validations?: ResolvedCustomValidation[];
   },
-  repeat: any
+  repeat: any,
+  internalId?: string
 ): string {
   const { servar, validations } = element;
 
@@ -393,11 +403,40 @@ function validateElement(
   if (servar) {
     let fieldVal: any = fieldValues[servar.key];
     if (servar.repeated) fieldVal = fieldVal[repeat];
+    if (servar.metadata?.element)
+      return getElementInstanceError(element, fieldVal, internalId);
     const errorMsg = getStandardFieldError(fieldVal, servar, repeat);
     if (errorMsg) return errorMsg;
   }
 
   return '';
+}
+
+/**
+ * A field-kind element instance decides for itself what counts as empty and
+ * what is valid. Until its artifact has loaded only the required check runs.
+ */
+function getElementInstanceError(
+  instance: any,
+  value: unknown,
+  internalId = ''
+): string {
+  const definition =
+    internalState[internalId]?.elementDefinitions?.[
+      `${instance.definition_id}:${instance.version}`
+    ];
+  const element = definition
+    ? getLoadedDefinition(definition.artifact_url)
+    : undefined;
+  if (isEmptyValue(element, value))
+    return instance.servar.required ? initInfo().defaultErrors.required : '';
+  if (!element) return '';
+  const properties = resolveProperties(element, instance.properties, {
+    overrides: getPropertyOverrides(internalId, instance.id),
+    fieldValues,
+    resolveText: replaceTextVariables
+  });
+  return validateValue(element, value, properties);
 }
 
 //

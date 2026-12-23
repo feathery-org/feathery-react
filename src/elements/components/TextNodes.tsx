@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useContext, useMemo } from 'react';
 import { isNum, stringifyWithNull } from '../../utils/primitives';
 import Delta from 'quill-delta';
 import useTextEdit from './useTextEdit';
@@ -6,6 +6,10 @@ import { fieldValues, initInfo, initState } from '../../utils/init';
 import { ACTION_NEXT } from '../../utils/elementActions';
 import { formatNumberValue } from '../fields/TextField/mask';
 import { getOptionLabel } from '../../utils/optionLabels';
+import {
+  replaceScopeVariables,
+  SlotScopeContext
+} from '../../elementRuntime/slotScope';
 
 export const TEXT_VARIABLE_PATTERN = /{{.*?}}/g;
 
@@ -141,6 +145,8 @@ function TextNodes({
     ...textCallbacks
   });
 
+  const slotScope = useContext(SlotScopeContext);
+
   // Empty labels stay mounted in the builder so they can be typed into, but
   // take no space until selected so the canvas matches the published form.
   const collapseEmptyLabel =
@@ -239,7 +245,9 @@ function TextNodes({
               const text = editMode
                 ? (op.insert as string)
                 : replaceTextVariables(
-                    op.insert as string,
+                    // Inside an element slot, {{item.*}} and {{index}} come
+                    // from the slot's scope
+                    replaceScopeVariables(op.insert as string, slotScope),
                     element.repeat,
                     true
                   );
@@ -260,7 +268,7 @@ function TextNodes({
         )}
       </span>
     );
-  }, [element, responsiveStyles, editableProps, hasClickLogic]);
+  }, [element, responsiveStyles, editableProps, hasClickLogic, slotScope]);
 }
 
 export default TextNodes;
