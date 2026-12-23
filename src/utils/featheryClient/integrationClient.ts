@@ -949,6 +949,7 @@ export default class IntegrationClient {
         runAsync,
         toolbarActions: action.editor_toolbar_actions ?? [],
         mergeDocs: action.merge_docs ?? false,
+        mergeWordDocs: action.merge_word_docs,
         mergeGroups: action.merge_groups,
         mergedFileName: action.merged_file_name,
         openInEditor,
@@ -1265,6 +1266,7 @@ export default class IntegrationClient {
     runAsync,
     toolbarActions,
     mergeDocs,
+    mergeWordDocs,
     mergeGroups,
     mergedFileName,
     openInEditor,
@@ -1287,6 +1289,8 @@ export default class IntegrationClient {
     runAsync: boolean;
     toolbarActions: string[];
     mergeDocs: boolean;
+    // Document Editor container only: join Word documents into one editable one.
+    mergeWordDocs?: boolean;
     // Packets: each inner list of document references / template ids merges
     // into one PDF (one download file, or one DocuSign document).
     mergeGroups?: (string[] | { name: string; documents: string[] })[];
@@ -1351,6 +1355,7 @@ export default class IntegrationClient {
       // document and pressed a button that finalize would then refuse.
       merge_docs: mergeDocs
     };
+    if (mergeWordDocs) payload.merge_word_docs = true;
     if (this.draft) payload.panel_draft = true;
     if (mergeGroups?.length) payload.merge_groups = mergeGroups;
     if (mergedFileName) payload.merged_file_name = mergedFileName;
@@ -1384,9 +1389,11 @@ export default class IntegrationClient {
     );
     // Derived from the request: a duplicate still hits the backend's running
     // lock, while a different grouping, visibility, draft or inline values
-    // gets its own cache.
+    // gets its own cache. So does a different order of Word documents to merge,
+    // since the first one's roles sign.
     const generationId =
       (mergeGroups?.length && (openInEditor || reviewBeforeSend)) ||
+      (mergeWordDocs && openInEditor && documentIds.length > 1) ||
       hasInlineValues
         ? uuidv5(
             JSON.stringify({ ...payload, draft }, (_key, value) =>

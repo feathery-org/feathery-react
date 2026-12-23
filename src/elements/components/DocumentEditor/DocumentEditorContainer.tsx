@@ -638,7 +638,13 @@ export default function DocumentEditorContainer({
         // itself the completion signal.
         // The button that generated into this container owns the signer phones.
         const result = await client.finalizeEnvelopeReview(
-          { ...targetAction, source_element_id: buttonId },
+          {
+            ...targetAction,
+            source_element_id: buttonId,
+            // A merge already happened when the documents were generated, and
+            // DocuSign rejects the option.
+            merge_docs: false
+          },
           {
             envelopes: [{ envelopeId: envelope.id }],
             envelopeAction: 'sign',
