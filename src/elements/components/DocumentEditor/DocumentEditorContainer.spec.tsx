@@ -1517,6 +1517,38 @@ describe('DocumentEditorContainer signing outcomes', () => {
     );
   });
 
+  it('uses backend sign_url when finalizeEnvelope returns a custom signing domain', async () => {
+    const open = jest
+      .spyOn(featheryWindow(), 'open')
+      .mockImplementation(() => null);
+    mockFinalizeEnvelope.mockResolvedValue({
+      ...finalizedPdf(),
+      signer_id: 'signer-custom',
+      sign_url: 'https://docs.acme.com/to/signer-custom',
+      invited: false
+    });
+    seed({ sign_method: 'feathery', editor_toolbar_actions: ['sign'] });
+    const { getByTestId } = mount();
+
+    await waitFor(() => expect(getByTestId('terminal:sign')).toBeTruthy());
+    await act(async () => {
+      getByTestId('terminal:sign').click();
+    });
+
+    await waitFor(() =>
+      expect(
+        getByTestId('signed-view:https://x/signable.pdf').getAttribute(
+          'data-sign-url'
+        )
+      ).toBe('https://docs.acme.com/to/signer-custom')
+    );
+    expect(open).toHaveBeenCalledWith(
+      'https://docs.acme.com/to/signer-custom',
+      '_blank',
+      'noopener'
+    );
+  });
+
   it('shows a PDF it did not send without a status and without polling', async () => {
     seed({ sign_method: 'feathery', editor_toolbar_actions: ['sign'] });
     delete (featheryWindow() as any)[PENDING_DRAFTS_KEY];
@@ -1650,6 +1682,37 @@ describe('DocumentEditorContainer signing outcomes', () => {
       ).toContain('signer-9');
       delete fieldValues.signer_field;
       delete fieldValues.client_field;
+    });
+
+    it('uses backend sign_url when reopening the signing page after reload', async () => {
+      const open = jest
+        .spyOn(featheryWindow(), 'open')
+        .mockImplementation(() => null);
+      mockFinalizeEnvelope.mockResolvedValue({
+        ...finalizedPdf('https://x/sent.pdf'),
+        signer_id: 'signer-reopen',
+        sign_url: 'https://acme.document.feathery.io/to/signer-reopen',
+        invited: false
+      });
+      const { getByTestId } = reopened({ sent: true, sent_via: 'feathery' });
+
+      await waitFor(() =>
+        expect(getByTestId('open-signing-page')).toBeTruthy()
+      );
+      await act(async () => {
+        getByTestId('open-signing-page').click();
+      });
+
+      expect(open).toHaveBeenCalledWith(
+        'https://acme.document.feathery.io/to/signer-reopen',
+        '_blank',
+        'noopener'
+      );
+      expect(
+        getByTestId('signed-view:https://x/sent.pdf').getAttribute(
+          'data-sign-url'
+        )
+      ).toBe('https://acme.document.feathery.io/to/signer-reopen');
     });
 
     it('fetches the page once however often the button is clicked', async () => {

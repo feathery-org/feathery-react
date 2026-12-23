@@ -4,6 +4,26 @@ import type {
   DocumentReviewTrigger
 } from '../types/Form';
 
+export interface EnvelopeSignerResponse {
+  document_id?: string | null;
+  envelope_id?: string;
+  signer_id?: string | null;
+  sign_url?: string | null;
+  invited?: boolean;
+}
+
+export interface FinalizeEnvelopeResponse {
+  id?: string;
+  file?: string | null;
+  editor_file?: string | null;
+  type?: string;
+  signed?: boolean;
+  signer_id?: string | null;
+  sign_url?: string | null;
+  invited?: boolean;
+  [key: string]: any;
+}
+
 function isValidUrl(urlString: string): boolean {
   try {
     const url = new URL(urlString);
@@ -13,13 +33,45 @@ function isValidUrl(urlString: string): boolean {
   }
 }
 
+function isLocalHostname(hostname: string): boolean {
+  return (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '[::1]' ||
+    hostname === '::1' ||
+    hostname.endsWith('.localhost')
+  );
+}
+
+function parseBackendSignUrl(signUrl?: string | null): URL | null {
+  if (typeof signUrl !== 'string') return null;
+  const trimmed = signUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') return parsed;
+    if (parsed.protocol === 'http:' && isLocalHostname(parsed.hostname)) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 // Everyone who can sign has a signer row, so an envelope is always opened as
 // that one signer rather than left for the server to guess.
-export function getSignUrl(token: string, redirect?: boolean | string) {
+export function getSignUrl(
+  token?: string | null,
+  redirect?: boolean | string,
+  signUrl?: string | null
+): string {
   const regionPart =
     initState.region && initState.region !== 'us' ? `${initState.region}.` : '';
+  const url =
+    parseBackendSignUrl(signUrl) ??
+    new URL(`https://${regionPart}document.feathery.io/to/${token ?? ''}`);
 
-  let query = '';
   if (redirect) {
     if (typeof redirect === 'string') {
       if (!isValidUrl(redirect)) {
@@ -27,19 +79,19 @@ export function getSignUrl(token: string, redirect?: boolean | string) {
           `Invalid redirect URL: "${redirect}". Must be a full URL with http:// or https://`
         );
       } else {
-        query = `?redirect=${encodeURIComponent(redirect)}`;
+        url.searchParams.set('redirect', redirect);
       }
     } else {
       // If redirect is true (boolean), redirect back to form
-      const url = new URL(location.href);
-      if (!url.searchParams.has('_id')) {
-        url.searchParams.append('_id', initInfo().userId ?? '');
+      const currentUrl = new URL(location.href);
+      if (!currentUrl.searchParams.has('_id')) {
+        currentUrl.searchParams.append('_id', initInfo().userId ?? '');
       }
-      query = `?redirect=${encodeURIComponent(url.toString())}`;
+      url.searchParams.set('redirect', currentUrl.toString());
     }
   }
 
-  return `https://${regionPart}document.feathery.io/to/${token}${query}`;
+  return url.toString();
 }
 
 // The file upload fields a Generate Documents action includes, with the step
