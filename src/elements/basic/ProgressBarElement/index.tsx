@@ -1,9 +1,13 @@
 import React, { useEffect, useMemo, useReducer, useState } from 'react';
 import { isNum, objectFromEntries } from '../../../utils/primitives';
 import { ACTION_NEXT } from '../../../utils/elementActions';
-import { toPercent } from '../../../utils/stepper';
+import { isStepperStepReachable, toPercent } from '../../../utils/stepper';
 import { replaceTextVariables } from '../../components/TextNodes';
-import { getFieldValues, loadCompletedSteps } from '../../../utils/init';
+import {
+  getCompletedStepKeys,
+  getFieldValues,
+  loadCompletedSteps
+} from '../../../utils/init';
 import { featheryDoc } from '../../../utils/browser';
 import useMobileViewport from '../../../hooks/useMobileViewport';
 import SmoothBar from './components/SmoothBar';
@@ -188,11 +192,16 @@ function ProgressBarElement({
   // Step whose click is still running (e.g. a slow action logic rule)
   const [pendingStepKey, setPendingStepKey] = useState<string>();
   const isStepper = !!element.properties?.stepper;
-  // Fetch prior step completion the first time a stepper renders (deduped per
-  // form inside loadCompletedSteps), then re-render this stepper to show it
+  const isChecklist = !!element.properties?.checklist;
+  // Steppers and checklists both gate step jumps on prior completion: fetch it
+  // once per form (deduped in loadCompletedSteps), then re-render to show it
   useEffect(() => {
-    if (isStepper) loadCompletedSteps(client).then(() => rerender());
-  }, [isStepper]);
+    if (isStepper || isChecklist)
+      loadCompletedSteps(client).then(() => rerender());
+  }, [isStepper, isChecklist]);
+  // Navigation to all steps makes any step reachable, otherwise only
+  // already-completed steps are
+  const allowAllNavigation = !!element.properties?.navigate_to_all_steps;
 
   const vertical = viewportStyles.bar_direction === 'vertical';
   // Without the step map every target is assumed to exist, as before
@@ -212,7 +221,7 @@ function ProgressBarElement({
     ...elementProps
   };
 
-  if (element.properties?.checklist) {
+  if (isChecklist) {
     const entries: ChecklistEntry[] =
       element.properties?.checklist_entries ?? [];
     // Statuses are read on every render so they follow field changes
@@ -238,10 +247,25 @@ function ProgressBarElement({
             internalId
           )
     );
+    // Scrolling on the open step is always allowed; jumping to another step
+    // follows the stepper's rule
+    const completedStepKeys = getCompletedStepKeys();
+    const reachable = targets.map(
+      (target) =>
+        target?.type === 'scroll' ||
+        (target?.type === 'step' &&
+          stepExists(target.stepKey) &&
+          isStepperStepReachable(
+            false,
+            allowAllNavigation,
+            completedStepKeys.has(target.stepKey)
+          ))
+    );
     const onEntryClick = (entry: ChecklistEntry, index: number) => {
       const target = targets[index];
+      if (!reachable[index]) return;
       if (target?.type === 'scroll') scrollToChecklistEntry(entry);
-      else if (target?.type === 'step' && stepExists(target.stepKey))
+      else if (target?.type === 'step')
         runElementActions({
           element,
           elementType: 'progress_bar',
@@ -265,7 +289,7 @@ function ProgressBarElement({
               : '';
           })}
           checklistStyle={getChecklistStyle(viewportStyles)}
-          clickable={targets.map(Boolean)}
+          clickable={reachable}
           onEntryClick={editMode ? undefined : onEntryClick}
         />
       </div>
@@ -273,10 +297,7 @@ function ProgressBarElement({
   }
 
   if (isStepper) {
-    // Clicking a step navigates to it via a NEXT action without submitting.
-    // Navigation to all steps makes any step clickable, otherwise only
-    // already-visited steps are
-    const allowAllNavigation = !!element.properties?.navigate_to_all_steps;
+    // Clicking a step navigates to it via a NEXT action without submitting
     // Display only; doesn't change the stored completion set.
     const resetCompletionOnBack =
       !!element.properties?.reset_completion_on_back;

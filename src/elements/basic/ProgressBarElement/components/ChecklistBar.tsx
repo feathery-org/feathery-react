@@ -100,7 +100,8 @@ export default function ChecklistBar({
   details?: string[];
   checklistStyle?: ChecklistStyle;
   onEntryClick?: (entry: ChecklistEntry, index: number) => void;
-  // Per entry; false when its fields can't be reached, so the row is inert
+  // Per entry; false when its fields can't be reached (or their step not yet
+  // completed, as the stepper requires), so the row is inert
   clickable?: boolean[];
 }) {
   const colors: Record<ChecklistStatus, string> = {

@@ -1,7 +1,7 @@
 /* eslint-disable no-restricted-globals */
 import { act, fireEvent, render } from '@testing-library/react';
 import ProgressBarElement from '.';
-import { fieldValues } from '../../../utils/init';
+import { fieldValues, initState } from '../../../utils/init';
 
 const responsiveStyles = {
   addTargets: jest.fn(),
@@ -212,8 +212,10 @@ describe('ProgressBarElement checklist navigation', () => {
     },
     styles: {}
   };
+  afterEach(() => initState.completedSteps.clear());
 
   it('opens the step holding a section whose fields are elsewhere', () => {
+    initState.completedSteps.add('details');
     const runElementActions = jest.fn();
     const { getByRole } = render(
       <ProgressBarElement
@@ -234,17 +236,29 @@ describe('ProgressBarElement checklist navigation', () => {
   });
 
   it('renders sections it cannot reach as plain rows, not buttons', () => {
-    const { getAllByRole, getByText } = render(
-      <ProgressBarElement
-        element={navElement}
-        responsiveStyles={responsiveStyles}
-        activeStep={steps.intro}
-        steps={steps}
-        visiblePositions={{ '0': [true] }}
-        runElementActions={jest.fn()}
-      />
-    );
-    expect(getAllByRole('button')).toHaveLength(2);
+    const renderNav = (properties = {}) =>
+      render(
+        <ProgressBarElement
+          element={{
+            ...navElement,
+            properties: { ...navElement.properties, ...properties }
+          }}
+          responsiveStyles={responsiveStyles}
+          activeStep={steps.intro}
+          steps={steps}
+          visiblePositions={{ '0': [true] }}
+          runElementActions={jest.fn()}
+        />
+      );
+    // Like the stepper, a step not yet completed can't be jumped to
+    const { getAllByRole, getByText, unmount } = renderNav();
+    expect(getAllByRole('button')).toHaveLength(1);
+    expect(getByText('Tax ID').closest('button')).toBeNull();
     expect(getByText('Notes').closest('button')).toBeNull();
+    unmount();
+    // ...unless navigation to all steps is on
+    expect(
+      renderNav({ navigate_to_all_steps: true }).getAllByRole('button')
+    ).toHaveLength(2);
   });
 });
