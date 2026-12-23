@@ -192,7 +192,19 @@ const trackStepAnswers = (answers: Promise<unknown>) => {
   stepAnswersInFlight = settled;
 };
 
+// Activity log events only the browser sees, sent a batch at a time
+export type ActivityEvent = {
+  type: 'rule.run' | 'action.run' | 'error';
+  status?: 'ok' | 'error';
+  step_key?: string;
+  payload?: Record<string, unknown>;
+};
+const ACTIVITY_BATCH_SIZE = 20;
+const ACTIVITY_FLUSH_DELAY_MS = 2000;
+
 export default class FeatheryClient extends IntegrationClient {
+  private activityBuffer: Record<string, unknown>[] = [];
+  private activityTimer: ReturnType<typeof setTimeout> | undefined;
   private submissionResults = new WeakMap<
     Promise<unknown>,
     Promise<PromiseSettledResult<unknown>[]>
@@ -1578,6 +1590,57 @@ export default class FeatheryClient extends IntegrationClient {
     // Callers still see the rejection; the shared chain must not stay rejected
     this.eventQueue = this.eventQueue.then(() => eventPromise.catch(() => {}));
     return eventPromise;
+  }
+
+  // Add an event to the submission's activity log when the org records one.
+  // Best-effort: it never delays or fails what it describes.
+  logsActivity(): boolean {
+    return !this.draft && !!initInfo().formSessions[this.formKey]?.activity_log;
+  }
+
+  recordActivity(event: ActivityEvent) {
+    if (!this.logsActivity()) return;
+
+    this.activityBuffer.push({
+      id: uuidv4(),
+      timestamp: new Date().toISOString(),
+      ...event
+    });
+    if (this.activityBuffer.length >= ACTIVITY_BATCH_SIZE) {
+      this.flushActivity();
+    } else if (!this.activityTimer) {
+      this.activityTimer = setTimeout(
+        () => this.flushActivity(),
+        ACTIVITY_FLUSH_DELAY_MS
+      );
+    }
+  }
+
+  flushActivity() {
+    clearTimeout(this.activityTimer);
+    this.activityTimer = undefined;
+    if (!this.activityBuffer.length) return Promise.resolve();
+
+    const events = this.activityBuffer;
+    this.activityBuffer = [];
+    const { userId, collaboratorId } = initInfo();
+    const data: any = {
+      form_key: this.formKey,
+      fuser_key: userId,
+      events
+    };
+    if (collaboratorId) data.collaborator_id = collaboratorId;
+
+    const options = {
+      headers: { 'Content-Type': 'application/json' },
+      method: 'POST',
+      body: JSON.stringify(data),
+      // Lets the last batch go out while the page unloads
+      keepalive: true
+    };
+    return this._fetch(`${API_URL}panel/activity/`, options, false).catch(
+      () => undefined
+    );
   }
 
   runServerSideLogicRule(id: string) {

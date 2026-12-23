@@ -486,6 +486,8 @@ jest.mock('../../utils/featheryClient', () => {
     inviteCollaborator = inviteCollaboratorSpy;
     redeemLink = redeemLinkSpy;
     offlineRequestHandler = { dbHasRequest: async () => false };
+    logsActivity = () => false;
+    recordActivity = jest.fn();
   }
 
   return {

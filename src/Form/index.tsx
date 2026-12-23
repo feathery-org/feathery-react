@@ -291,6 +291,7 @@ import usePollFuserData from '../hooks/usePollFuserData';
 import { SharedCodeInfo } from './definitions';
 import {
   extractExportedCodeInfoArray,
+  clientRuleRunLogger,
   handleRuleError,
   runClientSideLogic,
   runServerSideLogic
@@ -1489,6 +1490,14 @@ function Form({
           )
             await toAwait;
 
+          // The server logs its own rule runs; only the browser sees these
+          const logRun = logicRule.server_side
+            ? undefined
+            : clientRuleRunLogger(
+                client,
+                logicRule,
+                internalState[_internalId]?.currentStep?.key
+              );
           try {
             if (logicRule.server_side) {
               await runServerSideLogic(logicRule, client, _draft);
@@ -1502,10 +1511,12 @@ function Form({
                 props
               );
             }
+            logRun?.();
           } catch (e: any) {
             const errorMessage =
               e.reason?.message ?? e.error?.message ?? e.message;
             handleRuleError(errorMessage, logicRule);
+            logRun?.(errorMessage);
           }
         }
       }
@@ -3486,6 +3497,15 @@ function Form({
           ? { ...actions[i], source_element_id: id }
           : actions[i];
       const type = action.type;
+      client.recordActivity({
+        type: 'action.run',
+        step_key: activeStep?.key,
+        payload: {
+          action_type: type,
+          element_id: id,
+          element_type: elementType
+        }
+      });
 
       if (type === ACTION_ADD_REPEATED_ROW) {
         const container = getContainerById(activeStep, action.repeat_container);
