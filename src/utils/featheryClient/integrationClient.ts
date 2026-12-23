@@ -57,6 +57,7 @@ import {
   withLinkRequestHeaders
 } from '../accessLinkRequest';
 import type { TemplateCopyValues } from '../templateCopies';
+import { signerAuthenticationPayload } from '../docusignSigner';
 
 export type ReviewSignerExclusion = {
   email: string;
@@ -81,6 +82,8 @@ export type QuikDocumentSource = {
     // DocuSign-only: Quik role prefix -> stable person ID, e.g. { '1own': 'client-123' }.
     signerIds?: Record<string, string>;
   }[];
+  // Quik tags for this fill, as the Fill Quik Documents action sends them.
+  tags?: string[];
 };
 // Every file uploaded to the field becomes a document, converted to PDF.
 // Logic rules name the field by `field_key`, resolved to `field_id` before sending.
@@ -884,6 +887,12 @@ export default class IntegrationClient {
           // Omitted rather than blanked, so an empty phone never stands in for
           // the signer's mapped one.
           ...(entry.phone ? { phone: entry.phone.toString() } : {}),
+          ...(entry.routing_order
+            ? { routing_order: entry.routing_order }
+            : {}),
+          ...(entry.authentication
+            ? { authentication: entry.authentication }
+            : {}),
           filler: entry.filler ?? isFiller(email),
           ...(entry.excluded_documents?.length
             ? { excluded_documents: entry.excluded_documents }
@@ -938,6 +947,11 @@ export default class IntegrationClient {
       this.draft ||
       openInEditor ||
       isDocusignSignAction(action) ||
+      action.docusign_envelope_id ||
+      // client-utils can't forward the invite email or completion copies.
+      action.email_subject ||
+      action.email_blurb ||
+      action.cc_recipients?.length ||
       hasPolymorphicDocument ||
       // client-utils can't forward merge_groups either.
       action.merge_groups?.length
@@ -960,6 +974,11 @@ export default class IntegrationClient {
         emailBlurb: action.email_blurb,
         notification: action.notification,
         smsAuthentication: action.sms_authentication,
+        useDisclosure: action.use_disclosure,
+        brandId: action.brand_id,
+        enforceSignerVisibility: action.enforce_signer_visibility,
+        wetSign: action.wet_sign,
+        docusignEnvelopeId: action.docusign_envelope_id,
         sourceElementId: action.source_element_id,
         ccRecipients: action.cc_recipients,
         customFields: action.custom_fields,
@@ -982,6 +1001,8 @@ export default class IntegrationClient {
       repeatable,
       runAsync,
       envelopeAction,
+      mergeDocuments: action.merge_docs,
+      mergedFileName: action.merged_file_name,
       hubAssociation: action.hub_association,
       checkInterval: this.ENVELOPE_CHECK_INTERVAL,
       maxTime: this.ENVELOPE_MAX_TIME
@@ -1276,6 +1297,11 @@ export default class IntegrationClient {
     emailBlurb,
     notification,
     smsAuthentication,
+    useDisclosure,
+    brandId,
+    enforceSignerVisibility,
+    wetSign,
+    docusignEnvelopeId,
     sourceElementId,
     ccRecipients,
     customFields,
@@ -1305,6 +1331,14 @@ export default class IntegrationClient {
     notification?: DocusignNotification;
     // DocuSign sign only: overrides the integration's SMS setting for this send.
     smsAuthentication?: boolean;
+    // DocuSign sign only: the envelope's disclosure, brand profile and
+    // per-recipient document visibility, as sendDocusignEnvelope takes them.
+    useDisclosure?: boolean;
+    brandId?: string;
+    enforceSignerVisibility?: boolean;
+    // DocuSign sign only: every signer prints, signs on paper and uploads.
+    wetSign?: boolean;
+    docusignEnvelopeId?: string;
     // The button or container that ran, for its signer phone mapping.
     sourceElementId?: string;
     ccRecipients?: (
@@ -1369,10 +1403,17 @@ export default class IntegrationClient {
     if (notification) payload.notification = notification;
     if (smsAuthentication != null)
       payload.sms_authentication = smsAuthentication;
+    if (useDisclosure != null) payload.use_disclosure = useDisclosure;
+    if (brandId) payload.brand_id = brandId;
+    if (enforceSignerVisibility != null)
+      payload.enforce_signer_visibility = enforceSignerVisibility;
+    if (wetSign != null) payload.wet_sign = wetSign;
+    if (docusignEnvelopeId) payload.docusign_envelope_id = docusignEnvelopeId;
     if (sourceElementId) payload.source_element_id = sourceElementId;
     if (ccRecipients !== undefined) payload.cc_recipients = ccRecipients;
     if (customFields !== undefined) payload.custom_fields = customFields;
-    if (signers.length) payload.signers = signers;
+    // An existing envelope's recipients are already set.
+    if (signers.length && !docusignEnvelopeId) payload.signers = signers;
     if (repeatable) payload.repeatable = repeatable;
     if (hubAssociation)
       payload.hub_association = hubAssociationPayload(hubAssociation);
@@ -1535,6 +1576,12 @@ export default class IntegrationClient {
     if (action.notification) payload.notification = action.notification;
     if (action.sms_authentication != null)
       payload.sms_authentication = action.sms_authentication;
+    if (action.use_disclosure != null)
+      payload.use_disclosure = action.use_disclosure;
+    if (action.brand_id) payload.brand_id = action.brand_id;
+    if (action.enforce_signer_visibility != null)
+      payload.enforce_signer_visibility = action.enforce_signer_visibility;
+    if (action.wet_sign != null) payload.wet_sign = action.wet_sign;
     if (action.source_element_id)
       payload.source_element_id = action.source_element_id;
     if (action.cc_recipients !== undefined)
@@ -1726,26 +1773,9 @@ export default class IntegrationClient {
           // present `authentication` as a request to challenge the recipient.
           ...(signer.authentication
             ? {
-                authentication: {
-                  method: signer.authentication.method,
-                  // Phone entries pass through as E.164 strings; the object
-                  // form is re-keyed to the backend's snake_case.
-                  phone_numbers: signer.authentication.phoneNumbers?.map(
-                    (phone) =>
-                      typeof phone === 'string'
-                        ? phone
-                        : {
-                            country_code: phone.countryCode,
-                            number: phone.number
-                          }
-                  ),
-                  access_code: signer.authentication.accessCode,
-                  add_access_code_to_email:
-                    signer.authentication.addAccessCodeToEmail,
-                  recipient_may_provide_number:
-                    signer.authentication.recipientMayProvideNumber,
-                  workflow_id: signer.authentication.workflowId
-                }
+                authentication: signerAuthenticationPayload(
+                  signer.authentication
+                )
               }
             : {})
         })),

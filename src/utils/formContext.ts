@@ -1,4 +1,5 @@
 import type { GenerateDocumentRef } from './featheryClient/integrationClient';
+import { signerAuthenticationPayload } from './docusignSigner';
 import {
   cloneCopyValues,
   collapseTemplateCopies,
@@ -33,7 +34,10 @@ import internalState, {
   UpdateDocusignEnvelopeParams,
   setFormInternalState
 } from './internalState';
-import type { FormRuntimeEvent } from './internalState';
+import type {
+  DocusignSignerAuthentication,
+  FormRuntimeEvent
+} from './internalState';
 import { validateElements } from './validation';
 import { getPanelRuntimeSnapshot } from './panelRuntime';
 import { linkRequestHeaders } from './accessLink';
@@ -373,9 +377,27 @@ export const getFormContext = (formUuid: string) => {
     forwardInboxEmail: (options: ForwardInboxEmailOptions) =>
       formState.forwardInboxEmail(options),
     setCalendlyUrl: (url: string) => formState.setCalendlyUrl(url),
-    fillQuikForms: (params: FillQuikParams) => formState.fillQuikForms(params),
-    sendDocusignEnvelope: (params: SendDocusignParams) =>
-      formState.sendDocusignEnvelope(params),
+    // @deprecated
+    fillQuikForms: (params: FillQuikParams) => {
+      console.warn(
+        "fillQuikForms is deprecated.  Please use generateDocuments with a { kind: 'quik' } document instead."
+      );
+      return formState.fillQuikForms(params);
+    },
+    // @deprecated, except for the two inputs generateDocuments has no
+    // equivalent for yet.
+    sendDocusignEnvelope: (params: SendDocusignParams) => {
+      const hasNoEquivalent =
+        params?.ignoreTemplateFieldMapping ||
+        params?.documents?.some(
+          (doc) => typeof doc !== 'string' && doc.envelopeId
+        );
+      if (!hasNoEquivalent)
+        console.warn(
+          "sendDocusignEnvelope is deprecated.  Please use generateDocuments with signMethod 'docusign' instead."
+        );
+      return formState.sendDocusignEnvelope(params);
+    },
     getDocusignEnvelope: (params: GetDocusignEnvelopeParams) =>
       formState.getDocusignEnvelope(params),
     updateDocusignEnvelope: (params: UpdateDocusignEnvelopeParams) =>
@@ -465,6 +487,11 @@ export const getFormContext = (formUuid: string) => {
       emailBlurb,
       notification,
       smsAuthentication,
+      useDisclosure,
+      brandId,
+      enforceSignerVisibility,
+      wetSign,
+      existingEnvelopeId,
       ccRecipients,
       customFields,
       repeatable,
@@ -507,6 +534,12 @@ export const getFormContext = (formUuid: string) => {
         email: string;
         name?: string;
         phone?: string;
+        // 1-based signing order; equal values sign in parallel. Replaces the
+        // template's role order for this recipient. Feathery's own sign
+        // orders within each document, DocuSign across the whole envelope.
+        routingOrder?: number;
+        // DocuSign only. Identity check for this recipient, instead of phone.
+        authentication?: DocusignSignerAuthentication;
         filler?: boolean;
         // DocuSign visibility only; the filler still sees every PDF in review.
         // Use template IDs, quik:<form_id> (all copies of that Quik form), or
@@ -566,7 +599,25 @@ export const getFormContext = (formUuid: string) => {
       // Require SMS Authentication for this send. true requires a phone for
       // every signer; false sends with no SMS, even for a signer's phone.
       smsAuthentication?: boolean;
-      // Completion copies added to the integration's configured recipients.
+      // Only for signMethod 'docusign', as sendDocusignEnvelope takes them:
+      // show the account's Electronic Record and Signature Disclosure, apply
+      // a brand profile (a GUID from getDocusignBrands), and hide each
+      // document from recipients with no fields on it. Left out, each follows
+      // the DocuSign account's own setting.
+      useDisclosure?: boolean;
+      brandId?: string;
+      enforceSignerVisibility?: boolean;
+      // Only for signMethod 'docusign': every signer prints the documents,
+      // signs on paper and uploads them, as sendDocusignEnvelope's wetSign.
+      wetSign?: boolean;
+      // Adds the filled documents to this DocuSign envelope instead of
+      // creating one, as sendDocusignEnvelope's existingEnvelopeId. Its
+      // recipients are already set, so the documents carry no signature
+      // fields and signers, ccRecipients and signing options don't apply.
+      existingEnvelopeId?: string;
+      // Completion copies. On DocuSign they add to the integration's
+      // configured recipients; Feathery's own sign emails each the signed
+      // document once everyone has signed (no exclusions there).
       // excludedDocuments hides documents by 0-based position (not allowed with
       // mergeGroups, since positions shift on merge); excludedPackets hides them
       // by mergeGroups packet name instead — each name must be a named packet in
@@ -606,10 +657,21 @@ export const getFormContext = (formUuid: string) => {
       // The data hub entry the generated files are filed in.
       hubAssociation?: HubAssociation;
     }) => {
-      if (ccRecipients !== undefined && signMethod !== 'docusign') {
+      if (
+        ccRecipients !== undefined &&
+        signMethod !== 'docusign' &&
+        // Feathery's own sign copies the completed document to them, with no
+        // per-recipient document exclusions.
+        ((!signMethod && !signers?.length) ||
+          ccRecipients.some(
+            (cc) =>
+              typeof cc !== 'string' &&
+              (cc.excludedDocuments?.length || cc.excludedPackets?.length)
+          ))
+      ) {
         return Promise.reject(
           new Error(
-            "generateDocuments: ccRecipients require signMethod 'docusign'"
+            "generateDocuments: ccRecipients require a signing call, and their exclusions require signMethod 'docusign'"
           )
         );
       }
@@ -631,6 +693,41 @@ export const getFormContext = (formUuid: string) => {
         return Promise.reject(
           new Error(
             "generateDocuments: smsAuthentication requires signMethod 'docusign'"
+          )
+        );
+      }
+      if (
+        signMethod !== 'docusign' &&
+        (useDisclosure !== undefined ||
+          brandId !== undefined ||
+          enforceSignerVisibility !== undefined ||
+          wetSign !== undefined)
+      ) {
+        return Promise.reject(
+          new Error(
+            "generateDocuments: useDisclosure, brandId, enforceSignerVisibility and wetSign require signMethod 'docusign'"
+          )
+        );
+      }
+      if (
+        signMethod !== 'docusign' &&
+        signers?.some((signer) => signer.authentication)
+      ) {
+        return Promise.reject(
+          new Error(
+            "generateDocuments: signer authentication requires signMethod 'docusign'"
+          )
+        );
+      }
+      if (
+        existingEnvelopeId &&
+        (signers?.length ||
+          ccRecipients !== undefined ||
+          (envelopeAction !== undefined && envelopeAction !== 'fill'))
+      ) {
+        return Promise.reject(
+          new Error(
+            "generateDocuments: existingEnvelopeId only adds filled documents, so signers, ccRecipients and an envelopeAction other than 'fill' don't apply"
           )
         );
       }
@@ -793,6 +890,7 @@ export const getFormContext = (formUuid: string) => {
         !!toolbarActions?.length ||
         !!repeatable ||
         !!mergeGroups?.length ||
+        !!existingEnvelopeId ||
         documentIds.some((doc) => typeof doc !== 'string');
       // Captured before awaits below, like the document sources.
       mergeGroups = mergeGroups?.map((group) =>
@@ -809,14 +907,21 @@ export const getFormContext = (formUuid: string) => {
       // Capture explicit Quik inputs before awaiting saves or opening review.
       // Caller edits to the original object must not change this request.
       documentIds = documentIds.map((doc) =>
-        typeof doc !== 'string' && doc.kind === 'quik' && doc.forms
+        typeof doc !== 'string' && doc.kind === 'quik'
           ? {
               ...doc,
-              forms: doc.forms.map((form) => ({
-                ...form,
-                fields: { ...form.fields },
-                ...(form.signerIds ? { signerIds: { ...form.signerIds } } : {})
-              }))
+              ...(doc.tags ? { tags: [...doc.tags] } : {}),
+              ...(doc.forms
+                ? {
+                    forms: doc.forms.map((form) => ({
+                      ...form,
+                      fields: { ...form.fields },
+                      ...(form.signerIds
+                        ? { signerIds: { ...form.signerIds } }
+                        : {})
+                    }))
+                  }
+                : {})
             }
           : typeof doc !== 'string' && doc.kind === 'template'
           ? {
@@ -850,6 +955,7 @@ export const getFormContext = (formUuid: string) => {
       // default sign; undefined below becomes 'sign' in generateEnvelopes.
       const resolvedEnvelopeAction =
         envelopeAction ??
+        (existingEnvelopeId ? 'fill' : undefined) ??
         (!signMethod && !signers?.length && !toolbarActions?.length && !redirect
           ? download
             ? 'download'
@@ -941,6 +1047,8 @@ export const getFormContext = (formUuid: string) => {
                 email,
                 name,
                 phone,
+                routingOrder,
+                authentication,
                 filler,
                 excludedDocuments
               }) => ({
@@ -953,6 +1061,13 @@ export const getFormContext = (formUuid: string) => {
                 ...(signerId?.trim() ? { signer_id: signerId.trim() } : {}),
                 ...(name ? { name } : {}),
                 ...(phone ? { phone } : {}),
+                ...(routingOrder ? { routing_order: routingOrder } : {}),
+                ...(authentication
+                  ? {
+                      authentication:
+                        signerAuthenticationPayload(authentication)
+                    }
+                  : {}),
                 filler: !!filler,
                 ...(excludedDocuments?.length
                   ? { excluded_documents: excludedDocuments }
@@ -972,6 +1087,17 @@ export const getFormContext = (formUuid: string) => {
             notification,
             ...(smsAuthentication !== undefined
               ? { sms_authentication: smsAuthentication }
+              : {}),
+            ...(useDisclosure !== undefined
+              ? { use_disclosure: useDisclosure === true }
+              : {}),
+            ...(brandId ? { brand_id: brandId } : {}),
+            ...(enforceSignerVisibility !== undefined
+              ? { enforce_signer_visibility: enforceSignerVisibility === true }
+              : {}),
+            ...(wetSign !== undefined ? { wet_sign: wetSign === true } : {}),
+            ...(existingEnvelopeId
+              ? { docusign_envelope_id: existingEnvelopeId }
               : {}),
             cc_recipients: ccCopies,
             custom_fields: customFields,
@@ -1026,6 +1152,13 @@ export const getFormContext = (formUuid: string) => {
         return Promise.reject(
           new Error(
             'generateDocuments: smsAuthentication requires a mounted <Form />.'
+          )
+        );
+      }
+      if (existingEnvelopeId) {
+        return Promise.reject(
+          new Error(
+            'generateDocuments: existingEnvelopeId requires a mounted <Form />.'
           )
         );
       }
