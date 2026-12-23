@@ -104,8 +104,9 @@ export function useDocumentPacket({
     if (previous?.documentId === tab.documentId) return previous.promise;
     const promise = current.current.load(tab.documentId).then((value) => {
       if (!value) throw new Error(`Could not load ${tab.label}. Please retry.`);
-      // Merged by a generateDocuments call whose signers and toolbar are gone,
-      // so opening it here would pair it with this container's button instead.
+      // Merged, or a source of a merge, by a generateDocuments call whose
+      // signers and toolbar are gone, so opening it here would pair it with
+      // this container's button instead.
       if (value.merged) return null;
       return value?.id
         ? ({

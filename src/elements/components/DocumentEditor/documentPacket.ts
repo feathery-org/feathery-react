@@ -14,7 +14,7 @@ export interface EditorEnvelope {
   signed: boolean;
   sent?: boolean;
   sent_via?: 'feathery' | 'docusign' | null;
-  /** Holds every document of one generateDocuments call, joined together. */
+  /** Holds, or went into, the joined documents of one generateDocuments call. */
   merged?: boolean;
 }
 
