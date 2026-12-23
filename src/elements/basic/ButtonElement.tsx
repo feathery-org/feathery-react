@@ -12,7 +12,7 @@ import { isFit } from '../../utils/hydration';
 import useBorder from '../components/useBorder';
 import { hoverStylesGuard } from '../../utils/browser';
 import ErrorInput from '../components/ErrorInput';
-import { managedConnectAccountElement } from '../../integrations/connectAccount/providers';
+import { managedConnectAccountElement } from '../../integrations/connectAccount/providerMeta';
 
 // Space left between a scaled-down loader and the button's edge, per side. Not
 // taken from the button's padding on purpose: that would tie the loader's size

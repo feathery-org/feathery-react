@@ -1,4 +1,4 @@
-import { extractExportedCodeInfoArray } from '../logic';
+import { extractExportedCodeInfoArray } from '../sharedCodeParser';
 
 describe('extractExportedCodeInfoArray', () => {
   it('keeps shared code whose stored valid flag is false', () => {

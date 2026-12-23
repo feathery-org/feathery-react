@@ -1,10 +1,8 @@
-import FingerprintJS from '@fingerprintjs/fingerprintjs';
-import { v4 as uuidv4 } from 'uuid';
-
-import FeatheryClient, {
+import { generateId } from './id';
+import {
   updateLocalBackendUrl,
   updateRegionApiUrls
-} from './featheryClient';
+} from './featheryClient/urls';
 import * as errors from './error';
 import {
   featheryWindow,
@@ -19,10 +17,10 @@ import {
   storeLinkSecret,
   type LinkRedemption
 } from './accessLink';
-import { remountAllForms, rerenderAllForms } from './formHelperFunctions';
 import internalState from './internalState';
-import { parseUserVal } from './entities/Field';
-import { authState } from '../auth/LoginForm';
+import { setSavedStepKey } from './savedStepKeys';
+import { parseUserVal } from './parseUserVal';
+import { authState } from '../auth/authState';
 // mask.ts imports nothing, so this stays free of the import cycles the rest of
 // the elements tree would introduce here.
 import { showsFormatInText } from '../elements/fields/TextField/mask';
@@ -33,10 +31,7 @@ import {
   resetFieldValueSources
 } from './fieldValueSources';
 import { setCspNonce } from './csp';
-import {
-  isSelectionField,
-  toSelectionFieldValue
-} from './fieldHelperFunctions';
+import { isSelectionField, toSelectionFieldValue } from './selectionValues';
 
 export type FeatheryFieldTypes =
   | null
@@ -121,7 +116,51 @@ type InitState = {
 } & InitOptions;
 
 let initFormsPromise: Promise<void> = Promise.resolve();
-export const defaultClient = new FeatheryClient();
+
+let _defaultClientInstance: any = null;
+const getDefaultClient = async () => {
+  if (!_defaultClientInstance) {
+    const { default: FeatheryClient } = await import('./featheryClient');
+    _defaultClientInstance = new FeatheryClient();
+  }
+  return _defaultClientInstance;
+};
+
+export const defaultClient = {
+  submitCustom: (...args: any[]) =>
+    getDefaultClient().then((c) => c.submitCustom(...args)),
+  flushCustomFields: () =>
+    _defaultClientInstance
+      ? _defaultClientInstance.flushCustomFields()
+      : Promise.resolve(),
+  updateUserId: (...args: any[]) =>
+    getDefaultClient().then((c) => c.updateUserId(...args)),
+  submitAuthInfo: (...args: any[]) =>
+    getDefaultClient().then((c) => c.submitAuthInfo(...args)),
+  searchHubRelationOptions: async function (this: any, ...args: any[]) {
+    if (this && this !== defaultClient && typeof this._fetch === 'function') {
+      const { default: FeatheryClient } = await import('./featheryClient');
+      return (FeatheryClient.prototype.searchHubRelationOptions as any).apply(
+        this,
+        args
+      );
+    }
+    const c = await getDefaultClient();
+    return c.searchHubRelationOptions(...args);
+  },
+  getHubSchemas: async function (this: any, ...args: any[]) {
+    if (this && this !== defaultClient && typeof this._fetch === 'function') {
+      const { default: FeatheryClient } = await import('./featheryClient');
+      return (FeatheryClient.prototype.getHubSchemas as any).apply(this, args);
+    }
+    const c = await getDefaultClient();
+    return c.getHubSchemas(...args);
+  },
+  _getFileValue: (...args: any[]) =>
+    _defaultClientInstance
+      ? _defaultClientInstance._getFileValue(...args)
+      : getDefaultClient().then((c) => c._getFileValue(...args))
+};
 const initState: InitState = {
   initialized: false,
   userTracking: 'cookie',
@@ -210,11 +249,6 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
 
   // NextJS support
   if (runningInClient()) {
-    // Dynamically load libraries that must be client side
-    global.scriptjsLoadPromise = import(
-      /* webpackChunkName: "scriptjs" */ 'scriptjs'
-    );
-
     // An explicit option wins over the URL so a host page can pass a token it
     // resolved itself.
     if (!initState.linkToken) initState.linkToken = getLinkTokenFromUrl();
@@ -229,7 +263,7 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
     // form on the page that the link does not open working normally.
     if (initState.userTracking === 'cookie') {
       const cookieKey = `feathery-user-id-${sdkKey}`;
-      const cookieId = getCookie(cookieKey) || uuidv4();
+      const cookieId = getCookie(cookieKey) || generateId();
       if (!initState.userId) {
         initState.userId = cookieId;
         setCookie(cookieKey, cookieId);
@@ -242,7 +276,8 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
       }
     } else if (initState.userTracking === 'fingerprint') {
       if (!initState.userId) {
-        initFormsPromise = FingerprintJS.load()
+        initFormsPromise = import('@fingerprintjs/fingerprintjs')
+          .then((mod) => (mod.default ?? mod).load())
           .then((fingerprintAgent) => fingerprintAgent.get())
           .then((result) => {
             initState.userId = result.visitorId;
@@ -251,23 +286,28 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
     }
   }
 
-  initFormsPromise = initFormsPromise.then(() =>
-    _fetchFormData(options.preloadForms ?? [])
-  );
+  if (options.preloadForms?.length) {
+    initFormsPromise = initFormsPromise.then(() =>
+      _fetchFormData(options.preloadForms ?? [])
+    );
+  }
   return initFormsPromise.then(() => initState.userId ?? '');
 }
 
 // must be called after userId loads
 function _fetchFormData(formIds: string[]) {
-  formIds.forEach((key) => {
-    const formClient = new FeatheryClient(key);
-    formClient
-      .fetchCacheForm(undefined, { suppressAuthError: true })
-      .then((stepsResponse: any) => {
-        if (!stepsResponse?.steps) return;
-        initState.formSchemas[key] = stepsResponse;
-        registerTextVariableFields(stepsResponse);
-      });
+  if (!formIds.length) return;
+  import('./featheryClient').then(({ default: FeatheryClient }) => {
+    formIds.forEach((key) => {
+      const formClient = new FeatheryClient(key);
+      formClient
+        .fetchCacheForm(undefined, { suppressAuthError: true })
+        .then((stepsResponse: any) => {
+          if (!stepsResponse?.steps) return;
+          initState.formSchemas[key] = stepsResponse;
+          registerTextVariableFields(stepsResponse);
+        });
+    });
   });
 }
 
@@ -275,6 +315,24 @@ function initInfo() {
   const { sdkKey } = initState;
   if (!sdkKey) throw new errors.SDKKeyError('SDK key has not been set');
   return initState;
+}
+
+export function rerenderAllForms() {
+  Object.values(initInfo().renderCallbacks).forEach(
+    (formCbs: Record<string, any>) =>
+      Object.values(formCbs).forEach((cb: any) => cb())
+  );
+}
+
+export function remountAllForms(saveCurrentStep?: boolean) {
+  if (saveCurrentStep) {
+    Object.entries(internalState).forEach(([formId, state]) => {
+      if (state?.currentStep?.key) {
+        setSavedStepKey(formId, state.currentStep.key);
+      }
+    });
+  }
+  Object.values(initInfo().remountCallbacks).forEach((cb) => cb());
 }
 
 function handleNewUserSearchParams(newUserId: string) {
@@ -327,7 +385,7 @@ function resetSubmissionState(): void {
 }
 
 async function updateUserId(newUserId?: string, merge = false): Promise<void> {
-  if (!newUserId) newUserId = uuidv4();
+  if (!newUserId) newUserId = generateId();
   if (merge) await defaultClient.updateUserId(newUserId, true);
   initState.userId = newUserId;
   if (initState.userTracking === 'cookie') {

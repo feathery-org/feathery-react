@@ -1,6 +1,5 @@
 import React, { useMemo } from 'react';
 import { isNum, stringifyWithNull } from '../../utils/primitives';
-import Delta from 'quill-delta';
 import useTextEdit from './useTextEdit';
 import { fieldValues, initInfo, initState } from '../../utils/init';
 import { ACTION_NEXT } from '../../utils/elementActions';
@@ -73,19 +72,71 @@ export function replaceTextVariables(
   });
 }
 
-const applyNewDelta = (
-  delta: any,
-  start?: number | undefined,
-  end?: number | undefined
-) => {
-  if (start !== undefined && end !== undefined)
-    return delta.compose(
-      new Delta().retain(start).retain(end - start, { start, end })
-    );
-  else
-    return delta.compose(
-      new Delta().retain(delta.length(), { fullSpan: true })
-    );
+interface TextOp {
+  insert?: any;
+  attributes?: Record<string, any>;
+}
+
+const normalizeOps = (raw: any): TextOp[] => {
+  if (Array.isArray(raw)) return raw;
+  if (raw && Array.isArray(raw.ops)) return raw.ops;
+  return [];
+};
+
+const applySpanToOps = (
+  ops: TextOp[],
+  start?: number,
+  end?: number
+): TextOp[] => {
+  if (start === undefined || end === undefined) {
+    return ops.map((op) => ({
+      ...op,
+      attributes: { ...(op.attributes || {}), fullSpan: true }
+    }));
+  }
+  const out: TextOp[] = [];
+  let cursor = 0;
+  for (const op of ops) {
+    if (typeof op.insert !== 'string') {
+      const len = 1;
+      const inRange = cursor >= start && cursor < end;
+      out.push(
+        inRange
+          ? {
+              ...op,
+              attributes: { ...(op.attributes || {}), start, end }
+            }
+          : op
+      );
+      cursor += len;
+      continue;
+    }
+    const text = op.insert;
+    const opStart = cursor;
+    const opEnd = cursor + text.length;
+    cursor = opEnd;
+
+    if (opEnd <= start || opStart >= end) {
+      out.push(op);
+      continue;
+    }
+    const relStart = Math.max(0, start - opStart);
+    const relEnd = Math.min(text.length, end - opStart);
+    if (relStart > 0) {
+      out.push({ ...op, insert: text.slice(0, relStart) });
+    }
+    if (relEnd > relStart) {
+      out.push({
+        ...op,
+        insert: text.slice(relStart, relEnd),
+        attributes: { ...(op.attributes || {}), start, end }
+      });
+    }
+    if (relEnd < text.length) {
+      out.push({ ...op, insert: text.slice(relEnd) });
+    }
+  }
+  return out;
 };
 
 function TextNode({
@@ -162,19 +213,19 @@ function TextNodes({
 
   return useMemo(() => {
     const text = element.properties.text;
-    let delta = new Delta(element.properties.text_formatted);
+    let ops = normalizeOps(element.properties.text_formatted);
     const actions = element.properties.actions ?? [];
     if (actions.some((action: any) => action.type === ACTION_NEXT)) {
       conditions.forEach((cond: any) => {
         if (cond.element_type === 'text' && cond.element_id === element.id) {
           const start = cond.metadata.start;
           const end = cond.metadata.end;
-          delta = applyNewDelta(delta, start, end);
+          ops = applySpanToOps(ops, start, end);
         }
       });
     } else if (actions.length > 0 || hasClickLogic) {
       // Text with no click actions is still clickable if a logic rule runs on click
-      delta = applyNewDelta(delta);
+      ops = applySpanToOps(ops);
     }
 
     // If text_mode property is set to 'data', then we don't want to render the text_formatted
@@ -216,7 +267,7 @@ function TextNodes({
             editMode={editMode}
           />
         ) : (
-          delta
+          ops
             .filter((op) => !!op.insert)
             .map((op, i) => {
               const attrs = op.attributes || {};

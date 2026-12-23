@@ -1,5 +1,4 @@
 import React, {
-  createContext,
   ReactNode,
   useCallback,
   useEffect,
@@ -8,43 +7,21 @@ import React, {
 } from 'react';
 import { JSForm, Props as FormProps } from '../Form';
 import { defaultClient, initInfo } from '../utils/init';
-import { v4 as uuidv4 } from 'uuid';
+import { generateId } from '../utils/id';
 import {
   registerRenderCallback,
   rerenderAllForms
 } from '../utils/formHelperFunctions';
 import Auth from './internal/AuthIntegrationInterface';
-/** TODO: These next 2 should maybe be dynamically imported, but having trouble with that
- * combined 6.9k gzipped, so OK for now
- */
+import { AuthContext, authState } from './authState';
 import { useIdleTimer } from 'react-idle-timer';
 import throttle from 'lodash.throttle';
 import { featheryWindow } from '../utils/browser';
 
+export { AuthContext, authState };
+
 const TEN_SECONDS_IN_MILLISECONDS = 1000 * 10;
 const FIVE_MINUTES_IN_MILLISECONDS = 1000 * 60 * 5;
-
-export const AuthContext = createContext<any>(null);
-
-export const authState = {
-  client: null as any,
-  authId: '',
-  authType: '',
-  authFormKey: '',
-  // This is a flag so we only redirect to the login start step immediately
-  // after auth, not during other form navigation
-  redirectAfterLogin: false,
-  hasRedirected: false,
-  sentAuth: false,
-  setAuthId: (newId: string) => {
-    authState.authId = newId;
-  },
-  setClient: (newClient: any) => {
-    authState.client = newClient;
-  },
-  onLogin: () => {},
-  onLogout: () => {}
-};
 
 const LoginForm = ({
   authId: authIdProp,
@@ -65,7 +42,7 @@ const LoginForm = ({
   _featheryHosted?: boolean;
   children?: ReactNode;
 }) => {
-  const [_internalId] = useState(uuidv4());
+  const [_internalId] = useState(generateId());
   const formCompleted =
     initInfo().formSessions[formProps.formId || '']?.form_completed ?? false;
 

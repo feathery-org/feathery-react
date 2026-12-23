@@ -1,6 +1,13 @@
 import { createRoot, Root } from 'react-dom/client';
-import Elements from './elements';
-import Form, { JSForm, Props as FormProps, StyledContainer } from './Form';
+import Form, { JSFormShell } from './bootstrap/FormShell';
+import {
+  Elements,
+  LoginForm,
+  StyledContainer,
+  DocxEditor,
+  createFormToolActions
+} from './bootstrap/lazyExports';
+import type { Props as FormProps } from './Form';
 import {
   init,
   updateUserId,
@@ -8,20 +15,18 @@ import {
   getFieldValues,
   updateTheme
 } from './utils/init';
-import { OPERATOR_CODE } from './utils/logic';
+import type { OPERATOR_CODE } from './utils/logic';
 import { featheryDoc } from './utils/browser';
-import { getFormContext } from './utils/formContext';
-import { v4 as uuidv4 } from 'uuid';
-import { FormContext } from './types/Form';
-import LoginForm from './auth/LoginForm';
+import { generateId } from './utils/id';
+import type { FormContext } from './types/Form';
 import useAuthClient from './auth/useAuthClient';
 import { resolveLabelStyle } from './elements/utils/labelStyleResolver';
 import { getImageAltText } from './utils/accessibility';
-import DocxEditor, { DocxEditorProps } from './elements/components/DocxEditor';
-import { createFormToolActions } from './robin/frontendToolBridge/handlers';
-import './utils/polyfills';
+import type { DocxEditorProps } from './elements/components/DocxEditor';
+import type { StyledContainerProps } from './Form/grid/StyledContainer';
 
 const mountedForms: Record<string, Root> = {};
+
 /**
  * Utility function which renders a form with the provided props in the DOM element with the provided ID.
  * @param {string} elementId The ID of the DOM element to hold the form
@@ -43,22 +48,42 @@ function renderAt(elementId: any, props: FormProps, loginEnabled = false) {
   };
   mountedForms[elementId] = root;
 
-  const uuid = uuidv4();
-
+  const uuid = generateId();
   const formProps = { ...props, _internalId: uuid };
 
   const component = loginEnabled ? (
     <LoginForm formProps={formProps} />
   ) : (
-    <JSForm {...formProps} />
+    <JSFormShell {...formProps} />
   );
 
   root.render(component);
 
-  return {
-    ...getFormContext(uuid),
-    destroy
-  };
+  // Lazy FormContext proxy so renderAt never forces formContext.ts into Stage 1.
+  let cachedContext: FormContext | null = null;
+  const loadContext = () =>
+    import('./utils/formContext').then(({ getFormContext }) => {
+      cachedContext = getFormContext(uuid);
+      return cachedContext;
+    });
+  // Warm in parallel with Stage 2 runtime
+  loadContext().catch(() => {});
+
+  const contextProxy = new Proxy({ destroy } as any, {
+    get(target, prop) {
+      if (prop === 'destroy') return target.destroy;
+      if (cachedContext && prop in cachedContext) {
+        return (cachedContext as any)[prop];
+      }
+      return (...args: any[]) =>
+        loadContext().then((ctx: any) => {
+          const fn = ctx?.[prop];
+          return typeof fn === 'function' ? fn.apply(ctx, args) : fn;
+        });
+    }
+  });
+
+  return contextProxy;
 }
 
 // Entrypoint for globally namespaced JS library
@@ -92,5 +117,9 @@ export {
   createFormToolActions
 };
 
-export type { OPERATOR_CODE, FormContext, DocxEditorProps };
-export type { StyledContainerProps } from './Form/grid/StyledContainer';
+export type {
+  OPERATOR_CODE,
+  FormContext,
+  DocxEditorProps,
+  StyledContainerProps
+};

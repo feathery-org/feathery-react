@@ -1,6 +1,4 @@
 import { type FocusEvent } from 'react';
-import JSZip from 'jszip';
-import { isElementInViewport } from './formHelperFunctions';
 import { getFilenameFromUrl } from './fileNames';
 
 export function runningInClient() {
@@ -17,6 +15,21 @@ export function featheryDoc() {
 export function featheryWindow() {
   // eslint-disable-next-line no-restricted-globals
   return runningInClient() ? window : ({} as any);
+}
+
+export function isElementInViewport(el: any) {
+  const rect = el.getBoundingClientRect();
+
+  const height =
+    featheryWindow().innerHeight || featheryDoc().documentElement.clientHeight;
+  const width =
+    featheryWindow().innerWidth || featheryDoc().documentElement.clientWidth;
+  return (
+    rect.top >= 0 &&
+    rect.left >= 0 &&
+    rect.bottom <= height &&
+    rect.right <= width
+  );
 }
 
 const isHoverDevice = () =>
@@ -137,6 +150,7 @@ export async function downloadAllFileUrls(
   let file: File;
 
   if (urls.length > 1) {
+    const { default: JSZip } = await import('jszip');
     const zip = new JSZip();
 
     const files = await Promise.all(

@@ -335,8 +335,18 @@ jest.mock('../../auth/internal/useFormAuth', () => ({
   default: () => () => ''
 }));
 
+const sharedMockAuthState = {
+  authId: null,
+  redirectAfterLogin: false,
+  hasRedirected: false
+};
+jest.mock('../../auth/authState', () => ({
+  authState: sharedMockAuthState,
+  AuthContext: { Provider: ({ children }: any) => children },
+  useAuthClient: () => null
+}));
 jest.mock('../../auth/LoginForm', () => ({
-  authState: { authId: null, redirectAfterLogin: false, hasRedirected: false }
+  authState: sharedMockAuthState
 }));
 jest.mock('../../auth/internal/utils', () => ({
   getAuthIntegrationMetadata: () => ({}),

@@ -3,8 +3,8 @@
   "version": "2.144.0",
   "description": "React library for Feathery",
   "author": "Boyang Dun",
-  "license": "MIT",
-  "repository": "https://github.com/feathery-org/feathery-react",
+  "license": "SEE LICENSE IN LICENSE",
+  "sideEffects": false,
   "jsdelivr": "umd/index.js",
   "main": "cjs/index.js",
   "module": "dist/index.js",
@@ -15,6 +15,36 @@
       "import": "./dist/index.js",
       "require": "./cjs/index.js",
       "default": "./cjs/index.js"
+    },
+    "./auth": {
+      "types": "./dist/entries/auth.d.ts",
+      "import": "./dist/auth.js",
+      "require": "./cjs/auth.js",
+      "default": "./cjs/auth.js"
+    },
+    "./elements": {
+      "types": "./dist/entries/elements.d.ts",
+      "import": "./dist/elements.js",
+      "require": "./cjs/elements.js",
+      "default": "./cjs/elements.js"
+    },
+    "./logic": {
+      "types": "./dist/entries/logic.d.ts",
+      "import": "./dist/logic.js",
+      "require": "./cjs/logic.js",
+      "default": "./cjs/logic.js"
+    },
+    "./docx-editor": {
+      "types": "./dist/entries/docx-editor.d.ts",
+      "import": "./dist/docx-editor.js",
+      "require": "./cjs/docx-editor.js",
+      "default": "./cjs/docx-editor.js"
+    },
+    "./robin": {
+      "types": "./dist/entries/robin.d.ts",
+      "import": "./dist/robin.js",
+      "require": "./cjs/robin.js",
+      "default": "./cjs/robin.js"
     },
     "./thumbnail-renderer": {
       "types": "./dist/Form/ThumbnailRenderer.d.ts",
@@ -28,6 +58,7 @@
   },
   "scripts": {
     "build": "npm-run-all -p build:node build:umd",
+    "check:bundle": "node scripts/check-bundle.cjs",
     "build:node": "rollup -c",
     "build:umd": "webpack --mode production --config webpack.umd.js",
     "dev": "webpack --mode development --config webpack.development.js --watch",
@@ -116,7 +147,10 @@
   "files": [
     "dist",
     "cjs",
-    "umd"
+    "umd",
+    "THIRD_PARTY_LICENSES.txt",
+    "LICENSE",
+    "README.md"
   ],
   "dependencies": {
     "@emotion/babel-preset-css-prop": "11.12.0",

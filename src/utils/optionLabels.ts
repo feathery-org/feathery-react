@@ -1,6 +1,25 @@
 import { asciiElement } from './asciiOptions';
-import countryData from '../elements/components/data/countries';
 import { stringifyWithNull } from './primitives';
+
+let regionNames: Intl.DisplayNames | null | undefined;
+function lookupCountryName(code: string): string | undefined {
+  if (!/^[A-Za-z]{2}$/.test(code)) return undefined;
+  if (regionNames === undefined) {
+    try {
+      regionNames =
+        typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
+          ? new Intl.DisplayNames(['en'], { type: 'region' })
+          : null;
+    } catch {
+      regionNames = null;
+    }
+  }
+  try {
+    return regionNames?.of(code.toUpperCase()) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 // Field types whose stored value is an option key that may render as a label.
 // matrix is excluded: its options belong to individual questions rather than
@@ -24,6 +43,9 @@ type OptionLabelEntry = {
   // mirrors servar.metadata.repeat_options[i], and an override replaces the
   // default list rather than extending it.
   byRepeatIndex?: (LabelMap | undefined)[];
+  // Country fields resolve ISO codes via Intl.DisplayNames without statically
+  // bundling the 31 KB countries table into Stage 1.
+  countryMeta?: { short: boolean; translate: Record<string, string> };
 };
 
 /**
@@ -88,39 +110,37 @@ function buildObjectLabelMap(options: any[]) {
  */
 function buildCountryLabelMap(servar: any, properties: any) {
   const translate = properties?.translate ?? {};
-  const short = servar.metadata?.store_abbreviation;
+  const short = Boolean(servar.metadata?.store_abbreviation);
   const map: LabelMap = new Map();
-  countryData.forEach(({ countryCode, countryName }) =>
-    addLabel(
-      map,
-      short ? countryCode : countryName,
-      translate[countryCode] || countryName
-    )
-  );
-  return map;
+  Object.entries(translate).forEach(([code, translated]) => {
+    if (short) {
+      addLabel(map, code, translated);
+    } else {
+      const english = lookupCountryName(code);
+      if (english) addLabel(map, english, translated);
+    }
+  });
+  return { map, countryMeta: { short, translate } };
 }
 
-/**
- * Record the labels one field's options render as. Safe to call repeatedly —
- * every call rebuilds that key from the servar it was handed, so a schema
- * reload in another language or a dynamic option update lands here intact.
- */
 export function registerOptionLabels(
   servar: any,
   properties?: any,
   asciiOnly?: boolean
 ) {
   if (!servar?.key) return;
-  // Dynamic option updates inherit the form setting registered with the schema.
   const enabled = asciiOnly ?? optionLabels[servar.key]?.asciiOnly ?? false;
   const meta = asciiElement({ servar }, enabled).servar.metadata ?? {};
 
   let byValue: LabelMap;
-  if (servar.type === 'gmap_country')
-    byValue = buildCountryLabelMap(servar, properties);
-  else if (OPTION_FIELD_TYPES.has(servar.type))
+  let countryMeta: OptionLabelEntry['countryMeta'];
+  if (servar.type === 'gmap_country') {
+    const built = buildCountryLabelMap(servar, properties);
+    byValue = built.map;
+    countryMeta = built.countryMeta;
+  } else if (OPTION_FIELD_TYPES.has(servar.type)) {
     byValue = buildLabelMap(meta.options ?? [], meta.option_labels ?? []);
-  else {
+  } else {
     delete optionLabels[servar.key];
     delete dynamicOptionLabels[servar.key];
     return;
@@ -133,15 +153,20 @@ export function registerOptionLabels(
         )
       : undefined;
 
-  // Keep the ASCII setting even without labels, for later dynamic options.
   if (
     !enabled &&
+    !countryMeta &&
     !byValue.size &&
     !byRepeatIndex?.some((map: any) => map?.size)
   )
     delete optionLabels[servar.key];
   else
-    optionLabels[servar.key] = { byValue, byRepeatIndex, asciiOnly: enabled };
+    optionLabels[servar.key] = {
+      byValue,
+      byRepeatIndex,
+      asciiOnly: enabled,
+      countryMeta
+    };
 }
 
 /**
@@ -179,16 +204,27 @@ export function getOptionLabel(key: string, value: any, repeat?: number) {
   const map = dynamic ?? repeatMap ?? entry?.byValue;
   if (!map) return undefined;
 
+  const resolveOne = (raw: any) => {
+    const str = stringifyWithNull(raw);
+    const direct = map.get(str);
+    if (direct !== undefined) return direct;
+    if (entry?.countryMeta?.short) {
+      const translated = entry.countryMeta.translate[str];
+      if (translated && translated !== str) return translated;
+      const english = lookupCountryName(str);
+      if (english && english !== str) return english;
+    }
+    return undefined;
+  };
+
   // multiselect stores its selections as an array; label each selection
   // rather than stringifying the array itself.
   if (Array.isArray(value))
     return value
-      .map(
-        (item) => map.get(stringifyWithNull(item)) ?? stringifyWithNull(item)
-      )
+      .map((item) => resolveOne(item) ?? stringifyWithNull(item))
       .join(',');
 
-  return map.get(stringifyWithNull(value));
+  return resolveOne(value);
 }
 
 // Field definitions don't belong to a submitter, so this isn't reset with the

@@ -11,6 +11,8 @@ build
 dist
 cjs
 umd
+.sourcemaps
+THIRD_PARTY_LICENSES.txt
 .rpt2_cache
 
 # misc

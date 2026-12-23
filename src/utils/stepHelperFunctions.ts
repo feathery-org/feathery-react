@@ -1,6 +1,9 @@
 import { ACTION_NEXT, ACTION_URL } from './elementActions';
 import { evalComparisonRule, ResolvedComparisonRule } from './logic';
 import { STEP_EVENT_SUBMIT } from './stepEvents';
+import { getSavedStepKey, setSavedStepKey } from './savedStepKeys';
+
+export { setSavedStepKey };
 
 export function changeStep(
   newKey: string,
@@ -126,21 +129,6 @@ export function getInitialStep({
 }
 
 // Store current step keys for each form during remount
-const savedStepKeys: Record<string, string> = {};
-
-function getSavedStepKey(formId: string): string | undefined {
-  const savedKey = savedStepKeys[formId];
-  if (savedKey) {
-    delete savedStepKeys[formId];
-    return savedKey;
-  }
-  return undefined;
-}
-
-export function setSavedStepKey(formId: string, stepKey: string) {
-  savedStepKeys[formId] = stepKey;
-}
-
 export function isStepTerminal(step: any) {
   // If step is navigable to another step, it's not terminal
   if (step.next_conditions.length > 0) return false;

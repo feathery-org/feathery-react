@@ -1,6 +1,6 @@
 import { dynamicImport } from './utils';
 import { updateSessionValues } from '../utils/formHelperFunctions';
-import { authState } from '../auth/LoginForm';
+import { authState } from '../auth/authState';
 import { useEffect } from 'react';
 import { featheryWindow, getCookie, setCookie } from '../utils/browser';
 

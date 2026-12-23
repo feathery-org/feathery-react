@@ -1,6 +1,6 @@
 import { LINK_TOKEN_PARAM } from '../../utils/accessLink';
 import { featheryWindow } from '../../utils/browser';
-import { authState } from '../LoginForm';
+import { authState } from '../authState';
 
 export function getAuthIntegrationMetadata(
   integrations: null | Record<string, any>
