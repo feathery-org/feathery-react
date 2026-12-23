@@ -113,27 +113,37 @@ export const styles = {
     height: 42,
     flex: '0 0 auto',
     padding: '4px 8px',
-    overflowX: 'auto' as const
+    overflowX: 'auto' as const,
+    overflowY: 'hidden' as const,
+    scrollbarWidth: 'none' as const,
+    '&::-webkit-scrollbar': { display: 'none' }
   },
   // One combined toolbar row: a fixed left group (add slide, history, insert)
   // then a contextual middle that swaps slide settings for shape settings.
+  // Fixed height + hidden horizontal scrollbar on the contextual strip keep
+  // selection changes from shifting the slide canvas below.
   bar: {
     display: 'flex',
     alignItems: 'center',
     gap: 2,
-    minHeight: 42,
-    padding: '4px 8px',
+    height: 42,
+    flex: '0 0 auto',
+    padding: '0 8px',
     borderBottom: `1px solid ${ZINC[200]}`
   },
   // The swappable middle; it scrolls on its own so the wide shape cluster never
-  // pushes the fixed groups off the edges.
+  // pushes the fixed groups off the edges, without spawning a layout-shifting bar.
   contextual: {
     display: 'flex',
     alignItems: 'center',
     gap: 2,
     flex: '1 1 auto',
     minWidth: 0,
-    overflowX: 'auto' as const
+    height: '100%',
+    overflowX: 'auto' as const,
+    overflowY: 'hidden' as const,
+    scrollbarWidth: 'none' as const,
+    '&::-webkit-scrollbar': { display: 'none' }
   },
   menuPanel: (left: number, top: number, width: number) => ({
     position: 'fixed' as const,

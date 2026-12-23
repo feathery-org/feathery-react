@@ -15,6 +15,10 @@ import {
   maskFieldValue,
   maskFieldValues
 } from '../sensitiveFieldValues';
+import type {
+  RelationChange,
+  RelationCell
+} from '../../elements/basic/TableElement/spreadsheet/relationEdits';
 
 export const TABLE_ROWS_READ_LIMIT = 50;
 
@@ -37,7 +41,14 @@ export type TableSelection = {
 
 export type TableLiveState = {
   hubId?: string;
-  columns: Array<{ name: string; fieldKey: string; readOnly?: boolean }>;
+  columns: Array<{
+    name: string;
+    fieldKey: string;
+    // The form's host cannot write this column.
+    readOnly?: boolean;
+    // A relation column: the hub whose records it links, and whether it links many.
+    relation?: { hubId?: string; many: boolean };
+  }>;
   rowCount: number;
   canEditCells: boolean;
   canAddRows: boolean;
@@ -86,20 +97,48 @@ export type TableRowRead = {
   rowIndex: number;
   entryId?: string | null;
   values: Record<string, unknown>;
+  // The records each relation column links, by fieldKey, as far as the Hub listed them.
+  relations?: Record<string, RelationCell>;
   pending?: true;
 };
 
-export type TableCellWrite = {
-  rowIndex: number;
-  fieldKey: string;
-  value: TableCellValue;
-};
+type CellInput = { value: TableCellValue } | { relation: RelationChange };
+export type TableCellWrite = { rowIndex: number; fieldKey: string } & CellInput;
 
 export type TableCellOutcome =
   | { ok: true; value: unknown }
   | {
       ok: false;
-      reason: 'row_deleted' | 'unknown_column' | 'read_only';
+      reason:
+        | 'row_deleted'
+        | 'unknown_column'
+        | 'read_only'
+        | 'not_shown'
+        | 'invalid_value';
+      message: string;
+    };
+
+// What a spreadsheet table holds in its save bar
+export type TablePendingEdits = {
+  tableLabel?: string;
+  revision: string;
+  edits: number;
+  deletions: number;
+  newRows: number;
+  // Errors on validated rows hold the table's own Save back
+  blocked: boolean;
+};
+
+export type TableSaveOutcome =
+  | {
+      ok: true;
+      saved: number;
+      created: Array<{ rowIndex: number; entryId: string }>;
+      rowErrors: Array<{ rowIndex: number; message: string }>;
+    }
+  | {
+      ok: false;
+      reason: 'not_buffered' | 'nothing_to_save' | 'blocked' | 'stale_revision';
       message: string;
     };
 
@@ -118,6 +157,11 @@ export type TableHandlers = {
   setFindings: (findings: TableFinding[]) => TableFindingOutcome[];
   focusCell: (rowIndex: number, fieldKey?: string) => TableFocusOutcome;
   getIssues: (rowIndex?: number) => TableCellIssue[];
+  // Null when the table writes each edit through and holds nothing to save
+  getPendingEdits: () => TablePendingEdits | null;
+  // Null unless the grid is showing a completed hub read.
+  getHubScope: () => { fieldValues: Record<string, unknown> } | null;
+  saveEdits: (expectedRevision: string) => Promise<TableSaveOutcome>;
 };
 
 type TableRejectReason =
@@ -132,7 +176,11 @@ type TableRejectReason =
   | 'action_failed'
   | 'table_not_shown'
   | 'row_hidden'
-  | 'unknown_column';
+  | 'unknown_column'
+  | 'not_buffered'
+  | 'nothing_to_save'
+  | 'blocked'
+  | 'stale_revision';
 
 export type TableActionFailure = {
   ok: false;
@@ -146,8 +194,7 @@ export type GetTableRowsResult =
 
 export type SetTableCellsInput = TableRowTarget & {
   fieldKey: string;
-  value: TableCellValue;
-};
+} & CellInput;
 
 type ResolvedRow = { rowIndex: number; entryId?: string | null };
 
@@ -167,6 +214,7 @@ type RejectedCell = {
     | 'row_deleted'
     | 'unknown_column'
     | 'read_only'
+    | 'not_shown'
     | 'invalid_value';
   message: string;
 };
@@ -383,7 +431,26 @@ export function setTableCells(
       };
       return;
     }
-    if (isMaskedValue(cell.value)) {
+    const hasValue = 'value' in cell;
+    const hasRelation = 'relation' in cell;
+    if (
+      hasValue === hasRelation ||
+      Object.keys(cell).some(
+        (key) =>
+          !['entryId', 'rowIndex', 'fieldKey', 'value', 'relation'].includes(
+            key
+          )
+      )
+    ) {
+      verdicts[index] = {
+        rowIndex: row.rowIndex,
+        fieldKey: cell.fieldKey,
+        reason: 'invalid_value',
+        message: 'Provide either a scalar value or a relationship change.'
+      };
+      return;
+    }
+    if ('value' in cell && isMaskedValue(cell.value)) {
       verdicts[index] = {
         rowIndex: row.rowIndex,
         ...('entryId' in row ? { entryId: row.entryId } : {}),
@@ -407,7 +474,9 @@ export function setTableCells(
     writes.push({
       rowIndex: row.rowIndex,
       fieldKey: cell.fieldKey,
-      value: cell.value
+      ...('relation' in cell
+        ? { relation: cell.relation }
+        : { value: cell.value })
     });
     writeCells.push(index);
   });
@@ -687,4 +756,78 @@ export function getTableIssues(
     total: cells.length,
     groups: [...groups.values()].sort((a, b) => b.count - a.count)
   };
+}
+
+export type GetTablePendingEditsResult =
+  | ({ ok: true } & TablePendingEdits)
+  | TableActionFailure;
+
+const notBuffered = (tableId: string): TableActionFailure => ({
+  ok: false,
+  reason: 'not_buffered',
+  message: `Table '${tableId}' saves each edit as it is made, so it has nothing waiting.`
+});
+
+export function getTablePendingEdits(
+  formUuid: string,
+  tableId: string
+): GetTablePendingEditsResult {
+  const found = findTable(formUuid, tableId);
+  if (!found.ok) return found;
+  // A classic hub without a scope must not be mistaken for an ordinary
+  // field table, where Robin may write through without a save confirmation.
+  if (
+    found.table.properties?.data_source === 'hub' &&
+    !found.handlers.getHubScope()
+  ) {
+    return {
+      ok: false,
+      reason: 'not_loaded',
+      message: 'The Data Hub table has not loaded yet.'
+    };
+  }
+  const pending = found.handlers.getPendingEdits();
+  return pending ? { ok: true, ...pending } : notBuffered(tableId);
+}
+
+// Saves what the table's save bar holds, as the person's own Save button does
+export async function saveTableEdits(
+  formUuid: string,
+  tableId: string,
+  expectedRevision: string
+): Promise<TableSaveOutcome | TableActionFailure> {
+  const found = findTable(formUuid, tableId);
+  if (!found.ok) return found;
+  markInteraction();
+  return found.handlers.saveEdits(expectedRevision);
+}
+
+export type GetHubTableScopesResult =
+  | {
+      ok: true;
+      tables: Array<{ tableId: string; fieldValues: Record<string, unknown> }>;
+    }
+  | TableActionFailure;
+
+// Report mounted, visible hub tables on this step and the inputs that select
+// their rows and dynamic hubs. These browser values scope Robin's answers.
+// The server checks the published configuration and enforces member grants
+// when row access is enabled.
+export function getHubTableScopes(formUuid: string): GetHubTableScopesResult {
+  const state = internalState[formUuid];
+  if (!state?.currentStep) {
+    return { ok: false, reason: 'not_loaded', message: NOT_LOADED_MESSAGE };
+  }
+  const tables: Array<{
+    tableId: string;
+    fieldValues: Record<string, unknown>;
+  }> = [];
+  (state.currentStep.tables ?? []).forEach((table: any) => {
+    // The same rule every table action follows: on the step, showing, rendered
+    const found = findTable(formUuid, table?.id);
+    if (!found.ok) return;
+    const scope = found.handlers.getHubScope();
+    if (scope) tables.push({ tableId: table.id, ...scope });
+  });
+  return { ok: true, tables };
 }

@@ -183,7 +183,7 @@ export function useTableMutations({
       writes.forEach(({ fieldKey, rowIndex, value }) => {
         // Each column's array is copied once and then written in place, so
         // several cells in the same column land in the same submitted array.
-        if (!updates[fieldKey])
+        if (!Object.prototype.hasOwnProperty.call(updates, fieldKey))
           updates[fieldKey] = [...getFieldArray(fieldKey)];
         updates[fieldKey][rowIndex] = value;
       });

@@ -105,9 +105,14 @@ describe('a cell edit tells the form what changed', () => {
 
   test('not for a table whose rows are not form fields', () => {
     const onCellsChange = jest.fn();
-    render(table(onCellsChange, { data_source: '2d_array' }));
+    (fieldValues as any).grid = [['Plan'], ['Silver']];
+    render(
+      table(onCellsChange, { data_source: '2d_array', array_field_key: 'grid' })
+    );
     edit('Silver', 'Bronze');
+    expect((fieldValues as any).grid).toEqual([['Plan'], ['Bronze']]);
     expect(onCellsChange).not.toHaveBeenCalled();
+    delete (fieldValues as any).grid;
   });
 
   test('not for adding a row, which writes no cell', () => {

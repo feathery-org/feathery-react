@@ -25,6 +25,7 @@ import {
   runningInClient
 } from '../../../utils/browser';
 import { stepPageKey, trapTabKey, isEditableTarget } from './keyboard';
+import { signButtonLabel } from '../../../utils/document';
 
 export type ReviewEnvelopeAction = 'sign' | 'fill' | 'download' | 'save';
 export type EditorToolbarAction = ReviewEnvelopeAction | 'draft' | 'print';
@@ -107,6 +108,9 @@ export interface ViewerDocument {
   // Where DocuSign's recipients sign this document, when the toolbar signs
   // through DocuSign.
   signing_tags?: SigningTag[];
+  // Positions in `signers` of the recipients who can open this document once
+  // sent. Null when the backend couldn't work it out.
+  visible_to?: number[] | null;
 }
 
 // With `editor_close_on_action: false` a closing action leaves the screen open,
@@ -213,6 +217,8 @@ export interface DocumentViewerPayload {
   signer_exclusions?: ReviewSignerExclusion[];
   // The packet's DocuSign recipients, named by position in `signing_tags`.
   signers?: SigningRecipient[];
+  // Positions in `signers` DocuSign delivers to, so paper signers are left out.
+  visibility_signers?: number[] | null;
   expires_at: string;
 }
 
@@ -533,6 +539,11 @@ export default function DocumentViewer({
   ).filter((a: string) =>
     TOOLBAR_ACTION_ORDER.includes(a as EditorToolbarAction)
   );
+  // The backend only hands back the filler's signer id when they sign first
+  const signLabel = signButtonLabel(
+    action,
+    payload.documents.some((doc) => doc.signer_id)
+  );
   const orderedToolbarActions = TOOLBAR_ACTION_ORDER.filter((a) =>
     configuredToolbarActions.includes(a)
   );
@@ -594,7 +605,10 @@ export default function DocumentViewer({
   const toolbarActions: ToolbarAction[] = orderedToolbarActions.length
     ? orderedToolbarActions.map((toolbarAction, i) => ({
         key: toolbarAction,
-        label: TOOLBAR_ACTION_LABELS[toolbarAction],
+        label:
+          toolbarAction === 'sign'
+            ? signLabel
+            : TOOLBAR_ACTION_LABELS[toolbarAction],
         variant:
           i === orderedToolbarActions.length - 1 ? 'primary' : 'secondary',
         disabled: isToolbarActionDisabled(session, toolbarAction),
@@ -645,6 +659,9 @@ export default function DocumentViewer({
           activeKey={activeKey}
           onNavigate={onNavigate}
           isNarrow={isNarrow}
+          signers={payload.signers ?? []}
+          visibilitySigners={payload.visibility_signers ?? []}
+          visibilityStale={session.editRevision > 0}
         />
         <div
           css={{

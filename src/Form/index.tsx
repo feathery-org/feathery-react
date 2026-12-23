@@ -76,6 +76,7 @@ import {
 import { getValueBoundReferences } from '../utils/valueBounds';
 import {
   ensurePhoneValidator,
+  isFieldValid,
   isFieldValueEmpty,
   getSettledVisiblePositions,
   storeAlignedSliderValues,
@@ -87,14 +88,18 @@ import {
   adoptLinkRedemption,
   FieldValues,
   fieldValues,
+  clearFormSecret,
+  clearOwnerFormSecrets,
   fileRetryStatus,
   initInfo,
   initState,
+  setFormSecret,
   updateUserId
 } from '../utils/init';
 import { isEmptyArray, justInsert, justRemove, toList } from '../utils/array';
 import { InlineErrors, shiftInlineErrorRows } from '../utils/inlineErrors';
 import FeatheryClient from '../utils/featheryClient';
+import { ConnectionLockedError } from '../integrations/connectAccount/errors';
 import { useFirebaseRecaptcha } from '../integrations/firebase';
 import { openPlaidLink } from '../integrations/plaid';
 import {
@@ -138,6 +143,7 @@ import { canPersistLinkSecret } from '../utils/accessLink';
 import type { LinkConfirmOutcome, LinkRedemption } from '../utils/accessLink';
 import Lottie from '../elements/components/Lottie';
 import Watermark from '../elements/components/Watermark';
+import { publishDocumentPacket } from '../elements/components/DocumentEditor/useDocumentPacket';
 import Grid from './grid';
 import { preloadStepFields } from '../elements/fields';
 import { DEFAULT_MOBILE_BREAKPOINT, getViewport } from '../elements/styles';
@@ -298,6 +304,7 @@ import { useAIExtractionToast } from './components/ActionToast/useAIExtractionTo
 import { useEnvelopeGenerationToast } from './components/ActionToast/useEnvelopeGenerationToast';
 import { useTrackUserInteraction } from './hooks/useTrackUserInteraction';
 import { confirmLeavingUnsavedWork } from '../utils/unsavedWork';
+import { markFieldsSetOutsideLogic } from '../utils/fieldValueSources';
 import {
   STEP_EVENT_BACK,
   STEP_EVENT_LOAD,
@@ -309,6 +316,9 @@ import {
   printFinalizedFiles,
   PRINT_LOAD_ERROR
 } from '../utils/reviewPrint';
+
+// Long enough to batch signature strokes and files picked one after another
+const FILE_AUTOSAVE_DELAY_MS = 1000;
 
 const DocumentViewer = React.lazy(
   () => import('../elements/components/DocumentViewer')
@@ -373,6 +383,11 @@ export interface Props {
   _draft?: boolean;
   readOnly?: boolean;
   hashNavigation?: boolean;
+  // Per-form secret for rendering login-protected forms in trusted embeds.
+  // Note: until @feathery/client-utils forwards request options to its header
+  // provider, mount at most one secured form per page when using body-keyed
+  // client-utils actions (connectors, AI extraction, invites, document generation).
+  secret?: string;
   // Registers feathery_get_step/fill_step/next_step on document.modelContext
   // when present
   enableFormTools?: boolean;
@@ -487,10 +502,32 @@ function Form({
   children,
   readOnly = false,
   hashNavigation,
+  secret,
   enableFormTools = false
 }: InternalProps & Props) {
   const [formName, setFormName] = useState('');
   const [formId, setFormId] = useState(formIdProp);
+  const secretOwnerRef = useRef<symbol | undefined>(undefined);
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (secretOwnerRef.current) {
+        clearOwnerFormSecrets?.(secretOwnerRef.current);
+      }
+    };
+  }, []);
+  useEffect(() => {
+    const trimmed = secret?.trim() ?? '';
+    if (!trimmed) return;
+    if (!secretOwnerRef.current) secretOwnerRef.current = Symbol('form-secret');
+    const owner = secretOwnerRef.current;
+    setFormSecret(formId, trimmed, owner);
+    return () => {
+      clearFormSecret(formId, trimmed, owner);
+    };
+  }, [formId, secret]);
   const clientRef = useRef<any>(undefined);
   const client = clientRef.current;
   const navigate = useNavigate();
@@ -531,6 +568,7 @@ function Form({
     saveUrlParams: false,
     saveHideIfFields: false,
     clearHideIfFields: false,
+    autosave: false,
     asciiOnly: false,
     showFileUploadProgress: true,
     showDocumentProgress: true,
@@ -642,8 +680,6 @@ function Form({
   // Force-submit the file upload fields a Generate Documents action includes,
   // regardless of the button's submit toggle, so the backend has the files.
   const submitDocumentSourceFiles = async (action: Record<string, any>) => {
-    // A container rejects upload sources, so there's nothing to send.
-    if (editorContainerId(action)) return;
     const fileEntries = documentSourceUploadFields(action.documents, steps).map(
       ({ servar, step }) => fileSubmitEntry(servar, step)
     );
@@ -1079,7 +1115,8 @@ function Form({
     // which removeRepeatedRow handles itself (html5 clear + inline reindex).
     updateFieldValues(updatedValues, {
       triggerErrors: false,
-      clearErrors: false
+      clearErrors: false,
+      markSetOutsideLogic: false
     });
     return updatedValues;
   }
@@ -1254,8 +1291,21 @@ function Form({
   // debounced render for hideIf dependencies (perf), and validation if auto-validate is enabled.
   const updateFieldValues = (
     newFieldValues: any,
-    { rerender = true, clearErrors = true, triggerErrors = true } = {}
+    {
+      rerender = true,
+      clearErrors = true,
+      triggerErrors = true,
+      markSetOutsideLogic = true
+    } = {}
   ) => {
+    // Logic sets values through the Field API and setFieldValuesByLogic. A key
+    // written here counts as set outside logic and keeps its field-change
+    // email: the filler's input, element actions, initial values and URL
+    // parameters, and document, extraction and agent results, even when a
+    // rule started them. The form's own resets opt out: they are neither the
+    // filler's nor logic's
+    if (markSetOutsideLogic)
+      markFieldsSetOutsideLogic(Object.keys(newFieldValues));
     if (clearErrors) clearBrowserErrors(formRef);
     newFieldValues = normalizeAsciiFieldValues(
       newFieldValues,
@@ -1623,10 +1673,46 @@ function Form({
                 );
             }
           };
+          const containerId = editorContainerId(action);
           await submitDocumentSourceFiles(action);
           const data = await client.generateEnvelopes(action);
           if (!data) throw new Error('Document generation failed');
           if (data.status === 'error') throw new Error(data.message);
+          if (containerId) {
+            if (data.editor_mode !== 'overlay') {
+              // A container shows and signs one Word document; it has tabs
+              // only for presentations. Say so instead of hiding the rest.
+              const wordDocuments = (data.envelopes ?? []).filter(
+                (envelope: any) => envelope.type === 'docx'
+              );
+              if (wordDocuments.length > 1)
+                throw new Error(
+                  'generateDocuments: editorContainer can open only one Word ' +
+                    `document at a time, but ${wordDocuments.length} were generated. ` +
+                    'Generate them one at a time, or omit editorContainer to ' +
+                    'review them together in the overlay.'
+                );
+              // Same hand-off as the button: the container loads the packet
+              // and its toolbar runs the outcome, firing document_review rules
+              // as it goes. The action rides along because no button holds
+              // it. The method resolves once the documents are in the editor.
+              publishDocumentPacket({
+                containerId,
+                documents: action.documents ?? [],
+                envelopes: data.envelopes ?? [],
+                action,
+                formKey: client.formKey
+              });
+              return { ...data, editorContainer: containerId };
+            }
+            // The server fell back to the overlay; clear the container so it
+            // doesn't keep showing an earlier packet.
+            publishDocumentPacket({
+              containerId,
+              documents: [],
+              envelopes: []
+            });
+          }
           if (action.envelope_action === 'open_in_editor') {
             return await new Promise((resolve, reject) => {
               // What the completing finalize returned, so the method resolves
@@ -1635,7 +1721,11 @@ function Form({
               let finalized: any;
               setReviewViewerPayload({
                 payload: data,
-                action,
+                // Like the button, a container that fell back opens the
+                // overlay.
+                action: containerId
+                  ? { ...action, editor_mode: 'overlay' }
+                  : action,
                 onFinalize: async ({
                   envelopes,
                   envelopeAction,
@@ -2065,7 +2155,9 @@ function Form({
         }
       });
       if (Object.keys(newFieldVals).length) {
-        updateFieldValues(newFieldVals);
+        // The form's own reset, not the filler's input, so a field logic set
+        // that shows again and is set by logic again still skips its email
+        updateFieldValues(newFieldVals, { markSetOutsideLogic: false });
         client.submitCustom(newFieldVals);
       }
     }
@@ -2116,6 +2208,11 @@ function Form({
       .then(({ steps, form_name: formNameResult, ...res }: any) => {
         setFormName(formNameResult);
         if (res.new_form_id) {
+          if (secret && isMountedRef.current) {
+            if (!secretOwnerRef.current)
+              secretOwnerRef.current = Symbol('form-secret');
+            setFormSecret(res.new_form_id, secret, secretOwnerRef.current);
+          }
           setFormId(res.new_form_id);
         }
         steps = steps.reduce((result: any, step: any) => {
@@ -2308,8 +2405,7 @@ function Form({
     value: any,
     field: any,
     index: number | null = null,
-    rerender = true,
-    triggerErrors = true
+    { rerender = true, triggerErrors = true, markSetOutsideLogic = true } = {}
   ) => {
     const updateValues = {};
     let repeatRowOperation;
@@ -2357,11 +2453,127 @@ function Form({
         ? value
         : justInsert(fieldValues[servar.key] || [], value, index, field);
 
-    const change = updateFieldValues(updateValues, { rerender, triggerErrors });
+    const change = updateFieldValues(updateValues, {
+      rerender,
+      triggerErrors,
+      markSetOutsideLogic
+    });
+    // A new edit after a submit that left the user on the step (an after-click
+    // rule's error, a save button) is autosaved again. Only a late debounced
+    // change handler skips changeValue, and that one stays skipped
+    if (change) submittedStepKey.current = null;
     if (repeatRowOperation === 'add' && repeatContainer)
       addRepeatedRow(repeatContainer);
     return change;
   };
+
+  // Autosave: once a field holds a value the step could be submitted with, save
+  // it in the background. Runs from fieldOnChange, which every input reaches
+  // (including address and "other" inputs), but not a form-fill rollback.
+  const autosavedKeys = useRef(new Set<string>());
+  // The value each key last queued, so a later invalid edit can withdraw it
+  const autosaveQueued = useRef<Record<string, any>>({});
+  const fileAutosaveTimers = useRef<
+    Record<string, ReturnType<typeof setTimeout>>
+  >({});
+  // The step whose values were just handed to the client. An input's debounced
+  // change handler can still fire for it, but the submit already carries them.
+  // Cleared by the next edit, a failed submit or a step change
+  const submittedStepKey = useRef<string | null>(null);
+
+  const cancelFileAutosaves = () => {
+    Object.values(fileAutosaveTimers.current).forEach(clearTimeout);
+    fileAutosaveTimers.current = {};
+  };
+
+  const warnAutosave = (error: unknown) =>
+    console.warn('Feathery autosave failed', error);
+
+  const autosaveField = (fieldKey: string) => {
+    if (!formSettings.autosave || !visiblePositions || !activeStep) return;
+    if (submittedStepKey.current === activeStep.key) return;
+    const field = activeStep.servar_fields.find(
+      (f: any) => f.servar.key === fieldKey
+    );
+    // A payment method only exists once Stripe sets it up on step submit
+    if (!field || field.servar.type === 'payment_method') return;
+    if (!isFieldValid({ step: activeStep, visiblePositions, fieldKey })) {
+      client?.discardPendingCustomField(
+        fieldKey,
+        autosaveQueued.current[fieldKey]
+      );
+      return;
+    }
+    autosavedKeys.current.add(fieldKey);
+    if (FILE_FIELD_TYPES.includes(field.servar.type)) {
+      // Batches signature strokes and files added in quick succession
+      clearTimeout(fileAutosaveTimers.current[fieldKey]);
+      fileAutosaveTimers.current[fieldKey] = setTimeout(() => {
+        delete fileAutosaveTimers.current[fieldKey];
+        client
+          ?.autosaveFiles([fileSubmitEntry(field.servar, activeStep)])
+          .catch(warnAutosave);
+      }, FILE_AUTOSAVE_DELAY_MS);
+      return;
+    }
+    const value = fieldValues[fieldKey];
+    autosaveQueued.current[fieldKey] = value;
+    client?.submitCustom({ [fieldKey]: value }).catch(warnAutosave);
+  };
+
+  const autosaveChange = (fieldKey: string, relatedServarIds: string[]) => {
+    autosaveField(fieldKey);
+    relatedServarIds.forEach((servarId) => {
+      const related = activeStep?.servar_fields.find(
+        (f: any) => f.servar.id === servarId
+      );
+      if (related) autosaveField(related.servar.key);
+    });
+  };
+  // Inputs debounce their change handler from their first render, so it reads
+  // the current step and settings through this ref
+  const autosaveRef = useRef(autosaveChange);
+  autosaveRef.current = autosaveChange;
+  if (client) client.autosaveEnabled = formSettings.autosave;
+
+  useEffect(() => {
+    autosavedKeys.current = new Set();
+    autosaveQueued.current = {};
+    submittedStepKey.current = null;
+    cancelFileAutosaves();
+  }, [activeStep?.key]);
+
+  // A saved field that hides is reset on the server, since the step submit
+  // would have left it out
+  useEffect(() => {
+    if (!formSettings.autosave || formSettings.saveHideIfFields) return;
+    if (!activeStep || !visiblePositions) return;
+    const resets: Record<string, any> = {};
+    autosavedKeys.current.forEach((fieldKey) => {
+      const fields = activeStep.servar_fields.filter(
+        (f: any) => f.servar.key === fieldKey
+      );
+      const hidden = fields.every((f: any) =>
+        (visiblePositions[getPositionKey(f)] ?? []).every(
+          (shown: boolean) => !shown
+        )
+      );
+      if (!fields.length || !hidden) return;
+      clearTimeout(fileAutosaveTimers.current[fieldKey]);
+      delete fileAutosaveTimers.current[fieldKey];
+      autosavedKeys.current.delete(fieldKey);
+      // The server copy is gone, so a later step submit must upload it again
+      if (FILE_FIELD_TYPES.includes(fields[0].servar.type))
+        client?.forgetUploadedFile(fieldKey);
+      resets[fieldKey] = getDefaultFormFieldValue(
+        fields[0],
+        formSettings.asciiOnly
+      );
+      autosaveQueued.current[fieldKey] = resets[fieldKey];
+    });
+    if (Object.keys(resets).length)
+      client?.submitCustom(resets).catch(warnAutosave);
+  }, [visiblePositions]);
 
   const getNextStepKey = (metadata: any) =>
     nextStepKey(activeStep.next_conditions, metadata);
@@ -2375,6 +2587,8 @@ function Form({
     // Visibility once the caller has stored the settled slider values
     settledPositions: any
   ): Promise<[Promise<any>] | undefined> => {
+    // The step submit uploads every file itself
+    cancelFileAutosaves();
     let formattedFields = formatStepFields(
       activeStep,
       formSettings.saveHideIfFields ? null : settledPositions,
@@ -2497,7 +2711,20 @@ function Form({
       return field;
     });
 
+    // The submit carries these fields as a submit formats them, so a save of
+    // one still queued must not follow it with the unformatted value
+    featheryFields.forEach(({ key }) => {
+      if (key in autosaveQueued.current)
+        client.discardPendingCustomField(key, autosaveQueued.current[key]);
+    });
+    const submittingKey = activeStep.key;
+    submittedStepKey.current = submittingKey;
     const stepPromise = client.submitStep(featheryFields, activeStep, hasNext);
+    // A failed submit leaves the user on the step, so autosave resumes
+    stepPromise?.catch(() => {
+      if (submittedStepKey.current === submittingKey)
+        submittedStepKey.current = null;
+    });
     if (enableFormTools)
       internalState[_internalId].formToolsLastSave = stepPromise;
 
@@ -3830,41 +4057,23 @@ function Form({
 
           // The server can override a saved container target for mixed types.
           if (data.editor_mode === 'overlay' && containerId) {
-            const win = featheryWindow() as any;
-            const cleared = { containerId, documents: [], envelopes: [] };
             // Keep an explicitly empty packet so remounting the old container
             // cannot fall back to its templates' previous generated envelopes.
-            win.__featheryDocxEditorDrafts = {
-              ...(win.__featheryDocxEditorDrafts ?? {}),
-              [containerId]: cleared
-            };
-            win.dispatchEvent(
-              new CustomEvent('feathery-docx-editor-refresh', {
-                detail: cleared
-              })
-            );
+            publishDocumentPacket({
+              containerId,
+              documents: [],
+              envelopes: []
+            });
             containerId = '';
           }
           if (containerId) {
-            const refreshDetail = {
+            // Stored for a container on another step (consumed on mount) and
+            // announced to one already on screen.
+            publishDocumentPacket({
               containerId,
               documents: action.documents ?? [],
               envelopes: data.envelopes ?? []
-            };
-            const win = featheryWindow() as any;
-            win.__featheryDocxEditorDrafts = {
-              ...(win.__featheryDocxEditorDrafts ?? {}),
-              [containerId]: refreshDetail
-            };
-            // Tell any mounted document-editor container to reload the freshly
-            // generated envelope (needed when the editor is on the same step as
-            // the button; a different-step editor consumes the stored draft on
-            // mount).
-            win.dispatchEvent(
-              new CustomEvent('feathery-docx-editor-refresh', {
-                detail: refreshDetail
-              })
-            );
+            });
           } else if (action.envelope_action === 'open_in_editor') {
             // Open the review viewer with the generated envelopes instead of
             // running the download/save/sign handling immediately; it runs
@@ -4200,6 +4409,7 @@ function Form({
       // Multi-file upload is not a repeated row but a repeated field
       valueRepeatIndex = null
     } = {}) => {
+      autosaveRef.current(fieldKey, relatedServarIds);
       runFieldChangeLogic({
         fieldKey,
         servarId,
@@ -4602,6 +4812,7 @@ function Form({
                       : 'true'
                 });
               } catch (error) {
+                if (error instanceof ConnectionLockedError) return error;
                 return error instanceof Error
                   ? error.message
                   : 'Unable to connect your account.';

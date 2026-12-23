@@ -34,6 +34,8 @@ const mockResponsiveStyles = {
   applyContentAlign: jest.fn(),
   applyCorners: jest.fn(),
   applyFlexDirection: jest.fn(),
+  applyImageStateColor: jest.fn(),
+  applyImageStyles: jest.fn(),
   applyMargin: jest.fn(),
   applySpanSelectorStyles: jest.fn(),
   applyTextAlign: jest.fn(),

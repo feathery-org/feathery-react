@@ -361,3 +361,114 @@ it('previews shape movement without history and commits once on mouseup', async 
   expect(host.querySelector('svg[data-svg-uid]')).toBe(svg);
   expect(host.querySelector(`[data-shape-id="${shape.id}"]`)).toBe(group);
 });
+
+it('hides the underlying SVG picture during crop mode and preserves roundRect geometry', async () => {
+  jest
+    .spyOn(SVGSVGElement.prototype, 'getBoundingClientRect')
+    .mockReturnValue(STAGE_RECT);
+  mounted = await mountEditor(
+    <>
+      <Toolbar />
+      <SvgSlide />
+    </>
+  );
+  const { store, host } = mounted;
+  let picture!: Shape;
+  await act(async () => {
+    store.loadFile(sampleBytes(), 'sample.pptx');
+    const deck = store.getState().deck!;
+    const slide = deck.slides[0];
+    picture = insertImage(deck, slide, PNG, 'png', 100000, 100000, 1200000, 800000);
+    picture.imageSrc = PNG_DATA;
+    const prstGeom = picture.spPr?.['p:spPr']?.find?.(
+      (n: any) => 'a:prstGeom' in n
+    );
+    if (prstGeom) prstGeom[':@'] = { '@_prst': 'roundRect' };
+    picture.geom = 'roundRect';
+    setPictureCrop(deck, slide, picture, {
+      clipGeometry: 'rect',
+      cropPct: { left: 5, top: 5, right: 5, bottom: 5 }
+    });
+  });
+  expect(picture.geom).toBe('roundRect');
+  await act(async () => store.select(picture.id));
+  await act(async () => store.setPictureCropMode(picture.id));
+  const gEl = host.querySelector(
+    `[data-shape-id="${picture.id}"]`
+  ) as SVGGElement;
+  expect(gEl.style.visibility).toBe('hidden');
+  await act(async () => store.setPictureCropMode(null));
+  expect(gEl.style.visibility).toBe('');
+});
+
+it('preserves signed negative crop totals and frame width when panning an out-cropped picture', async () => {
+  jest
+    .spyOn(SVGSVGElement.prototype, 'getBoundingClientRect')
+    .mockReturnValue(STAGE_RECT);
+  mounted = await mountEditor(
+    <>
+      <Toolbar />
+      <SvgSlide />
+    </>
+  );
+  const { store, host } = mounted;
+  let picture!: Shape;
+  let originalFrame!: { x: number; y: number; cx: number; cy: number };
+  await act(async () => {
+    store.loadFile(sampleBytes(), 'sample.pptx');
+    const deck = store.getState().deck!;
+    const slide = deck.slides[0];
+    picture = insertImage(
+      deck,
+      slide,
+      PNG,
+      'png',
+      100000,
+      100000,
+      1200000,
+      800000
+    );
+    picture.imageSrc = PNG_DATA;
+    setPictureCrop(deck, slide, picture, {
+      clipGeometry: 'rect',
+      cropPct: { left: -124.482, top: 0, right: 14.027, bottom: 0 }
+    });
+    originalFrame = { ...picture.xfrm! };
+    store.resetHistory();
+  });
+
+  await act(async () => store.select(picture.id));
+  await act(async () =>
+    (
+      host.querySelector(
+        'button[title="Crop picture on slide"]'
+      ) as HTMLButtonElement
+    ).click()
+  );
+
+  const region = host.querySelector(
+    '[data-picture-crop-region]'
+  ) as HTMLDivElement;
+  await act(async () =>
+    region.dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, clientX: 100, clientY: 100 })
+    )
+  );
+  await act(async () =>
+    window.dispatchEvent(
+      new MouseEvent('mousemove', { clientX: 102, clientY: 100 })
+    )
+  );
+  await act(async () =>
+    window.dispatchEvent(
+      new MouseEvent('mouseup', { clientX: 102, clientY: 100 })
+    )
+  );
+
+  const crop = readPictureCrop(picture).cropPct;
+  expect(crop.left + crop.right).toBeCloseTo(-110.455, 2);
+  expect(crop.left).toBeLessThan(-124.482);
+  expect(crop.right).toBeGreaterThan(14.027);
+  expect(picture.xfrm!.cx).toBe(originalFrame.cx);
+  expect(picture.xfrm!.x).toBe(originalFrame.x);
+});

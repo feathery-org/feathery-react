@@ -101,6 +101,31 @@ describe('analyzeRowDeleteImpact', () => {
     ]);
   });
 
+  it('deleting a row only sums read drops its name from them instead of stranding them', () => {
+    const impact = analyzeRowDeleteImpact(fixture(), 0, COSTS_BLOCK, 4, 4);
+    expect(impact?.orphans).toEqual([]);
+    expect(impact?.rewrites).toEqual([
+      {
+        fromTag: '[[name=grand_total|expr=sum(costs_subtotal,costs_tax)]]',
+        toTag: '[[name=grand_total|expr=sum(costs_subtotal)]]'
+      }
+    ]);
+  });
+
+  it('a sum the delete would leave with nothing still strands', () => {
+    const doc = JSON.parse(
+      JSON.stringify(fixture())
+        .split('sum(costs_subtotal,costs_tax)')
+        .join('sum(costs_tax)')
+    ) as SfdtDocument;
+    const impact = analyzeRowDeleteImpact(doc, 0, COSTS_BLOCK, 4, 4);
+    expect(impact?.rewrites).toEqual([]);
+    expect(impact?.orphans.map((orphan) => orphan.name)).toEqual([
+      'combined_total',
+      'grand_total'
+    ]);
+  });
+
   it('deleting every row reports as a table deletion', () => {
     const impact = analyzeRowDeleteImpact(fixture(), 0, COSTS_BLOCK, 0, 5);
     expect(impact?.scope).toBe('table');

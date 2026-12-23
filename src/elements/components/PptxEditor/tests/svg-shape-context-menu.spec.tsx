@@ -141,3 +141,28 @@ it('ungroups the RACI diagram into editable text boxes and supports undo', async
       )
   ).toBe(true);
 });
+
+it('preserves multi-selection on right-click and deletes all selected shapes', async () => {
+  const { host, store, deck, slideIndex } = await mountWithShape();
+  const slide = deck.slides[slideIndex];
+  const [first, second] = slide.shapes;
+  await act(async () => store.selectMany([first.id, second.id]));
+
+  const node = host.querySelector(
+    `[data-shape-id="${first.id}"]`
+  ) as HTMLElement;
+  await rightClick(node);
+
+  expect(store.getState().selectedIds).toEqual([first.id, second.id]);
+  const delBtn = Array.from(host.querySelectorAll('button')).find(
+    (b) => b.textContent === 'Delete (2)'
+  ) as HTMLButtonElement;
+  expect(delBtn).toBeTruthy();
+  await act(async () => delBtn.click());
+
+  const remaining = store
+    .getState()
+    .deck!.slides[slideIndex].shapes.map((s) => s.id);
+  expect(remaining).not.toContain(first.id);
+  expect(remaining).not.toContain(second.id);
+});
