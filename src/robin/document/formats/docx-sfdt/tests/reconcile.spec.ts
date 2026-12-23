@@ -6,7 +6,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { WriteInput } from '../../../envelope';
 import { DocumentSession } from '../../../session';
-import { NfNode, NormalForm, baseOf, clone, shapeOf, walk } from '../../../tree';
+import { NfNode, NormalForm, baseOf, clone, walk } from '../../../tree';
 import { makeView } from '../../../view';
 import { prepareWrite } from '../../../verbs';
 import { fromNormalForm } from '../adapter/fromNormalForm';
@@ -58,8 +58,7 @@ describe('composeTracked', () => {
   it('a moved node keeps its bookmarks on the inserted copy only', () => {
     const r = prepareWrite(state(), {
       intent: 'test',
-      scope: { ids: [control.id] },
-      changes: [{ kind: 'move', id: control.id, shape: shapeOf(control, docxTree), anchor: anchor.id, position: 'after', container: shapeOf(sections[0], docxTree) }]
+      changes: [{ kind: 'move', id: control.id, anchor: anchor.id, position: 'after' }]
     } as WriteInput);
     expect(r.outcome).toBe('verified');
     if (r.outcome !== 'verified') return;
@@ -79,8 +78,7 @@ describe('composeTracked', () => {
     const target = blocks[2];
     const r = prepareWrite(state(), {
       intent: 'test',
-      scope: { ids: [moving.id] },
-      changes: [{ kind: 'move', id: moving.id, shape: shapeOf(moving, docxTree), anchor: target.id, position: 'after', container: shapeOf(sections[1], docxTree) }]
+      changes: [{ kind: 'move', id: moving.id, anchor: target.id, position: 'after' }]
     } as WriteInput);
     if (r.outcome !== 'verified') throw new Error(r.outcome);
     const { tracked, untracked } = composeTracked(s.view, r.intended, 't');
@@ -259,7 +257,6 @@ describe('plan: a set on a shared format entry', () => {
     const entryBefore = JSON.stringify(s.view.nf.formats[formatId]);
     const r = prepareWrite(s, {
       intent: 'Make the runs of this format bold.',
-      scope: { ids: [], formats: [{ id: formatId, referrers: referrers.length }] },
       changes: [{ kind: 'set', target: { formatId, base: baseOf(s.view.nf.formats[formatId]), referrers: referrers.length }, props: { italic } }]
     } as WriteInput);
     if (r.outcome !== 'verified') throw new Error(JSON.stringify(r).slice(0, 900));
@@ -318,7 +315,7 @@ describe('plan: paragraph, table, row and cell properties', () => {
   const paragraph = nodes.find((n) => n.kind === 'paragraph' && hierOf(s.view, n.id) !== null && typeof n.style === 'string') as NfNode;
   const planFor = (id: string, props: Record<string, unknown>) => {
     const node = s.view.get(id) as NfNode;
-    const r = prepareWrite(state(), { intent: 'x', scope: { ids: [id] }, changes: [{ kind: 'set', target: { ids: [id], shape: { [id]: shapeOf(node, docxTree) } }, props }] } as WriteInput);
+    const r = prepareWrite(state(), { intent: 'x', changes: [{ kind: 'set', target: { ids: [id] }, props }] } as WriteInput);
     if (r.outcome !== 'verified') throw new Error(JSON.stringify(r).slice(0, 600));
     return plan({ turnId: 't', before: s.view, intended: makeView(r.intended, docxPack), beforeResidue: s.residue, intendedResidue: r.intendedResidue, beforeNative: flagship });
   };
@@ -356,11 +353,18 @@ describe('plan: paragraph, table, row and cell properties', () => {
     expect(p.warnings?.find((w) => w.code === 'undo-history-cleared')?.message).not.toMatch(/card/);
   });
 
+  it('whole-paragraph character formatting falls back to splice so the editor selection API cannot overwrite mark highlight (BUG-62)', () => {
+    const p = planFor(paragraph.id, { bold: true });
+    expect(p.steps.map((x) => x.seam)).toEqual(['splice']);
+    expect(p.landed).toBe('immediate');
+    expect(p.history).toBe('engine');
+  });
+
   it('a deletion card does not warn of immediate changes for what a finalizer derived (a restripe)', () => {
     const st = state();
     const bound = arr<NfNode>(arr<NfNode>(arr<NfNode>(st.view.nf.root.sections)[1].blocks)[10].blocks)[0];
     const gone = arr<NfNode>(bound.rows)[2];
-    const r = prepareWrite(st, { intent: 'x', scope: { ids: [gone.id] }, changes: [{ kind: 'delete', id: gone.id, base: gone.base }] } as WriteInput);
+    const r = prepareWrite(st, { intent: 'x', changes: [{ kind: 'delete', id: gone.id, base: gone.base }] } as WriteInput);
     if (r.outcome !== 'verified') throw new Error(r.outcome);
     const derived = r.facts.filter((f) => f.kind === 'finalizer').flatMap((f) => f.ids);
     expect(r.facts.some((f) => f.name === 'restripe')).toBe(true);
@@ -388,7 +392,7 @@ describe('editor offsets from the normal form', () => {
     const s = state();
     const para = arr<NfNode>(arr<NfNode>(s.view.nf.root.sections)[0].blocks)[2];
     const last = arr<NfNode>(para.inlines).filter((i) => i.kind === 'run').pop() as NfNode;
-    const r = prepareWrite(s, { intent: 'x', scope: { ids: [last.id] }, changes: [{ kind: 'replace', id: last.id, base: baseOf(last), node: { kind: 'run', ...(last.style ? { style: last.style } : {}), text: String(last.text).replace('percent', 'per cent') } }] } as WriteInput);
+    const r = prepareWrite(s, { intent: 'x', changes: [{ kind: 'replace', id: last.id, base: baseOf(last), node: { kind: 'run', ...(last.style ? { style: last.style } : {}), text: String(last.text).replace('percent', 'per cent') } }] } as WriteInput);
     if (r.outcome !== 'verified') throw new Error(JSON.stringify(r).slice(0, 500));
     const p = plan({ turnId: 't', before: s.view, intended: makeView(r.intended, docxPack), beforeResidue: s.residue, intendedResidue: r.intendedResidue, beforeNative: flagship });
     const [op] = p.steps[0].payload as Array<{ a: number; at: number }>;
@@ -450,7 +454,7 @@ describe('a binding\'s import seed (`value`)', () => {
     const rewrite = (edit: (node: NfNode) => void) => {
       const node = clone(read);
       edit(node);
-      const r = prepareWrite(session.state, { intent: 'x', scope: { ids: [para.id] }, changes: [{ kind: 'replace', id: para.id, base: read.base, node }] } as WriteInput);
+      const r = prepareWrite(session.state, { intent: 'x', changes: [{ kind: 'replace', id: para.id, base: read.base, node }] } as WriteInput);
       if (r.outcome !== 'verified') throw new Error(JSON.stringify(r).slice(0, 500));
       return r;
     };
@@ -477,7 +481,6 @@ describe('a write that carries a control\'s native properties', () => {
     expect(control.contentControlProperties).toBeUndefined();
     const r = prepareWrite(s, {
       intent: 'x',
-      scope: { ids: [control.id] },
       changes: [{ kind: 'replace', id: control.id, base: baseOf(control), node: { ...control, title: 'Tax rate', contentControlProperties: { lockContents: true, tag: 'raw' } } }]
     } as WriteInput);
     if (r.outcome !== 'verified') throw new Error(JSON.stringify(r).slice(0, 500));

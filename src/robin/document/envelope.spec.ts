@@ -46,13 +46,11 @@ const cell = (row: string) => ({
 const liveColumnWrite = {
   intent:
     'Add a Premium tax column: a header cell, one formula cell per body row computing mul(line_total, tax_rate), and an empty total cell.',
-  scope: { ids: ['n130', 'n146', 'n165', 'n183', 'n200', 'n218', 'n226'] },
   formats: {},
   changes: [
     {
       kind: 'insert_after',
       anchor: 'n130',
-      container: 'c1',
       node: {
         style: 'f27',
         blocks: [{ style: 'f5', inlines: [{ text: 'Premium tax' }] }]
@@ -61,59 +59,46 @@ const liveColumnWrite = {
     {
       kind: 'insert_after',
       anchor: 'n146',
-      container: 'c2',
       node: cell('property-r1')
     },
     {
       kind: 'insert_after',
       anchor: 'n165',
-      container: 'c3',
       node: cell('property-r2')
     },
     {
       kind: 'insert_after',
       anchor: 'n183',
-      container: 'c4',
       node: cell('property-r3')
     },
     {
       kind: 'insert_after',
       anchor: 'n200',
-      container: 'c5',
       node: cell('property-r4')
     },
     {
       kind: 'insert_after',
       anchor: 'n218',
-      container: 'c6',
       node: cell('property-r5')
     },
     {
       kind: 'insert_after',
       anchor: 'n226',
-      container: 'c7',
       node: { style: 'f31', blocks: [{ style: 'f5', inlines: [] }] }
     }
   ]
 };
 
 const trace = {
-  protocolVersion: 2,
+  protocolVersion: PROTOCOL_VERSION,
   format: FORMAT,
   turnId: '3f8a1c',
-  requested: {
-    changes: 7,
-    kinds: { insert_after: 7 },
-    scopeIds: 7,
-    bulk: 0,
-    formats: 0
-  },
+  requested: { changes: 7, kinds: { insert_after: 7 } },
   verified: {
     outcome: 'passed',
     checks: [
       { name: 'envelope', pass: true },
       { name: 'base-hashes', pass: true },
-      { name: 'scope', pass: true },
       { name: 'orphaned-dependents', pass: true }
     ],
     ms: 11
@@ -132,11 +117,10 @@ const trace = {
 
 const write = (overrides: Record<string, unknown>) => ({
   intent: 'Bold the motor premium label.',
-  scope: { ids: ['n204'] },
   changes: [
     {
       kind: 'set',
-      target: { ids: ['n204'], shape: { n204: '7c' } },
+      target: { ids: ['n204'] },
       props: { bold: true }
     }
   ],
@@ -267,25 +251,19 @@ describe('section 6 write envelope', () => {
     expect(r).toEqual({ ok: true, value: liveColumnWrite });
   });
 
-  it('accepts every section 6.3 set target form and the section 6.4 scope', () => {
+  it('accepts every section 6.3 set target form', () => {
     const r = parseVerbInput('write', {
       intent: 'Restyle the motor rows and the shared heading format.',
-      scope: {
-        ids: ['n66', 'n84', 'n204'],
-        bulk: [{ find: { kind: 'paragraph', format: 'f7' }, total: 23 }],
-        formats: [{ id: 'f31', referrers: 18 }]
-      },
       changes: [
         {
           kind: 'set',
-          target: { ids: ['n66', 'n84'], shape: { n66: '1f', n84: '2a' } },
+          target: { ids: ['n66', 'n84'] },
           props: { bold: true, fontColor: '#1F3864' }
         },
         {
           kind: 'set',
           target: {
             id: 'n204',
-            shape: '7c',
             match: { text: 'Motor premium', span: { start: 0, end: 13 } }
           },
           props: { bold: true }
@@ -294,8 +272,7 @@ describe('section 6 write envelope', () => {
           kind: 'set',
           target: {
             find: { kind: 'paragraph', format: 'f7' },
-            total: 23,
-            shape: '9c2e41aa07b3d5f1'
+            total: 23
           },
           props: { alignment: 'Center' }
         },
@@ -319,7 +296,6 @@ describe('section 6 write envelope', () => {
     const r = parseVerbInput(
       'write',
       write({
-        scope: { ids: ['n12', 'n13', 'n14', 'n20'] },
         changes: [
           {
             kind: 'replace',
@@ -331,14 +307,12 @@ describe('section 6 write envelope', () => {
           {
             kind: 'move',
             id: 'n14',
-            shape: 'c',
             anchor: 'n20',
-            position: 'before',
-            container: 'd'
+            position: 'before'
           },
           {
             kind: 'set',
-            target: { ids: ['n20'], shape: { n20: 'e' } },
+            target: { ids: ['n20'] },
             props: { shading: null }
           }
         ]
@@ -355,7 +329,6 @@ describe('section 6 write envelope', () => {
           {
             kind: 'insert_after',
             anchor: 'n204',
-            container: 'p1',
             node: {
               id: 'tmp:copy',
               blocks: [{ id: 'tmp:subtotal', inlines: [] }]
@@ -368,7 +341,7 @@ describe('section 6 write envelope', () => {
           },
           {
             kind: 'set',
-            target: { ids: ['tmp:copy'], shape: {} },
+            target: { ids: ['tmp:copy'] },
             props: { bold: true }
           }
         ]
@@ -386,7 +359,6 @@ describe('section 6 write envelope', () => {
           {
             kind: 'insert_after',
             anchor: 'n204',
-            container: 'p1',
             node: { id: 'tmp:later', inlines: [] }
           }
         ]
@@ -406,13 +378,11 @@ describe('section 6 write envelope', () => {
           {
             kind: 'insert_after',
             anchor: 'n204',
-            container: 'p',
             node: { id: 'tmp:a' }
           },
           {
             kind: 'insert_after',
             anchor: 'n204',
-            container: 'p',
             node: { id: 'tmp:a' }
           }
         ]
@@ -448,49 +418,18 @@ describe('section 6 write envelope', () => {
   it.each([
     ['a delete without its base', { kind: 'delete', id: 'n13' }],
     [
-      'an insert without container',
+      'an insert with no base',
       { kind: 'insert_before', anchor: 'n13', node: {} }
     ]
   ])('accepts %s', (_label, change) => {
     expect(parseVerbInput('write', write({ changes: [change] })).ok).toBe(true);
   });
 
-  it('refuses an ids target whose base map does not match its ids', () => {
-    const missing = parseVerbInput(
-      'write',
-      write({
-        changes: [
-          {
-            kind: 'set',
-            target: { ids: ['n1', 'n2'], shape: { n1: 'a' } },
-            props: { bold: true }
-          }
-        ]
-      })
-    );
-    const extra = parseVerbInput(
-      'write',
-      write({
-        changes: [
-          {
-            kind: 'set',
-            target: { ids: ['n1'], shape: { n1: 'a', n2: 'b' } },
-            props: { bold: true }
-          }
-        ]
-      })
-    );
-    expect(missing.ok).toBe(false);
-    expect(extra.ok).toBe(false);
-  });
-
   it('classifies an array node as node-not-one-node and a missing node as placeholder-call', () => {
     const many = parseVerbInput(
       'write',
       write({
-        changes: [
-          { kind: 'insert_after', anchor: 'n1', container: 'p', node: [{}, {}] }
-        ]
+        changes: [{ kind: 'insert_after', anchor: 'n1', node: [{}, {}] }]
       })
     );
     expect(many.ok).toBe(false);
@@ -526,9 +465,7 @@ describe('section 6 write envelope', () => {
             {
               kind: 'move',
               id: 'n1',
-              shape: 'a',
               anchor: 'n2',
-              container: 'b',
               position: 'firstChild'
             }
           ]
@@ -561,15 +498,14 @@ describe('section 6 write envelope', () => {
           changes: [
             {
               kind: 'set',
-              target: { ids: ['n1'], shape: { n1: 'a' } },
+              target: { ids: ['n1'] },
               props: {}
             }
           ]
         }),
         'at least one property'
       ],
-      [write({ intent: 'x'.repeat(401) }), 'intent'],
-      [write({ scope: { ids: ['tmp:a'] } }), 'scope.ids[0]']
+      [write({ intent: 'x'.repeat(401) }), 'intent']
     ];
     for (const [input, expected] of cases) {
       const r = parseVerbInput('write', input);
@@ -596,7 +532,7 @@ describe('section 6 write envelope', () => {
       'write',
       write({
         changes: [
-          { kind: 'insert_after', anchor: 'n1', container: 'p', node: [{}] },
+          { kind: 'insert_after', anchor: 'n1', node: [{}] },
           { kind: 'delete', id: 'n2', base: 'b', extra: 1 }
         ]
       })
@@ -630,7 +566,7 @@ describe('section 6 write envelope', () => {
         changes: [
           {
             kind: 'set',
-            target: { ids: ['n1'], shape: { n1: 'a' } },
+            target: { ids: ['n1'] },
             props: { format: 'tmp:fmt' }
           }
         ]
@@ -686,7 +622,6 @@ describe('results validate against the result contract', () => {
     expect(
       validateVerbResult('outline', {
         ok: true,
-        outlineHash: '5c0f1a9e2b7d4c31',
         depth: 3,
         lines: 'n1 section 1\n  n12 paragraph "Insurance proposal"'
       })
@@ -697,12 +632,10 @@ describe('results validate against the result contract', () => {
     expect(
       validateVerbResult('read', {
         ok: true,
-        outlineHash: '5c0f',
         nodes: [
           {
             id: 'n60',
             base: '9a3c',
-            shape: 'd41e',
             kind: 'table',
             rows: [],
             properties: { width: { value: 400, source: 'override' } }
@@ -715,12 +648,10 @@ describe('results validate against the result contract', () => {
     expect(
       validateVerbResult('read', {
         ok: true,
-        outlineHash: '5c0f',
         nodes: [
           {
             id: 'n60',
             base: '9a3c',
-            shape: 'd41e',
             kind: 'table',
             properties: { width: { value: 1, source: 'guess' } }
           }
@@ -735,7 +666,6 @@ describe('results validate against the result contract', () => {
     expect(
       validateVerbResult('find', {
         ok: true,
-        outlineHash: '5c0f',
         hits: [
           {
             id: 'n204',
@@ -746,8 +676,7 @@ describe('results validate against the result contract', () => {
           }
         ],
         truncated: false,
-        total: 1,
-        shape: '3a91c0de52f7b864'
+        total: 1
       })
     ).toEqual({ ok: true });
   });
@@ -758,7 +687,6 @@ describe('results validate against the result contract', () => {
       committed: true,
       cardId: '3f8a1c',
       landed: 'card',
-      outlineHash: 'a91e',
       mapping: { 'tmp:tax_header': 'n901', 'tmp:tax_r1': 'n902' },
       touched: ['n130', 'n146', 'n901', 'n902'],
       finalizerScope: [
@@ -848,12 +776,12 @@ describe('results validate against the result contract', () => {
             {
               id: 'n204',
               base: '7c',
-              live: { id: 'n204', base: 'e1', shape: '90', kind: 'paragraph' }
+              live: { id: 'n204', base: 'e1', kind: 'paragraph' }
             },
             {
               id: 'n61',
-              shape: '3b',
-              live: { id: 'n61', base: '77', shape: 'c8', kind: 'row' }
+              base: '3b',
+              live: { id: 'n61', base: '77', kind: 'row' }
             }
           ],
           bulk: [
@@ -868,25 +796,24 @@ describe('results validate against the result contract', () => {
               liveBase: '4d',
               liveEntry: { base: '4d', bold: true }
             }
-          ],
-          outlineHash: 'a91e'
+          ]
         }
       })
     ).toEqual({ ok: true });
   });
 
-  it('a stale entry repeats exactly one carried hash', () => {
+  it('a stale entry repeats the base it carried, none for an id that was a guess', () => {
     const conflict = (entry: Record<string, unknown>) =>
       validateVerbResult('write', {
         ok: false,
         error: { code: 'document.conflict', message: '' },
         retry: 'modified_input',
-        conflict: { stale: [entry], bulk: [], formats: [], outlineHash: 'h' }
+        conflict: { stale: [entry], bulk: [], formats: [] }
       }).ok;
-    const live = { id: 'n1', base: 'b', shape: 's', kind: 'paragraph' };
-    expect(conflict({ id: 'n1', shape: 'x', live })).toBe(true);
-    expect(conflict({ id: 'n1', base: 'x', shape: 'y', live })).toBe(false);
-    expect(conflict({ id: 'n1', live })).toBe(false);
+    const live = { id: 'n1', base: 'b', kind: 'paragraph' };
+    expect(conflict({ id: 'n1', base: 'x', live })).toBe(true);
+    expect(conflict({ id: 'n1', live })).toBe(true);
+    expect(conflict({ id: 'root', base: 'x', live })).toBe(false);
   });
 
   it('section 7.3 and 7.4 failures', () => {
@@ -924,7 +851,6 @@ describe('section 9 descriptor', () => {
       target: { type: 'envelope', id: 'env_8f2c' },
       format: FORMAT,
       readOnly: false,
-      outlineHash: '5c0f1a9e2b7d4c31',
       outline:
         'n1 section @2e90f1a7 1\n  body:\n    n12 paragraph @44a0c3d9 [Title] "Insurance proposal"',
       selection: {
@@ -1002,49 +928,25 @@ describe('section 10 bridge payload', () => {
 });
 
 // The contract example the server's suite shares (ai-services schema tests): an ids-form set names
-// node ids and keys each shape by one; `root` is no set target and no scope id; a shape is never
-// keyed by a temporary id; at most 1,000 ids in an ids-form target and 10,000 in scope.ids.
+// node ids, `root` is no set target, and an ids-form target holds at most 1,000 ids
 describe('the shared set-target example', () => {
-  const write = (target: unknown, scopeIds: unknown[] = ['n12']) => ({
+  const write = (target: unknown) => ({
     intent: 'Shade the cell.',
-    scope: { ids: scopeIds },
     changes: [{ kind: 'set', target, props: { bold: true } }]
   });
-  const shape = '0123456789abcdef';
-  it('accepts an ids-form set on n12 with its shape', () => {
-    expect(
-      parseVerbInput('write', write({ ids: ['n12'], shape: { n12: shape } })).ok
-    ).toBe(true);
+  it('accepts an ids-form set on n12', () => {
+    expect(parseVerbInput('write', write({ ids: ['n12'] })).ok).toBe(true);
   });
-  it('refuses root as a set target, root in scope.ids, and a shape keyed by a tmp: id', () => {
-    expect(
-      parseVerbInput('write', write({ ids: ['root'], shape: { root: shape } }))
-        .ok
-    ).toBe(false);
-    expect(
-      parseVerbInput(
-        'write',
-        write({ ids: ['n12'], shape: { n12: shape } }, ['root'])
-      ).ok
-    ).toBe(false);
-    expect(
-      parseVerbInput(
-        'write',
-        write({ ids: ['tmp:a'], shape: { 'tmp:a': shape } })
-      ).ok
-    ).toBe(false);
+  it('refuses root as a set target and a tmp: id no change declares', () => {
+    expect(parseVerbInput('write', write({ ids: ['root'] })).ok).toBe(false);
+    expect(parseVerbInput('write', write({ ids: ['tmp:a'] })).ok).toBe(false);
   });
-  it('caps ids-form targets at 1,000 and scope ids at 10,000', () => {
+  it('caps ids-form targets at 1,000', () => {
     const ids = (n: number) => Array.from({ length: n }, (_, i) => `n${i + 1}`);
     const target = (n: number) => ({
-      ids: ids(n),
-      shape: Object.fromEntries(ids(n).map((id) => [id, shape]))
+      ids: ids(n)
     });
     expect(parseVerbInput('write', write(target(1000))).ok).toBe(true);
     expect(parseVerbInput('write', write(target(1001))).ok).toBe(false);
-    expect(parseVerbInput('write', write(target(1), ids(10000))).ok).toBe(true);
-    expect(parseVerbInput('write', write(target(1), ids(10001))).ok).toBe(
-      false
-    );
   });
 });

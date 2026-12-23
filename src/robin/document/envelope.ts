@@ -1,5 +1,5 @@
 /**
- * The envelope contract, protocol version 1.
+ * The envelope contract
  *
  * Every shape that crosses between the server, which emits document tool calls, and this engine,
  * which executes them: the four verb inputs and their results, the write envelope, the id grammar,
@@ -20,7 +20,7 @@ import { z } from 'zod';
 // ---------------------------------------------------------------------------------------------
 
 /** The integer naming the section 2 to 10 shapes of the contract as a whole. */
-export const PROTOCOL_VERSION = 2 as const;
+export const PROTOCOL_VERSION = 3 as const;
 
 /** The versions this engine build implements; the descriptor declares the current one. */
 export const SUPPORTED_PROTOCOL_VERSIONS: readonly number[] = [
@@ -45,7 +45,6 @@ export const CORE_INVARIANTS = [
   'node-not-one-node',
   'placeholder-call',
   'apply-failed',
-  'scope',
   'property-invalid',
   'unknown-format',
   'format-kind-mismatch',
@@ -112,17 +111,13 @@ const readIdSchema = z
   });
 
 // ---------------------------------------------------------------------------------------------
-// Section 2.2. The base and shape hashes
+// Section 2.2. The base hash
 // ---------------------------------------------------------------------------------------------
 
-/** Opaque content hashes; equality is the only operation defined on them. */
+/** An opaque content hash, equality is the only operation defined on it */
 const baseSchema = z
   .string()
   .min(1, { message: 'must be the base string copied from the read result' })
-  .max(128);
-const shapeSchema = z
-  .string()
-  .min(1, { message: 'must be the shape string copied from the read result' })
   .max(128);
 
 // ---------------------------------------------------------------------------------------------
@@ -135,7 +130,6 @@ const shapeSchema = z
  */
 export const READ_ONLY_NODE_KEYS = [
   'base',
-  'shape',
   'pending',
   'usedBy',
   'derived',
@@ -163,7 +157,6 @@ const effectivePropertySchema = z.looseObject({
 export const emittedNodeSchema = z.looseObject({
   id: nodeIdSchema.or(z.literal(ROOT_ID)),
   base: baseSchema,
-  shape: shapeSchema,
   kind: z.string().min(1),
   pending: jsonObjectSchema.optional(),
   usedBy: z.array(nodeIdSchema).optional(),
@@ -258,7 +251,6 @@ export type OutlineInput = z.output<typeof outlineInputSchema>;
 
 export const outlineResultSchema = z.looseObject({
   ok: z.literal(true),
-  outlineHash: z.string().min(1),
   depth: z.int().min(1).max(6),
   lines: z.string(),
   page: z.string().optional()
@@ -276,7 +268,7 @@ export const readInputSchema = z.strictObject({
   ids: z.array(readIdSchema).min(1).max(64),
   formats: z.enum(READ_FORMATS_MODES).optional(),
   properties: z.boolean().optional(),
-  /** `stubs`: each node's own fields, its child lists as `{id, kind, base, shape}` stubs. */
+  /** `stubs`: each node's own fields, its child lists as `{id, kind, base}` stubs */
   children: z.enum(['full', 'stubs']).optional()
 });
 export type ReadInput = z.output<typeof readInputSchema>;
@@ -285,7 +277,6 @@ const emittedFormatSchema = z.looseObject({ base: baseSchema });
 
 export const readResultSchema = z.looseObject({
   ok: z.literal(true),
-  outlineHash: z.string().min(1),
   nodes: z.array(emittedNodeSchema),
   formats: z.record(formatIdSchema, emittedFormatSchema),
   missing: z.array(z.string())
@@ -296,7 +287,7 @@ export type ReadResult = z.output<typeof readResultSchema>;
 // Section 5. find
 // ---------------------------------------------------------------------------------------------
 
-/** A section 5.1 query; also the query of a bulk `set` target and of a scope `bulk` entry. */
+/** A section 5.1 query; also the query of a bulk `set` target. */
 export const findQuerySchema = z
   .strictObject({
     text: z.string().min(1).max(500).optional(),
@@ -351,12 +342,9 @@ export type FindHit = z.output<typeof findHitSchema>;
 
 export const findResultSchema = z.looseObject({
   ok: z.literal(true),
-  outlineHash: z.string().min(1),
   hits: z.array(findHitSchema),
   truncated: z.boolean(),
-  total: z.int().min(0),
-  /** The shape of everything matched (all `total` nodes): a bulk `set` carries it back. */
-  shape: z.string().min(1)
+  total: z.int().min(0)
 });
 export type FindResult = z.output<typeof findResultSchema>;
 
@@ -365,30 +353,19 @@ export type FindResult = z.output<typeof findResultSchema>;
 // ---------------------------------------------------------------------------------------------
 
 const idsTargetSchema = z.strictObject({
-  ids: z.array(nodeOrTempIdSchema).min(1).max(1000),
-  shape: z.record(nodeIdSchema, shapeSchema)
+  ids: z.array(nodeOrTempIdSchema).min(1).max(1000)
 });
 const matchTargetSchema = z.strictObject({
   id: nodeOrTempIdSchema,
-  shape: shapeSchema.optional(),
   match: z.strictObject({
     text: z.string().min(1).max(500),
     span: spanSchema
   })
 });
-/** A bulk query acknowledged in scope: its `total`. A `limit` in the copied query is ignored. */
-const bulkScopeSchema = z.strictObject({
-  find: findQuerySchema,
-  total: z.int().min(0)
-});
-/**
- * Bulk find target: the query, with find's `total` and `shape` for what it matched, so a change
- * to any matched node since the find is a conflict (not only a change in their number).
- */
+/** Bulk find target: the query, with find's `total`, so a different number of matches is a conflict */
 const findTargetSchema = z.strictObject({
   find: findQuerySchema,
-  total: z.int().min(0),
-  shape: z.string().min(1)
+  total: z.int().min(0)
 });
 const formatTargetSchema = z.strictObject({
   formatId: formatIdSchema,
@@ -417,7 +394,7 @@ export function setTargetForm(target: SetTarget): SetTargetForm {
 }
 
 const SET_TARGET_FORMS =
-  'target must be exactly one of {ids, shape}, {id, shape, match: {text, span}}, {find, total, shape} or {formatId, base, referrers}';
+  'target must be exactly one of {ids}, {id, match: {text, span}}, {find, total} or {formatId, base, referrers}';
 
 /** Property values are JSON; `null` clears an override. Names and types are the pack schema's. */
 const propsSchema = z
@@ -442,11 +419,7 @@ export type ChangeKind = typeof CHANGE_KINDS[number];
 
 export const MOVE_POSITIONS = ['before', 'after'] as const;
 
-// `base`, `shape` and `container` are optional in the schema and required by the write-level
-// check below whenever the id or anchor they belong to is an engine id; a node created earlier in
-// the same write has no hash yet. Which hash a change carries follows what it depends on (2.2):
-// replace and delete the subtree's `base`; insert the parent's `shape` as `container`; move the
-// node's `shape` and the destination parent's `shape` as `container`.
+// A replace of an engine id must carry `base` (checked below), a node created earlier in the write has none yet
 const replaceChangeSchema = z.strictObject({
   kind: z.literal('replace'),
   id: nodeOrTempIdSchema,
@@ -456,13 +429,11 @@ const replaceChangeSchema = z.strictObject({
 const insertBeforeChangeSchema = z.strictObject({
   kind: z.literal('insert_before'),
   anchor: nodeOrTempIdSchema,
-  container: shapeSchema.optional(),
   node: writtenNodeSchema
 });
 const insertAfterChangeSchema = z.strictObject({
   kind: z.literal('insert_after'),
   anchor: nodeOrTempIdSchema,
-  container: shapeSchema.optional(),
   node: writtenNodeSchema
 });
 const deleteChangeSchema = z.strictObject({
@@ -473,10 +444,8 @@ const deleteChangeSchema = z.strictObject({
 const moveChangeSchema = z.strictObject({
   kind: z.literal('move'),
   id: nodeOrTempIdSchema,
-  shape: shapeSchema.optional(),
   anchor: nodeOrTempIdSchema,
-  position: z.enum(MOVE_POSITIONS),
-  container: shapeSchema.optional()
+  position: z.enum(MOVE_POSITIONS)
 });
 const setChangeSchema = z.strictObject({
   kind: z.literal('set'),
@@ -502,24 +471,6 @@ export type SetChange = z.output<typeof setChangeSchema>;
 export type Change = z.output<typeof changeSchema>;
 
 // ---------------------------------------------------------------------------------------------
-// Section 6.4. Scope
-// ---------------------------------------------------------------------------------------------
-
-export const scopeSchema = z.strictObject({
-  ids: z.array(nodeIdSchema).max(10000),
-  bulk: z.array(bulkScopeSchema).optional(),
-  formats: z
-    .array(
-      z.strictObject({
-        id: formatIdSchema,
-        referrers: z.int().min(0)
-      })
-    )
-    .optional()
-});
-export type Scope = z.output<typeof scopeSchema>;
-
-// ---------------------------------------------------------------------------------------------
 // Section 6.1. Envelope
 // ---------------------------------------------------------------------------------------------
 
@@ -528,7 +479,6 @@ export const INTENT_MAX = 400;
 
 const writeShapeSchema = z.strictObject({
   intent: z.string().min(1).max(INTENT_MAX),
-  scope: scopeSchema,
   formats: z.record(tempIdSchema, jsonObjectSchema).optional(),
   changes: z.array(changeSchema).max(WRITE_CHANGES_MAX)
 });
@@ -571,9 +521,7 @@ export function addressedIds(change: Change): string[] {
 
 /**
  * The write-level rules the shapes alone cannot state:
- * - replace and delete of an engine id carry its `base`, move and the match-span `set` carry its
- *   `shape`, and a change placing a node next to an engine anchor carries `container` (2.2, 6.2);
- * - an ids-form `set` carries a `shape` for every engine id it names and for nothing else;
+ * - replace of an engine id carries its `base` (2.2, 6.2);
  * - a temporary id is declared once, on a node or as a `formats` key, and is used as an id, anchor or
  *   target only after the change that declares it (sections 2.1, 6.2).
  */
@@ -606,39 +554,6 @@ const writeInputSchema = writeShapeSchema.superRefine((write, ctx) => {
         [...at, 'base'],
         `${change.kind} of ${change.id} must carry the base read for it`
       );
-    }
-    if (
-      change.kind === 'move' &&
-      isNodeId(change.id) &&
-      change.shape === undefined
-    ) {
-      issue(
-        [...at, 'shape'],
-        `move of ${change.id} must carry the shape read for it`
-      );
-    }
-    if (change.kind === 'set') {
-      const t = change.target;
-      if ('ids' in t) {
-        for (const id of t.ids) {
-          if (isNodeId(id) && !(id in t.shape)) {
-            issue([...at, 'target', 'shape'], `shape has no entry for ${id}`);
-          }
-        }
-        for (const id of Object.keys(t.shape)) {
-          if (!t.ids.includes(id)) {
-            issue(
-              [...at, 'target', 'shape'],
-              `shape names ${id}, which is not in ids`
-            );
-          }
-        }
-      } else if ('match' in t && isNodeId(t.id) && t.shape === undefined) {
-        issue(
-          [...at, 'target', 'shape'],
-          `set on ${t.id} must carry the shape read for it`
-        );
-      }
     }
     if (
       change.kind !== 'delete' &&
@@ -728,10 +643,7 @@ export const traceSchema = z.looseObject({
   turnId: z.string().min(1),
   requested: z.looseObject({
     changes: z.int().min(0),
-    kinds: z.record(z.string(), z.int().min(0)),
-    scopeIds: z.int().min(0),
-    bulk: z.int().min(0),
-    formats: z.int().min(0)
+    kinds: z.record(z.string(), z.int().min(0))
   }),
   verified: z.looseObject({
     outcome: z.enum(VERIFIED_OUTCOMES),
@@ -774,17 +686,12 @@ export type RefusedResult = {
 };
 
 // Section 7.2. Conflict
-/** The carried hash is repeated under its own name, `base` or `shape`; `live` carries both. */
-const staleEntrySchema = z
-  .looseObject({
-    id: nodeIdSchema.or(z.literal(ROOT_ID)),
-    base: z.string().optional(),
-    shape: z.string().optional(),
-    live: emittedNodeSchema.nullable()
-  })
-  .refine((e) => (e.base === undefined) !== (e.shape === undefined), {
-    message: 'a stale entry repeats exactly one carried hash, base or shape'
-  });
+/** The `base` the change carried, none for an id that was a guess */
+const staleEntrySchema = z.looseObject({
+  id: nodeIdSchema,
+  base: z.string().optional(),
+  live: emittedNodeSchema.nullable()
+});
 const bulkConflictSchema = z.looseObject({
   find: z.unknown(),
   total: z.int().min(0),
@@ -807,8 +714,7 @@ export const conflictResultSchema = z.looseObject({
     stale: z.array(staleEntrySchema),
     bulk: z.array(bulkConflictSchema),
     formats: z.array(formatConflictSchema),
-    referencedFormats: z.record(formatIdSchema, emittedFormatSchema).optional(),
-    outlineHash: z.string().min(1)
+    referencedFormats: z.record(formatIdSchema, emittedFormatSchema).optional()
   }),
   trace: traceSchema.optional()
 });
@@ -929,7 +835,6 @@ export const writeSuccessResultSchema = z.looseObject({
   committed: z.boolean(),
   cardId: z.string().min(1).nullable(),
   landed: z.enum(LANDED_VALUES),
-  outlineHash: z.string().min(1),
   mapping: z.record(
     tempIdSchema,
     z.string().refine((v) => isNodeId(v) || isFormatId(v))
@@ -938,7 +843,7 @@ export const writeSuccessResultSchema = z.looseObject({
   fingerprints: z
     .record(
       nodeIdSchema.or(z.literal(ROOT_ID)),
-      z.looseObject({ base: z.string().min(1), shape: z.string().min(1) })
+      z.looseObject({ base: z.string().min(1) })
     )
     .optional(),
   referencedFormats: z.record(formatIdSchema, emittedFormatSchema).optional(),
@@ -956,12 +861,11 @@ export const resolveSuccessResultSchema = z.looseObject({
   ok: z.literal(true),
   cards: z.array(z.string().min(1)),
   accepted: z.boolean(),
-  outlineHash: z.string().min(1),
   touched: z.array(nodeIdSchema.or(z.literal(ROOT_ID))),
   removed: z.array(nodeIdSchema),
   fingerprints: z.record(
     nodeIdSchema.or(z.literal(ROOT_ID)),
-    z.looseObject({ base: z.string().min(1), shape: z.string().min(1) })
+    z.looseObject({ base: z.string().min(1) })
   )
 });
 export type ResolveSuccessResult = z.output<typeof resolveSuccessResultSchema>;
@@ -1245,7 +1149,6 @@ export const descriptorSchema = z.looseObject({
   target: targetSchema,
   format: z.string().min(1),
   readOnly: z.boolean(),
-  outlineHash: z.string().min(1),
   outline: z.string(),
   selection: selectionSchema.optional(),
   pageCount: z.int().min(1).optional(),
@@ -1261,7 +1164,6 @@ export type Descriptor = {
   target: HostTarget;
   format: string;
   readOnly: boolean;
-  outlineHash: string;
   /** The block-level outline at the pack's default depth, as the `outline` verb returns it. */
   outline: string;
   selection?: Selection;
@@ -1304,20 +1206,15 @@ export type BridgePayload = Omit<
   input: unknown;
 };
 
-/**
- * Section 10.2. The verb result returned directly, with the editor, the target and the outline hash
- * after the call added to it.
- */
+/** Section 10.2. The verb result returned directly, with the editor and the target added to it. */
 export const bridgeResultSchema = z.looseObject({
   ok: z.boolean(),
   editorId: z.string().min(1),
-  target: targetSchema,
-  outlineHash: z.string().min(1)
+  target: targetSchema
 });
 export type BridgeResult = VerbResult & {
   editorId: string;
   target: HostTarget;
-  outlineHash: string;
 };
 
 /** Section 10.2: the typed codes of a bridge status error, the dispatch failures the form detects. */

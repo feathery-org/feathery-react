@@ -18,7 +18,6 @@ import {
   indexTree,
   isPlainObject,
   listAt,
-  shapeOf,
   withoutLists
 } from './tree';
 
@@ -45,8 +44,8 @@ export function makeView(nf: NormalForm, pack: Pack): DocumentView {
 /**
  * A node as `read` returns it (contract 2.3): `id`, `base` and `kind` first on it and every nested
  * node, `usedBy` and `derived` where the pack derives them, `properties` when asked for. With
- * `stubChildren`, child lists hold only `{id, base, shape, kind}` (how the root is read, and every
- * node under `children: "stubs"`).
+ * `stubChildren`, child lists hold only `{id, base, kind}` (how the root is read, and every node
+ * under `children: "stubs"`).
  */
 export function emitNode(
   view: DocumentView,
@@ -61,7 +60,6 @@ export function emitNode(
     const out: Record<string, unknown> = {
       id: n.id,
       base: baseOf(n),
-      shape: shapeOf(n, pack.tree),
       kind: n.kind
     };
     if (stub) return out as EmittedNode;
@@ -121,13 +119,53 @@ const clip = (text: string, start: number, end: number): string => {
   return text.slice(from, from + FIND_SNIPPET_MAX);
 };
 
+/** Where the words first read in the node's own text, null when only a pending deletion holds them */
+export function spanInText(
+  pack: Pack,
+  node: NfNode,
+  words: string
+): { start: number; end: number } | null {
+  const text = pack.searchText ? pack.searchText(node) : pack.text(node);
+  // Deleted text is blanked with NUL, which no real document text holds
+  if (text === null || words.includes('\0')) return null;
+  const lowered = text.toLowerCase();
+  const needle = words.toLowerCase();
+  let at = lowered.indexOf(needle);
+  if (at < 0) return null;
+  // Lowercasing lengthens some letters (İ), so a match counts only between whole letters as written
+  const written = new Map<number, number>();
+  let length = 0;
+  for (let i = 0; i <= text.length; i++) {
+    written.set(length, i);
+    length += text.charAt(i).toLowerCase().length;
+  }
+  while (at >= 0) {
+    const start = written.get(at);
+    const end = written.get(at + needle.length);
+    if (start !== undefined && end !== undefined) return { start, end };
+    at = lowered.indexOf(needle, at + 1);
+  }
+  return null;
+}
+
+/** Whether accepting the pending changes removes the node, on its own or with a node around it */
+export function isGoneOnAccept(
+  view: DocumentView,
+  pack: Pack,
+  id: string
+): boolean {
+  return [id, ...ancestorsOf(id, { get: view.placement })].some((at) => {
+    const node = view.get(at);
+    return !!node && !!pack.tree.goneOnAccept?.(node);
+  });
+}
+
 /** Every node matching a `find` query, in document order, with its hit as `find` reports it. */
 export function matchQuery(
   view: DocumentView,
   pack: Pack,
   query: Pick<FindInput, 'text' | 'kind' | 'feature' | 'format' | 'within'>
 ): FindHit[] {
-  const needle = query.text?.toLowerCase();
   const hits: FindHit[] = [];
   for (const node of view.nodes()) {
     if (node.id === ROOT_ID) continue;
@@ -138,9 +176,7 @@ export function matchQuery(
     if (query.within !== undefined && !ancestors.includes(query.within))
       continue;
     // What accepting the pending changes removes is no longer there to point at
-    const gone = (n: NfNode | undefined) =>
-      !!n && !!pack.tree.goneOnAccept?.(n);
-    if (gone(node) || ancestors.some((a) => gone(view.get(a)))) continue;
+    if (isGoneOnAccept(view, pack, node.id)) continue;
     if (
       query.feature !== undefined &&
       !pack
@@ -159,12 +195,9 @@ export function matchQuery(
     )
       continue;
     const text = pack.text(node);
-    let span: { start: number; end: number } | undefined;
-    if (needle !== undefined) {
-      const at = text === null ? -1 : text.toLowerCase().indexOf(needle);
-      if (at < 0) continue;
-      span = { start: at, end: at + needle.length };
-    }
+    const span =
+      query.text === undefined ? undefined : spanInText(pack, node, query.text);
+    if (span === null) continue;
     const own = text ?? '';
     hits.push({
       id: node.id,

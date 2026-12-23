@@ -55,11 +55,11 @@ describe('a paragraph holding a text box, written by the engine', () => {
       const { base, shape, ...read } = n[holder];
       const change =
         kind === 'move'
-          ? { kind: 'move', id: holder, shape, anchor: last, container: n[section].shape, position: 'after' }
+          ? { kind: 'move', id: holder, anchor: last, position: 'after' }
           : kind === 'copy'
-          ? { kind: 'insert_after', anchor: last, container: n[section].shape, node: { id: holder, kind: 'paragraph' } }
+          ? { kind: 'insert_after', anchor: last, node: { id: holder, kind: 'paragraph' } }
           : { kind: 'replace', id: holder, base, node: { ...read, inlines: read.inlines.filter((x: any) => x.kind !== 'shape') } };
-      const r = await dispatch('write', { intent: 'Put the cover paragraph at the end.', scope: { ids: [holder, last] }, changes: [change] });
+      const r = await dispatch('write', { intent: 'Put the cover paragraph at the end.', changes: [change] });
       expect(r).toEqual(expect.objectContaining({ ok: true, committed: true, landed: 'card' }));
 
       await lane.call('clickCard', 0, decision);

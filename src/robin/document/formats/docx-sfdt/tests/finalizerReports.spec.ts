@@ -5,8 +5,8 @@
  * A: every value derived as a consequence of a write (recomputed, carried to another occurrence,
  *    re-rendered in its type's display) is reported in the write's facts by node id with the text
  *    that node now reads.
- * A2: scope bounds what the model's changes touch; whatever a finalizer touches, in any way
- *    (changed, removed, created, moved), is the engine's declaration, derived by diff.
+ * A2: whatever a finalizer touches, in any way (changed, removed, created, moved), is the
+ *    engine's declaration, derived by diff.
  *
  * Each rule is proved here on the committed flagship, on shapes other than the staging one.
  */
@@ -14,7 +14,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Fact, WriteInput } from '../../../envelope';
 import { DocumentSession } from '../../../session';
-import { NfNode, baseOf, shapeOf, walk } from '../../../tree';
+import { NfNode, baseOf, walk } from '../../../tree';
 import { prepareWrite } from '../../../verbs';
 import { docxPack } from '../index';
 import { docxTree } from '../tree';
@@ -107,7 +107,6 @@ describe('A: the facts report every value a finalizer derived, by node, with its
     const run = firstRun(edited);
     const r = prepareWrite(s, {
       intent: 'Rename the client.',
-      scope: { ids: [run.id] },
       changes: [replaceText(run, 'Contoso Foods')]
     } as unknown as WriteInput);
     if (r.outcome !== 'verified')
@@ -146,12 +145,10 @@ describe('A: the facts report every value a finalizer derived, by node, with its
     const subtotal = controlsNamed(s.view.nf.root, 'property_premium_subtotal');
     const r = prepareWrite(s, {
       intent: 'Add another Stock line.',
-      scope: { ids: [] },
       changes: [
         {
           kind: 'insert_after',
           anchor: row.id,
-          container: shapeOf(table, docxTree),
           node: strip(row)
         }
       ]
@@ -182,7 +179,6 @@ describe('A: the facts report every value a finalizer derived, by node, with its
     const run = firstRun(limit);
     const r = prepareWrite(s, {
       intent: 'Raise the limit.',
-      scope: { ids: [run.id] },
       changes: [replaceText(run, '3000000')]
     } as unknown as WriteInput);
     if (r.outcome !== 'verified')
@@ -204,7 +200,6 @@ describe('A: the facts report every value a finalizer derived, by node, with its
       const run = firstRun(s.view.get('n144') as NfNode);
       const r = prepareWrite(s, {
         intent: 'Change the Buildings rate.',
-        scope: { ids: [run.id] },
         changes: [replaceText(run, rate)]
       } as unknown as WriteInput);
       if (r.outcome !== 'verified')
@@ -229,8 +224,8 @@ describe('A: the facts report every value a finalizer derived, by node, with its
 
 });
 
-describe("A2: what a finalizer touches is never charged to the model's scope", () => {
-  it('a field fan-out whose carried occurrences lose their extra runs commits with only the edited run declared', () => {
+describe("A2: what a finalizer touches is reported as the engine's", () => {
+  it('a field fan-out whose carried occurrences lose their extra runs reports them as the formulas finalizer', () => {
     // the other occurrences of client_name each carry an extra empty run, as the staging generator wrote
     const d = JSON.parse(flagship);
     let seen = 0;
@@ -260,7 +255,6 @@ describe("A2: what a finalizer touches is never charged to the model's scope", (
     const run = firstRun(edited);
     const r = prepareWrite(s, {
       intent: 'Rename the client.',
-      scope: { ids: [run.id] },
       changes: [replaceText(run, 'Contoso Foods')]
     } as unknown as WriteInput);
     expect(r.outcome === 'refused' ? r.refusal : null).toBeNull();
@@ -271,7 +265,7 @@ describe("A2: what a finalizer touches is never charged to the model's scope", (
     );
   });
 
-  it("a row added to a banded table commits with nothing declared: restripe's and the formulas' touches are the engine's", () => {
+  it("a row added to a banded table reports restripe's and the formulas' touches as the engine's", () => {
     const s = stateOf(flagship);
     const control = arr<NfNode>(
       arr<NfNode>(s.view.nf.root.sections)[3].blocks
@@ -294,12 +288,10 @@ describe("A2: what a finalizer touches is never charged to the model's scope", (
         : v;
     const r = prepareWrite(s, {
       intent: 'Add a line.',
-      scope: { ids: [] },
       changes: [
         {
           kind: 'insert_after',
           anchor: rows[1].id,
-          container: shapeOf(table, docxTree),
           node: strip(body)
         }
       ]
@@ -312,7 +304,7 @@ describe("A2: what a finalizer touches is never charged to the model's scope", (
     expect(r.touched).toEqual(expect.arrayContaining(restripe));
   });
 
-  it('a column added to a table that fits commits with only the new cells written: column fit narrows the others', () => {
+  it("a column added to a table that fits reports the cells column fit narrows as the engine's", () => {
     const s = stateOf(flagship);
     const table = s.view.get('n119') as NfNode;
     const rows = arr<NfNode>(table.rows);
@@ -321,11 +313,9 @@ describe("A2: what a finalizer touches is never charged to the model's scope", (
     );
     const r = prepareWrite(s, {
       intent: 'Add a column.',
-      scope: { ids: [] },
       changes: lasts.map((c, i) => ({
         kind: 'insert_after',
         anchor: c.id,
-        container: shapeOf(rows[i], docxTree),
         node: {
           kind: 'cell',
           style: c.style,
@@ -350,13 +340,11 @@ describe('a content key offered to set points at replace', () => {
     const run = firstRun(controlsNamed(s.view.nf.root, 'client_name')[0]);
     const r = prepareWrite(s, {
       intent: 'x',
-      scope: { ids: [run.id] },
       changes: [
         {
           kind: 'set',
           target: {
-            ids: [run.id],
-            shape: { [run.id]: shapeOf(run, docxTree) }
+            ids: [run.id]
           },
           props: { text: 'Contoso Foods' }
         }
@@ -370,30 +358,12 @@ describe('a content key offered to set points at replace', () => {
 });
 
 describe('adversarial review of the rulings (findings 3 to 8)', () => {
-  it('3: a node the model changed is charged to its scope even when a finalizer then rewrites it', () => {
-    const s = stateOf(withTrailingRuns());
-    const [, second] = controlsNamed(s.view.nf.root, 'client_name');
-    const empty = arr<NfNode>(second.inlines).find(
-      (i) => i.kind === 'run' && i.text === ''
-    ) as NfNode;
-    const r = prepareWrite(s, {
-      intent: 'x',
-      scope: { ids: [] },
-      changes: [replaceText(empty, 'JUNK')]
-    } as unknown as WriteInput);
-    expect(r.outcome).toBe('refused');
-    if (r.outcome !== 'refused') return;
-    expect(r.refusal.invariant).toBe('scope');
-    expect(r.refusal.destroyed).toContain(empty.id);
-  });
-
   it('4: touched holds every node a finalizer rewrote, and finalizerScope is within touched', () => {
     const s = stateOf(flagship);
     const [edited] = controlsNamed(s.view.nf.root, 'client_name');
     const run = firstRun(edited);
     const r = prepareWrite(s, {
       intent: 'x',
-      scope: { ids: [run.id] },
       changes: [replaceText(run, 'Contoso Foods')]
     } as unknown as WriteInput);
     if (r.outcome !== 'verified')
@@ -405,7 +375,6 @@ describe('adversarial review of the rulings (findings 3 to 8)', () => {
     const [limit] = controlsNamed(s.view.nf.root, 'property_limit');
     const lr = prepareWrite(s, {
       intent: 'x',
-      scope: { ids: [firstRun(limit).id] },
       changes: [replaceText(firstRun(limit), '3000000')]
     } as unknown as WriteInput);
     if (lr.outcome !== 'verified')
@@ -420,7 +389,6 @@ describe('adversarial review of the rulings (findings 3 to 8)', () => {
     const [limit] = controlsNamed(s.view.nf.root, 'property_limit');
     const r = prepareWrite(s, {
       intent: 'x',
-      scope: { ids: [firstRun(limit).id] },
       changes: [replaceText(firstRun(limit), '3000000')]
     } as unknown as WriteInput);
     if (r.outcome !== 'verified')
@@ -450,12 +418,10 @@ describe('adversarial review of the rulings (findings 3 to 8)', () => {
       }));
     const r = prepareWrite(s, {
       intent: 'x',
-      scope: { ids: [] },
       changes: [
         {
           kind: 'insert_after',
           anchor: para.id,
-          container: shapeOf(cell, docxTree),
           node: {
             kind: 'paragraph',
             ...(para.style ? { style: para.style } : {}),
@@ -494,12 +460,10 @@ describe('adversarial review of the rulings (findings 3 to 8)', () => {
         : v;
     const r = prepareWrite(s, {
       intent: 'x',
-      scope: { ids: [] },
       changes: [
         {
           kind: 'insert_after',
           anchor: row.id,
-          container: shapeOf(table, docxTree),
           node: strip(row)
         }
       ]
@@ -537,7 +501,6 @@ describe('adversarial review of the rulings (findings 3 to 8)', () => {
     const value = String(run.text);
     const r = prepareWrite(s, {
       intent: 'x',
-      scope: { ids: [run.id] },
       changes: [replaceText(run, '1')]
     } as unknown as WriteInput);
     if (r.outcome !== 'verified')
@@ -597,12 +560,10 @@ describe('adversarial review of the rulings (findings 3 to 8)', () => {
     ];
     const r = prepareWrite(s, {
       intent: 'x',
-      scope: { ids: [] },
       changes: [
         {
           kind: 'insert_after',
           anchor: row.id,
-          container: shapeOf(table, docxTree),
           node: copy
         }
       ]

@@ -24,7 +24,7 @@ const retitle = async (turnId: string) => {
   const run = (await dispatch('read', { ids: [id] })).nodes[0].inlines.find((i: any) => i.kind === 'run');
   return dispatch(
     'write',
-    { intent: 'Replace the clause.', scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: run.base, node: { id: run.id, kind: run.kind, style: run.style, text: 'This clause was replaced.' } }] },
+    { intent: 'Replace the clause.', changes: [{ kind: 'replace', id: run.id, base: run.base, node: { id: run.id, kind: run.kind, style: run.style, text: 'This clause was replaced.' } }] },
     turnId
   );
 };
@@ -64,14 +64,14 @@ describe("Robin resolving its own pending cards (Hilb post-v9 G1)", () => {
     const [first, second, third] = await Promise.all([1, 2, 3].map((i) => lane.call<string>('idAt', ['sections', 0, 'blocks', i - 1])));
     const nodes = Object.fromEntries((await dispatch('read', { ids: [first, second, third] })).nodes.map((n: any) => [n.id, n]));
     const turnId = 'b1c2d3e4f5a60718293a4b5c6d7e8f90';
-    await dispatch('write', { intent: 'Remove a premium line.', scope: { ids: [second] }, changes: [{ kind: 'delete', id: second, base: nodes[second].base }] }, turnId);
+    await dispatch('write', { intent: 'Remove a premium line.', changes: [{ kind: 'delete', id: second, base: nodes[second].base }] }, turnId);
 
     const withdrawn = await dispatch('resolve', { cards: [turnId.slice(0, 8)], accept: false });
     const base = withdrawn.fingerprints[third]?.base ?? nodes[third].base;
     const run = nodes[third].inlines[0];
     const rewrite = await dispatch(
       'write',
-      { intent: 'Rename the last premium line.', scope: { ids: [third] }, changes: [{ kind: 'replace', id: third, base, node: { id: third, kind: 'paragraph', inlines: [{ id: run.id, kind: 'run', text: 'Premium total' }] } }] },
+      { intent: 'Rename the last premium line.', changes: [{ kind: 'replace', id: third, base, node: { id: third, kind: 'paragraph', inlines: [{ id: run.id, kind: 'run', text: 'Premium total' }] } }] },
       'c1c2d3e4f5a60718293a4b5c6d7e8f90'
     );
 
@@ -88,7 +88,7 @@ describe("Robin resolving its own pending cards (Hilb post-v9 G1)", () => {
     await retitle('ffff0000aaaa1111');
     const id = await lane.call<string>('idAt', ['sections', 3, 'blocks', 2]);
     const run = (await dispatch('read', { ids: [id] })).nodes[0].inlines.find((i: any) => i.kind === 'run');
-    await dispatch('write', { intent: 'Second change.', scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: run.base, node: { id: run.id, kind: run.kind, style: run.style, text: 'Second.' } }] }, 'ffff0000aaaa2222');
+    await dispatch('write', { intent: 'Second change.', changes: [{ kind: 'replace', id: run.id, base: run.base, node: { id: run.id, kind: run.kind, style: run.style, text: 'Second.' } }] }, 'ffff0000aaaa2222');
     const ambiguous = await dispatch('resolve', { cards: ['ffff0000'], accept: true });
     expect(ambiguous).toMatchObject({ ok: false, refusal: { invariant: 'card-ambiguous', retry: 'modified_input' } });
   });

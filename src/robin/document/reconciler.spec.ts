@@ -3,7 +3,7 @@ import { prepareWrite } from './verbs';
 import { reconcile } from './reconciler';
 import { makeView } from './view';
 import { WriteInput, parseVerbInput } from './envelope';
-import { baseOf, NfNode, shapeOf } from './tree';
+import { baseOf, NfNode } from './tree';
 import { stateOf } from './tests/fixtures';
 import { ToyHost, box, para, toyNative } from './tests/toyPack';
 
@@ -12,15 +12,11 @@ const doc = toyNative(
   box([para('one'), para('two', { x: 'n' })], { name: 'alpha' })
 );
 
-function setup(
-  build: (b: (id: string) => string, sh: (id: string) => string) => unknown
-) {
+function setup(build: (b: (id: string) => string) => unknown) {
   const host = new ToyHost(doc);
   const state = stateOf(host.serialize());
   const b = (id: string) => baseOf(state.view.get(id));
-  const sh = (id: string) =>
-    shapeOf(state.view.get(id) as NfNode, state.pack.tree);
-  const parsed = parseVerbInput('write', build(b, sh));
+  const parsed = parseVerbInput('write', build(b));
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.refusal));
   const prepared = prepareWrite(state, parsed.value as WriteInput);
   if (prepared.outcome !== 'verified') throw new Error(prepared.outcome);
@@ -48,7 +44,6 @@ function setup(
 
 const retitle = (b: (id: string) => string) => ({
   intent: 'Retitle.',
-  scope: { ids: ['n1'] },
   changes: [
     {
       kind: 'replace',
@@ -58,25 +53,22 @@ const retitle = (b: (id: string) => string) => ({
     }
   ]
 });
-const addItem = (b: (id: string) => string, sh: (id: string) => string) => ({
+const addItem = () => ({
   intent: 'Add an item.',
-  scope: { ids: [] },
   changes: [
     {
       kind: 'insert_after',
       anchor: 'n4',
-      container: sh('n2'),
       node: { text: 'three', style: 'f2' }
     }
   ]
 });
-const bold = (b: (id: string) => string, sh: (id: string) => string) => ({
+const bold = () => ({
   intent: 'Bold one.',
-  scope: { ids: ['n3'] },
   changes: [
     {
       kind: 'set',
-      target: { ids: ['n3'], shape: { n3: sh('n3') } },
+      target: { ids: ['n3'] },
       props: { bold: true }
     }
   ]
@@ -164,11 +156,7 @@ describe('reconciler', () => {
   ])('rolls back when %s after a seam applied', (_name, stage) => {
     const host = new ToyHost(doc);
     const state = stateOf(host.serialize());
-    const b = (id: string) => baseOf(state.view.get(id));
-    const parsed = parseVerbInput(
-      'write',
-      addItem(b, (id) => shapeOf(state.view.get(id) as NfNode, state.pack.tree))
-    );
+    const parsed = parseVerbInput('write', addItem());
     if (!parsed.ok) throw new Error('bad input');
     const prepared = prepareWrite(state, parsed.value as WriteInput);
     if (prepared.outcome !== 'verified') throw new Error(prepared.outcome);
@@ -301,7 +289,6 @@ describe('reconciler', () => {
     const n1 = state.view.get('n1') as NfNode;
     const parsed = parseVerbInput('write', {
       intent: 'Retitle.',
-      scope: { ids: ['n1'] },
       changes: [
         {
           kind: 'replace',
@@ -349,13 +336,7 @@ describe('reconciler', () => {
   it('a document replacement whose changes the editor cannot reject one by one still commits: the card reverts it from the snapshot', () => {
     const host = new ToyHost(doc);
     const s = stateOf(doc);
-    const parsed = parseVerbInput(
-      'write',
-      addItem(
-        (id) => baseOf(s.view.get(id)),
-        (id) => shapeOf(s.view.get(id) as NfNode, s.pack.tree)
-      )
-    );
+    const parsed = parseVerbInput('write', addItem());
     if (!parsed.ok) throw new Error('bad input');
     const prepared = prepareWrite(s, parsed.value as WriteInput);
     if (prepared.outcome !== 'verified') throw new Error(prepared.outcome);

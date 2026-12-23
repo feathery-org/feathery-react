@@ -4,7 +4,6 @@
  */
 import { descriptorSchema } from './envelope';
 import {
-  journalFor,
   onRobinHostChange,
   robinHostMounted,
   setRobinHost,
@@ -51,7 +50,7 @@ describe('mounted documents and the form accessor', () => {
       expect.objectContaining({
         editorId: 'ed-a',
         format: TOY_FORMAT,
-        protocolVersion: 2,
+        protocolVersion: 3,
         readOnly: false,
         target: { type: 'envelope', id: 'env-ed-a' }
       })
@@ -116,7 +115,6 @@ describe('mounted documents and the form accessor', () => {
         ok: true,
         editorId: 'ed-z',
         target: z.target,
-        outlineHash: expect.any(String),
         lines: expect.any(String)
       })
     });
@@ -159,7 +157,6 @@ describe('mounted documents and the form accessor', () => {
     const write = accessor.write(
       payload(s, {
         intent: 'Rename.',
-        scope: { ids: ['n1'] },
         changes: [
           {
             kind: 'replace',
@@ -193,7 +190,6 @@ describe('mounted documents and the form accessor', () => {
       'write',
       payload(s, {
         intent: 'Nothing.',
-        scope: { ids: [] },
         changes: []
       })
     );
@@ -267,65 +263,8 @@ describe('a session created on first use (review: no session where Robin never r
   });
 });
 
-describe('the form session journal (protocol 2, contract 10.3)', () => {
-  it('a resent write finds its record after the editor remounted, and a new editor shares the journal', () => {
-    const journal = journalFor('form-journal');
-    const make = (editorId: string) =>
-      new DocumentSession({
-        pack: makeToyPack(),
-        host: new ToyHost(doc),
-        target: { type: 'envelope', id: 'env-j' },
-        editorId,
-        journal
-      });
-    const first = make('ed-before');
-    const off = mountDocument('form-journal', 'c1', first);
-    const accessor = liveDocumentAccessor('form-journal');
-    const read = accessor.read(payload(first, { ids: ['n1'] }, 'turn-j'));
-    if (read.status !== 'ok') throw new Error('read failed');
-    const n1 = (
-      read.result as unknown as {
-        nodes: Array<{ base: string; style?: string }>;
-      }
-    ).nodes[0];
-    const request = payload(
-      first,
-      {
-        intent: 'Rename.',
-        scope: { ids: ['n1'] },
-        changes: [
-          {
-            kind: 'replace',
-            id: 'n1',
-            base: n1.base,
-            node: { text: 'Motor fleet', style: n1.style }
-          }
-        ]
-      },
-      'turn-j'
-    );
-    const committed = accessor.write(request);
-    expect(committed).toEqual(
-      expect.objectContaining({
-        status: 'ok',
-        result: expect.objectContaining({ committed: true, cardId: 'turn-j' })
-      })
-    );
-    off();
-    // the editor remounts: a new editor id over the same document
-    const second = make('ed-after');
-    const offAgain = mountDocument('form-journal', 'c1', second);
-    expect(accessor.write(request)).toEqual(committed);
-    // the resend executed nothing on the new editor
-    expect(second.host.serialize()).toBe(doc);
-    offAgain();
-    // and with no editor mounted at all, the record still answers
-    expect(accessor.write(request)).toEqual(committed);
-  });
-});
-
 describe('a malformed payload is a handler exception before anything else (review 8)', () => {
-  it('with no editor mounted, with an editor mounted, and for a write the journal could answer', () => {
+  it('with no editor mounted and with an editor mounted', () => {
     const malformed = [
       'not a payload',
       {
@@ -365,16 +304,14 @@ describe('a malformed payload is a handler exception before anything else (revie
   });
 });
 
-describe('the journal keys a write by turn, editor and target (review)', () => {
-  it('two editors in one turn each commit the same write; neither replays the other', () => {
-    const journal = journalFor('form-two-editors');
+describe('two editors in one turn (review)', () => {
+  it('each editor commits the same write', () => {
     const make = (editorId: string, envelope: string) =>
       new DocumentSession({
         pack: makeToyPack(),
         host: new ToyHost(doc),
         target: { type: 'envelope', id: envelope },
-        editorId,
-        journal
+        editorId
       });
     const a = make('ed-two-a', 'env-a');
     const b = make('ed-two-b', 'env-b');
@@ -396,7 +333,6 @@ describe('the journal keys a write by turn, editor and target (review)', () => {
           s,
           {
             intent: 'Rename.',
-            scope: { ids: ['n1'] },
             changes: [
               {
                 kind: 'replace',
@@ -431,7 +367,6 @@ describe('the journal keys a write by turn, editor and target (review)', () => {
         })
       })
     );
-    // each editor's document changed: the second write executed, it was not a replay
     expect(a.host.serialize()).not.toBe(doc);
     expect(b.host.serialize()).not.toBe(doc);
     offs.forEach((off) => off());

@@ -1866,7 +1866,7 @@ describe("DocumentEditorContainer: Robin's document session", () => {
     await waitFor(() =>
       expect(liveDocumentAccessor('form-robin').descriptor()).toEqual(
         expect.objectContaining({
-          protocolVersion: 2,
+          protocolVersion: 3,
           format: 'docx-sfdt',
           readOnly: false,
           target: { type: 'envelope', id: 'envelope-document-container-a' }
@@ -1908,7 +1908,6 @@ describe("DocumentEditorContainer: Robin's document session", () => {
     expect(out.status).toBe('ok');
     if (out.status === 'ok') {
       expect(out.result.ok).toBe(true);
-      expect(out.result.outlineHash).toBe(d.outlineHash);
     }
     view.unmount();
   });
