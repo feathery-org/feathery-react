@@ -1176,11 +1176,19 @@ describe('IntegrationClient', () => {
         email_blurb: 'Two signatures needed.',
         notification: { reminders: { enabled: true, delay: 2, frequency: 3 } },
         sms_authentication: false,
+        use_disclosure: true,
+        brand_id: 'brand-guid',
+        enforce_signer_visibility: true,
+        wet_sign: true,
         source_element_id: 'button-1',
         custom_fields: { account_submission_id: 'account-123' }
       });
       let body = JSON.parse(global.fetch.mock.calls[0][1].body);
       expect(body.sms_authentication).toBe(false);
+      expect(body.use_disclosure).toBe(true);
+      expect(body.brand_id).toBe('brand-guid');
+      expect(body.enforce_signer_visibility).toBe(true);
+      expect(body.wet_sign).toBe(true);
       expect(body.source_element_id).toBe('button-1');
       expect(body.email_subject).toBe('Please sign this');
       expect(body.email_blurb).toBe('Two signatures needed.');
@@ -1203,6 +1211,9 @@ describe('IntegrationClient', () => {
       expect(body.email_blurb).toBeUndefined();
       expect(body.notification).toBeUndefined();
       expect(body.sms_authentication).toBeUndefined();
+      expect(body.use_disclosure).toBeUndefined();
+      expect(body.brand_id).toBeUndefined();
+      expect(body.enforce_signer_visibility).toBeUndefined();
       expect(body.source_element_id).toBeUndefined();
       expect(body.custom_fields).toBeUndefined();
     });
@@ -1394,6 +1405,26 @@ describe('IntegrationClient', () => {
         'doc1',
         { kind: 'quik' }
       ]);
+    });
+
+    it('forwards merge_docs and merged_file_name on the library path', async () => {
+      const integrationClient = new IntegrationClient('test_form_key');
+      global.fetch.mockResolvedValue({
+        ok: true,
+        json: jest.fn().mockResolvedValue({ files: ['merged.pdf'] })
+      });
+
+      await integrationClient.generateEnvelopes({
+        documents: ['doc1', 'doc2'],
+        run_async: false,
+        envelope_action: 'download',
+        merge_docs: true,
+        merged_file_name: 'packet'
+      });
+
+      const body = JSON.parse(global.fetch.mock.calls[0][1].body);
+      expect(body.merge_docs).toBe(true);
+      expect(body.merged_file_name).toBe('packet');
     });
 
     it('routes a non-docusign sign_method through the library path, not the direct call (regression)', async () => {
@@ -1998,6 +2029,10 @@ describe('IntegrationClient', () => {
           email_blurb: 'Last step.',
           notification: { expirations: { enabled: true, after: 30, warn: 5 } },
           sms_authentication: true,
+          use_disclosure: true,
+          brand_id: 'brand-guid',
+          enforce_signer_visibility: true,
+          wet_sign: true,
           source_element_id: 'button-1',
           custom_fields: { account_submission_id: 'account-123' }
         },
@@ -2006,6 +2041,10 @@ describe('IntegrationClient', () => {
 
       const body = JSON.parse(global.fetch.mock.calls[0][1].body);
       expect(body.sms_authentication).toBe(true);
+      expect(body.use_disclosure).toBe(true);
+      expect(body.brand_id).toBe('brand-guid');
+      expect(body.enforce_signer_visibility).toBe(true);
+      expect(body.wet_sign).toBe(true);
       expect(body.source_element_id).toBe('button-1');
       expect(body.email_subject).toBe('Signed, sealed');
       expect(body.email_blurb).toBe('Last step.');

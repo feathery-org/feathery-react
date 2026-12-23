@@ -43,7 +43,7 @@ export type GetConfig = ({
 type DocusignPhoneNumber = string | { countryCode: string; number: string };
 // Identity verification DocuSign requires before the signer opens the
 // envelope. Each method must be enabled on the DocuSign account.
-type DocusignSignerAuthentication = {
+export type DocusignSignerAuthentication = {
   method:
     | 'access_code'
     | 'sms'

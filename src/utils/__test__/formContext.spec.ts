@@ -171,7 +171,7 @@ describe('feathery.generateDocuments logic-rule method routing', () => {
         documentIds: ['tpl-1'],
         ccRecipients: ['operations@example.com']
       })
-    ).rejects.toThrow('ccRecipients require');
+    ).rejects.toThrow('ccRecipients require a signing call');
     expect(client.flushCustomFields).not.toHaveBeenCalled();
     expect(flow).not.toHaveBeenCalled();
   });
@@ -341,6 +341,86 @@ describe('feathery.generateDocuments logic-rule method routing', () => {
         smsAuthentication: true
       })
     ).rejects.toThrow('smsAuthentication requires');
+  });
+
+  it('maps the DocuSign envelope options and rejects them without DocuSign', async () => {
+    await getFormContext(uuid).generateDocuments({
+      documentIds: ['tpl-1'],
+      signMethod: 'docusign',
+      // false is a real override, so it must not be dropped as unset
+      useDisclosure: false,
+      brandId: 'brand-guid',
+      enforceSignerVisibility: true,
+      wetSign: true
+    });
+    expect(flow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        use_disclosure: false,
+        brand_id: 'brand-guid',
+        enforce_signer_visibility: true,
+        wet_sign: true
+      })
+    );
+    await expect(
+      getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        brandId: 'brand-guid'
+      })
+    ).rejects.toThrow('require signMethod');
+  });
+
+  it('adds filled documents to an existing DocuSign envelope', async () => {
+    await getFormContext(uuid).generateDocuments({
+      documentIds: ['tpl-1'],
+      existingEnvelopeId: 'ds-env'
+    });
+    expect(flow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        envelope_action: 'fill',
+        docusign_envelope_id: 'ds-env'
+      })
+    );
+    await expect(
+      getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        existingEnvelopeId: 'ds-env',
+        signers: [{ documentId: 'tpl-1', email: 'client@example.com' }]
+      })
+    ).rejects.toThrow('existingEnvelopeId only adds');
+  });
+
+  it('maps a signer routing order and authentication and rejects them without DocuSign', async () => {
+    const signers = [
+      {
+        documentId: 'tpl-1',
+        email: 'client@example.com',
+        routingOrder: 2,
+        authentication: {
+          method: 'access_code' as const,
+          accessCode: '4321',
+          addAccessCodeToEmail: true
+        }
+      }
+    ];
+    await getFormContext(uuid).generateDocuments({
+      documentIds: ['tpl-1'],
+      signMethod: 'docusign',
+      signers
+    });
+    expect(flow.mock.calls.at(-1)[0].envelope_signers[0]).toMatchObject({
+      routing_order: 2,
+      authentication: {
+        method: 'access_code',
+        access_code: '4321',
+        add_access_code_to_email: true
+      }
+    });
+    await expect(
+      getFormContext(uuid).generateDocuments({
+        documentIds: ['tpl-1'],
+        signers
+      })
+    ).rejects.toThrow('authentication requires');
   });
 
   it('rejects invalid signer exclusions before saving fields and ignores empty lists', async () => {
