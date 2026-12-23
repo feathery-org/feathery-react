@@ -26,6 +26,8 @@
  *       the residue, which the proof compares without geometry)
  *   N9  a paragraph property written explicitly as the value it inherits is the same as absent
  *   N14 a run property written explicitly as the value it inherits is the same as absent
+ *   N19 a list nothing in the document uses is absent, the editor exports only lists in use
+ *   N20 an image layout flag that is false is the same as absent
  *
  * and, only where an undo is compared with the document it should restore:
  *
@@ -36,6 +38,7 @@ import type { FormatEntry, NfNode, NormalForm } from '../../tree';
 import { canonicalJson, hash64 } from '../../tree';
 import {
   FEATURE_KEYS,
+  FORMAT_REF_KEYS,
   HEADER_FOOTER,
   KIND,
   NATIVE_SETTERS
@@ -827,6 +830,58 @@ export const N18: Normalization = {
   }
 };
 
+/** N19: a list nothing in the document uses is no list, as the editor exports only the lists in use */
+export const N19: Normalization = {
+  name: 'N19',
+  apply: (nf) => {
+    const used = new Set<unknown>();
+    const rec = (value: unknown, key: string) => {
+      if (Array.isArray(value)) value.forEach((v) => rec(v, key));
+      else if (typeof value === 'string' && FORMAT_REF_KEYS.includes(key)) {
+        const entry = nf.formats[value];
+        const list =
+          key === 'listFormat' || key === 'listStyle'
+            ? entry
+            : entry?.listFormat;
+        if (isObject(list) && list.listId !== undefined) used.add(list.listId);
+      } else if (isObject(value))
+        for (const [k, v] of Object.entries(value)) rec(v, k);
+    };
+    for (const [k, v] of Object.entries(nf.root))
+      if (k !== 'lists' && k !== 'abstractLists') rec(v, k);
+    const lists = arr<Obj>(nf.root.lists).filter((l) => used.has(l.listId));
+    const abstractIds = new Set(lists.map((l) => l.abstractListId));
+    const abstractLists = arr<Obj>(nf.root.abstractLists).filter((a) =>
+      abstractIds.has(a.abstractListId)
+    );
+    if (
+      lists.length === arr(nf.root.lists).length &&
+      abstractLists.length === arr(nf.root.abstractLists).length
+    )
+      return nf;
+    return { ...nf, root: { ...nf.root, lists, abstractLists } };
+  }
+};
+
+const IMAGE_LAYOUT_FLAGS = [
+  'visible',
+  'allowOverlap',
+  'belowText',
+  'layoutInCell'
+];
+
+/** N20: an image layout flag that is false is the same as absent, as the editor reads an absent one */
+export const N20: Normalization = {
+  name: 'N20',
+  apply: (nf) =>
+    eachNode(nf, (n) => {
+      if (n.kind !== KIND.image) return false;
+      const unset = IMAGE_LAYOUT_FLAGS.filter((k) => n[k] === false);
+      for (const k of unset) delete n[k];
+      return unset.length > 0;
+    })
+};
+
 const ROW_UNDO_DEFAULTS = [
   'gridBefore',
   'gridAfter',
@@ -959,7 +1014,9 @@ export const NORMALIZATIONS: readonly Normalization[] = [
   N15,
   N16,
   N17,
-  N18
+  N18,
+  N19,
+  N20
 ];
 export const UNDO_NORMALIZATIONS: readonly Normalization[] = [N7];
 

@@ -106,7 +106,7 @@ const VISUALLY_HIDDEN = {
 } as const;
 
 // A nameless recipient goes by their email, so it isn't repeated beside it.
-const signerIdentity = (signers: SigningRecipient[], signer: number) => {
+export const signerIdentity = (signers: SigningRecipient[], signer: number) => {
   const { name, email } = signers[signer] ?? {};
   const primary = name || email || `Signer ${signer + 1}`;
   const secondary = name && email ? email : null;
