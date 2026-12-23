@@ -1987,6 +1987,52 @@ describe('IntegrationClient', () => {
       poll.mockRestore();
     });
 
+    it.each([
+      ['a caller id', ['tpl-1'], true],
+      [
+        'a caller id over inline values',
+        [{ kind: 'template', document_id: 'tpl-1', values: [{ name: 'A' }] }],
+        true
+      ],
+      [
+        'the derived id for inline values',
+        [{ kind: 'template', document_id: 'tpl-1', values: [{ name: 'A' }] }],
+        false
+      ],
+      [
+        'no id without either',
+        [{ kind: 'template', document_id: 'tpl-1' }],
+        false
+      ]
+    ])('sends and polls with %s', async (_name, documents, hasCallerId) => {
+      const client = new IntegrationClient('test_form_key');
+      const callerId = '6f1c3a52-9b7e-4d2a-8c11-0e5f4b3a2d19';
+      global.fetch.mockResolvedValue({ ok: true, json: async () => ({}) });
+      const poll = jest
+        .spyOn(client, 'pollUntilComplete')
+        .mockImplementation(async (pollUrl) => {
+          const id = new URL(pollUrl).searchParams.get('generation_id');
+          return { files: ['out.pdf'], ...(id ? { generation_id: id } : {}) };
+        });
+
+      const result = await client.generateEnvelopes({
+        documents,
+        envelope_action: 'fill',
+        ...(hasCallerId ? { generation_id: callerId } : {})
+      });
+
+      expect(result.files).toEqual(['out.pdf']);
+      const sentId = requestBody().generation_id;
+      const polledId = new URL(poll.mock.calls[0][0]).searchParams.get(
+        'generation_id'
+      );
+      expect(polledId ?? undefined).toBe(sentId);
+      if (hasCallerId) expect(sentId).toBe(callerId);
+      else if (documents[0].values) expect(sentId).toMatch(/^[0-9a-f-]{36}$/);
+      else expect(sentId).toBeUndefined();
+      poll.mockRestore();
+    });
+
     it('omits exclusions on Download and refuses review or direct send against an old backend', async () => {
       const client = new IntegrationClient('test_form_key');
       const signerExclusions = [

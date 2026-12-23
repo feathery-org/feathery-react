@@ -804,7 +804,6 @@ export const getFormContext = (formUuid: string) => {
         !!toolbarActions?.length ||
         !!repeatable ||
         !!mergeGroups?.length ||
-        !!generationId ||
         documentIds.some((doc) => typeof doc !== 'string');
       // Captured before awaits below, like the document sources.
       mergeGroups = mergeGroups?.map((group) =>
@@ -860,12 +859,21 @@ export const getFormContext = (formUuid: string) => {
       }
       // A packet call with no signing inputs means fill, not the flow's
       // default sign; undefined below becomes 'sign' in generateEnvelopes.
+      // generationId alone moves a call off the simple client path, which only
+      // ever fills, so that call has to stay a fill (or download) here.
       const resolvedEnvelopeAction =
         envelopeAction ??
-        (!signMethod && !signers?.length && !toolbarActions?.length && !redirect
+        (generationId && !usesRichOptions
           ? download
             ? 'download'
-            : mergeGroups?.length || generationId
+            : 'fill'
+          : !signMethod &&
+            !signers?.length &&
+            !toolbarActions?.length &&
+            !redirect
+          ? download
+            ? 'download'
+            : mergeGroups?.length
             ? 'fill'
             : undefined
           : undefined);
@@ -930,7 +938,7 @@ export const getFormContext = (formUuid: string) => {
       // Documents action uses, so route through the <Form />-registered flow
       // when any are requested. Otherwise keep the simple, backward-compatible
       // client path (template fill / merge / download).
-      if (formState.generateEnvelopeFlow && usesRichOptions) {
+      if (formState.generateEnvelopeFlow && (usesRichOptions || generationId)) {
         return flushFields().then(() =>
           formState.generateEnvelopeFlow!({
             type: 'open_fuser_envelopes',
