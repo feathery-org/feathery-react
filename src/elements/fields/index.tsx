@@ -1,4 +1,4 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo, useId, useMemo } from 'react';
 import { isFit } from '../../utils/hydration';
 import { isNum } from '../../utils/primitives';
 import {
@@ -20,6 +20,13 @@ import {
   getLabelGapDefault
 } from '../utils/labelStyleResolver';
 import EditableFieldLabel from '../components/EditableFieldLabel';
+import {
+  applyFieldDecorationStyles,
+  FieldHelperText,
+  OptionalLabel,
+  resolveHelperText,
+  showsOptionalLabel
+} from '../components/FieldDecorations';
 
 type VisiblePositions = Record<string, boolean[]>;
 
@@ -254,6 +261,8 @@ export function applyFieldStyles(field: any, styles: any) {
     'tooltipIcon',
     'fieldLabel'
   );
+  // Helper text, "Optional" label hint and leading input icon
+  applyFieldDecorationStyles(styles);
 
   // For these fields, selector font colors
   // apply to the checkmark / radio fill
@@ -736,8 +745,32 @@ Object.entries(Fields).map(([key, Field]: any) => {
         () => applyFieldStyles(element, responsiveStyles),
         [element]
       );
+      // The asterisk and the "Optional" hint both follow the field's own
+      // setting. props.required is also off on a repeat trigger's trailing
+      // row, which would otherwise read "Name * Optional".
+      const fieldRequired = !!servar?.required;
       const markRequired =
-        servar?.required && element.styles?.mark_required_asterisk;
+        fieldRequired && element.styles?.mark_required_asterisk;
+      const showOptional = showsOptionalLabel(element, fieldRequired);
+      const hasHelperText = !!element.properties?.helper_text;
+      // Unique per rendered field, so repeated rows don't share an id
+      const helperTextId = useId();
+      const helperText = hasHelperText
+        ? resolveHelperText(element, props.editMode)
+        : '';
+      // Screen readers announce the helper text with the field, as they do its
+      // inline error
+      const errorAttributes = helperText
+        ? {
+            ...props.errorAttributes,
+            'aria-describedby': [
+              props.errorAttributes?.['aria-describedby'],
+              helperTextId
+            ]
+              .filter(Boolean)
+              .join(' ')
+          }
+        : props.errorAttributes;
       // Label editing is only enabled in the form builder canvas
       const labelEditable =
         props.editMode === 'editable' && !!labelCallbacks?.setLabel;
@@ -750,6 +783,15 @@ Object.entries(Fields).map(([key, Field]: any) => {
             display: 'inline-block',
             whiteSpace: 'pre-wrap',
             overflowWrap: 'anywhere',
+            // The "Optional" hint sits at the end of the label row
+            ...(showOptional
+              ? {
+                  display: 'flex',
+                  alignItems: 'baseline',
+                  width: '100%',
+                  ...styles.getTarget('optionalLabelRow', true)
+                }
+              : {}),
             ...styles.getTarget('fieldLabel')
           }}
         >
@@ -771,15 +813,43 @@ Object.entries(Fields).map(([key, Field]: any) => {
               *
             </span>
           )}
+          {showOptional && (
+            <OptionalLabel element={element} responsiveStyles={styles} />
+          )}
         </label>
       ) : null;
-      return (
+      const field = (
         <Field
           element={element}
           fieldLabel={fieldLabel}
           responsiveStyles={styles}
           {...props}
+          errorAttributes={errorAttributes}
+          // Single checkboxes show helper text under their inline label
+          {...(servar?.type === 'checkbox' ? { helperText, helperTextId } : {})}
         />
+      );
+      if (!hasHelperText || servar?.type === 'checkbox') return field;
+      return (
+        <div
+          css={{
+            display: 'flex',
+            flexDirection: 'column',
+            width: '100%',
+            // Stands in for the field's own full height in the cell
+            height: '100%',
+            // The field's box sits just before the helper text. Not its first
+            // child: a signature field's modal renders ahead of its box.
+            '& > :nth-last-child(2)': styles.getTarget('decoratedField')
+          }}
+        >
+          {field}
+          <FieldHelperText
+            text={helperText}
+            id={helperTextId}
+            responsiveStyles={styles}
+          />
+        </div>
       );
     }
   );
