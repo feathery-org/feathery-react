@@ -66,6 +66,24 @@ describe('init with an access link', () => {
     expect(initState.linkToken).toBe('tok');
   });
 
+  // Dev instances share localhost, so each keeps its own tracking cookie
+  it('scopes the tracking cookie and signer links to a local instance', async () => {
+    const { init, initState } = loadInit();
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { getSignUrl } = require('../document');
+
+    await init('scopedKey', {
+      _localCookieScope: 'k31',
+      _localDocumentsUrl: 'http://localhost:3107/'
+    });
+
+    expect(featheryDoc().cookie).toContain(
+      `feathery-user-id-scopedKey-k31=${initState.userId}`
+    );
+    expect(featheryDoc().cookie).not.toContain('feathery-user-id-scopedKey=');
+    expect(getSignUrl('signer-1')).toBe('http://localhost:3107/to/signer-1');
+  });
+
   it('still tracks a user id by cookie when no link is present', async () => {
     const { init, initState } = loadInit();
 

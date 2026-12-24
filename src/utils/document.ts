@@ -39,7 +39,9 @@ export function getSignUrl(token: string, redirect?: boolean | string) {
     }
   }
 
-  return `https://${regionPart}document.feathery.io/to/${token}${query}`;
+  const origin =
+    initState._localDocumentsUrl || `https://${regionPart}document.feathery.io`;
+  return `${origin}/to/${token}${query}`;
 }
 
 // The file upload fields a Generate Documents action includes, with the step
