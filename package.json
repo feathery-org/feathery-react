@@ -45,7 +45,7 @@
     "test:watch": "jest --watchAll",
     "jest-preview": "jest-preview",
     "lint": "eslint ./src",
-    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "typecheck": "node node_modules/native-typescript/bin/tsc --checkers 1 -p tsconfig.typecheck.json",
     "release": "standard-version",
     "prepare": "husky"
   },
@@ -97,6 +97,7 @@
     "jest": "^26.6.3",
     "jest-canvas-mock": "2.5.2",
     "jest-preview": "^0.3.1",
+    "native-typescript": "npm:typescript@7.1.2",
     "npm-run-all": "^4.1.5",
     "prettier": "^2.0.4",
     "puppeteer-core": "^23.11.1",
