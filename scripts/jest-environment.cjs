@@ -6,6 +6,9 @@ const sourceMapSupport = require(require.resolve('source-map-support', {
   paths: [require.resolve('jest-runner')]
 }));
 
+// Node's default of 10 frames cuts React warnings off before the test that raised them
+Error.stackTraceLimit = 50;
+
 // Collect when garbage equals the live heap; V8 otherwise lets it reach three times that
 v8.setFlagsFromString('--heap-growing-percent=100');
 v8.setFlagsFromString('--expose-gc');

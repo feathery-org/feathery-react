@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const fs = require('fs');
+const inspector = require('inspector');
 const path = require('path');
 
 const root = path.resolve(__dirname, '..');
@@ -9,6 +10,8 @@ const toolchain = [__filename, 'babel.config.js', 'yarn.lock']
   .concat(process.version, process.env.NODE_ENV, process.env.BABEL_ENV)
   .join('\0');
 const toolchainHash = crypto.createHash('md5').update(toolchain).digest('hex');
+// Debuggers read breakpoints from the inline copy
+const debugging = Boolean(inspector.url());
 const INLINE_MAP = /\n\/\/# sourceMappingURL=data:[^\n]*\s*$/;
 
 let babel;
@@ -36,6 +39,7 @@ module.exports = {
           path.relative(rootDir, file),
           config,
           instrument,
+          debugging,
           esm.supportsDynamicImport,
           esm.supportsStaticESM
         ])
@@ -43,7 +47,7 @@ module.exports = {
       .digest('hex'),
   process(...args) {
     const result = babelTransformer().process(...args);
-    if (typeof result === 'string' || !result.map) return result;
+    if (debugging || typeof result === 'string' || !result.map) return result;
     // Jest writes the map to its own file, so an inline copy only fills memory
     return { ...result, code: result.code.replace(INLINE_MAP, '\n') };
   }

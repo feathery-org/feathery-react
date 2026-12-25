@@ -202,8 +202,7 @@
       "Number",
       "Math",
       "RegExp",
-      "Symbol",
-      "Error"
+      "Symbol"
     ],
     "testEnvironment": "<rootDir>/scripts/jest-environment.cjs",
     "transform": {
