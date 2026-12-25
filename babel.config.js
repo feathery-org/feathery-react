@@ -21,7 +21,11 @@ module.exports = {
   env: {
     test: {
       // Tests run on Node, so skip the ES5 helpers the untargeted preset adds to every loop
-      presets: [['@babel/preset-env', { targets: { node: 'current' } }]],
+      presets: [
+        ['@babel/preset-env', { targets: { node: 'current' } }],
+        // A copy of the whole source file would be embedded in every css call
+        ['@emotion/babel-preset-css-prop', { sourceMap: false }]
+      ],
       plugins: ['babel-plugin-transform-import-meta']
     }
   }

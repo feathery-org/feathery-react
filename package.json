@@ -190,6 +190,9 @@
       "^@tanstack/(react-table|table-core)$": "<rootDir>/node_modules/@tanstack/$1/dist/index.js",
       "^@tanstack/(react-table|table-core)/(.+)$": "<rootDir>/node_modules/@tanstack/$1/dist/$2.js"
     },
+    "transform": {
+      "\\.[jt]sx?$": "<rootDir>/scripts/jest-transform.cjs"
+    },
     "transformIgnorePatterns": [
       "/node_modules/(?!@tanstack/(react-table|table-core)/)"
     ]
