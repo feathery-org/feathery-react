@@ -44,7 +44,7 @@
     "test:debug": "npm-run-all -p test:watch jest-preview",
     "test:watch": "jest --watchAll",
     "jest-preview": "jest-preview",
-    "lint": "eslint ./src",
+    "lint": "node --heap-growing-percent=50 --max-semi-space-size=4 node_modules/eslint/bin/eslint.js ./src",
     "typecheck": "node node_modules/native-typescript/bin/tsc --checkers 1 -p tsconfig.typecheck.json",
     "release": "standard-version",
     "prepare": "husky"
