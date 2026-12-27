@@ -26,6 +26,9 @@ jobs:
       - name: Lint
         run: yarn lint
 
+      - name: Type Check
+        run: yarn typecheck
+
   test:
     runs-on: ubuntu-latest
     steps:

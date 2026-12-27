@@ -1,9 +1,18 @@
 {
   // `yarn typecheck`: a semantic check over src that actually runs.
+  // It uses the native compiler; the build keeps the `typescript` package.
   "extends": "./tsconfig.json",
   // Typecheck non-spec test helpers even though the product build excludes them.
   "exclude": ["node_modules", "src/**/*.spec.ts", "src/**/*.spec.js"],
   "compilerOptions": {
-    "noEmit": true
+    "noEmit": true,
+    // The native compiler dropped es5, node10 resolution and downlevelIteration.
+    // These are the closest settings it still accepts.
+    "target": "es2015",
+    "moduleResolution": "bundler",
+    "resolvePackageJsonExports": false,
+    "resolvePackageJsonImports": false,
+    "downlevelIteration": null,
+    "types": ["*"]
   }
 }

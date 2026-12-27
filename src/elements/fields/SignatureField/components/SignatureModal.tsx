@@ -35,6 +35,8 @@ function SignatureModal(props: SignatureModalProps) {
     isInitials = false,
     onSignAll,
     translation: t
+  }: Omit<SignatureModalProps, 'onEnd'> & {
+    onEnd: (file: File) => void;
   } = props;
 
   const typeOnly = signMethods === 'type';
