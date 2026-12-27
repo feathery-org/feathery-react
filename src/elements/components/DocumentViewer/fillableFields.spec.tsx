@@ -489,8 +489,11 @@ describe('with editor_close_on_action false', () => {
     await press('Send for signature');
     expect(button('Send for signature')).toBeEnabled();
     expect(button('Create Draft')).toBeDisabled();
-    Array.from(featheryDoc().querySelectorAll('.annotationLayer')).forEach(
-      (layer) => expect(layer).not.toHaveAttribute('inert')
+    // The widgets unlock in an effect, just after the buttons re-enable.
+    await waitFor(() =>
+      Array.from(featheryDoc().querySelectorAll('.annotationLayer')).forEach(
+        (layer) => expect(layer).not.toHaveAttribute('inert')
+      )
     );
     edit();
     expect(button('Create Draft')).toBeEnabled();
