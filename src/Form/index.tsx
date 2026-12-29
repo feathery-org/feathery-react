@@ -54,7 +54,7 @@ import {
   getDefaultFieldValue,
   getDefaultFormFieldValue,
   normalizeRepeatArrayValue,
-  stripEmptyRepeatEntries,
+  shapeStepSubmissionFields,
   unsavedStepAnswers,
   getFieldValue,
   saveInitialValuesAndUrlParams,
@@ -1499,9 +1499,9 @@ function Form({
                 ...(step &&
                   unsavedStepAnswers(
                     step,
-                    formSettings.saveHideIfFields
-                      ? null
-                      : getVisiblePositions(step, _internalId)
+                    getVisiblePositions(step, _internalId),
+                    formSettings.saveHideIfFields,
+                    servarByKey
                   ))
               });
             } else {
@@ -2707,17 +2707,18 @@ function Form({
       );
     }
 
-    const featheryFields = Object.entries(formattedFields).map(([key, val]) => {
-      const servar = servarByKey.get(key);
-      let newVal = val.value as any;
-      newVal = Array.isArray(newVal)
-        ? stripEmptyRepeatEntries(newVal, servar)
-        : newVal;
-      const field: Record<string, any> = { key, [val.type]: newVal };
+    const featheryFields = shapeStepSubmissionFields(
+      activeStep,
+      null,
+      false,
+      servarByKey,
+      formattedFields
+    ).map(({ key, type, value, servar }) => {
+      const field: Record<string, any> = { key, [type]: value };
       // Only the file submit path reads this. Setting it on every field would
       // change the shape of the JSON submit body, which carries these objects
       // verbatim.
-      if (FILE_FIELD_TYPES.includes(val.type))
+      if (FILE_FIELD_TYPES.includes(type))
         field.repeated = Boolean(servar?.repeated);
       return field;
     });

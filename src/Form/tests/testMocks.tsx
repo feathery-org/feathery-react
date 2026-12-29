@@ -188,6 +188,22 @@ jest.mock('../../utils/fieldHelperFunctions', () => ({
   isValidFieldIdentifier: () => true,
   normalizeRepeatArrayValue: (value: any) => value,
   saveInitialValuesAndUrlParams: () => {},
+  shapeStepSubmissionFields: (
+    _step: any,
+    _visiblePositions: any,
+    _saveHideIfFields?: boolean,
+    servarByKey?: Map<string, any>,
+    formattedFields?: Record<string, any>
+  ) => {
+    const { _spies } = jest.requireMock('../../utils/fieldHelperFunctions');
+    const source = formattedFields ?? _spies.formattedFields;
+    return Object.entries(source).map(([key, val]: any) => ({
+      key,
+      type: val.type,
+      value: val.value,
+      servar: servarByKey?.get(key)
+    }));
+  },
   stripEmptyRepeatEntries: (value: any) => value,
   unsavedStepAnswers: jest.fn(() => ({})),
   updateStepFieldOptions: () => {},
@@ -411,6 +427,7 @@ jest.mock('../../utils/featheryClient', () => {
   const submitFilesSpy = jest.fn().mockResolvedValue(undefined);
   const autosaveFilesSpy = jest.fn().mockResolvedValue(undefined);
   const discardPendingCustomFieldSpy = jest.fn();
+  const unsavedCustomFieldsSpy = jest.fn(() => ({}));
   const runServerSideLogicRuleSpy = jest.fn().mockResolvedValue({});
   const forgetUploadedFileSpy = jest.fn();
   // Lets a test answer the session fetch with something other than a loadable
@@ -481,7 +498,7 @@ jest.mock('../../utils/featheryClient', () => {
     autosaveFiles = autosaveFilesSpy;
     discardPendingCustomField = discardPendingCustomFieldSpy;
     forgetUploadedFile = forgetUploadedFileSpy;
-    unsavedCustomFields = () => ({ set_by_rule: 'queued', name: 'older' });
+    unsavedCustomFields = unsavedCustomFieldsSpy;
     runServerSideLogicRule = runServerSideLogicRuleSpy;
     autosaveEnabled = false;
     registerEvent = registerEventSpy;
@@ -509,6 +526,7 @@ jest.mock('../../utils/featheryClient', () => {
       autosaveFiles: autosaveFilesSpy,
       discardPendingCustomField: discardPendingCustomFieldSpy,
       forgetUploadedFile: forgetUploadedFileSpy,
+      unsavedCustomFields: unsavedCustomFieldsSpy,
       runServerSideLogicRule: runServerSideLogicRuleSpy,
       state
     }

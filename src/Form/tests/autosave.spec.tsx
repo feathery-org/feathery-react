@@ -84,6 +84,10 @@ describe('autosave on field change', () => {
     cleanup();
     ClientMod._spies.state.autosave = false;
     ClientMod._spies.state.steps = null;
+    ClientMod._spies.state.logicRules = [];
+    ClientMod._spies.unsavedCustomFields.mockReturnValue({});
+    FieldHelperMod.unsavedStepAnswers.mockReset().mockReturnValue({});
+    delete internalState['iid-autosave-server-rule'];
     HideAndRepeatsMod._spies.visiblePositions = {};
     FieldHelperMod.FILE_FIELD_TYPES.length = 0;
   });
@@ -133,6 +137,10 @@ describe('autosave on field change', () => {
         elements: ['s-name']
       }
     ];
+    ClientMod._spies.unsavedCustomFields.mockReturnValue({
+      set_by_rule: 'queued',
+      name: 'older'
+    });
     FieldHelperMod.unsavedStepAnswers.mockImplementation(() => ({
       name: fieldValues.name
     }));
@@ -148,7 +156,6 @@ describe('autosave on field change', () => {
       'rule-1',
       { set_by_rule: 'queued', name: 'Ada' }
     );
-    ClientMod._spies.state.logicRules = [];
   });
 
   it('skips a value written without the change handler, like a rollback', async () => {

@@ -413,31 +413,60 @@ export const formatStepFields = (
   return formattedFields;
 };
 
+// Formats a step's fields the way a step submit shapes them (respecting
+// saveHideIfFields and stripping empty repeat slots) so submitStep and
+// server-side rule previews stay in lockstep.
+export const shapeStepSubmissionFields = (
+  step: any,
+  visiblePositions: any,
+  saveHideIfFields = false,
+  servarByKey?: Map<string, any>,
+  formattedFields?: Record<string, { type: string; value: any }>
+): Array<{ key: string; type: string; value: any; servar: any }> => {
+  const servars =
+    servarByKey ??
+    new Map<string, any>(
+      (step?.servar_fields ?? []).map(({ servar }: any) => [servar.key, servar])
+    );
+  const formatted =
+    formattedFields ??
+    formatStepFields(step, saveHideIfFields ? null : visiblePositions, false);
+  return Object.entries(formatted).map(([key, { type, value }]) => {
+    const servar = servars.get(key);
+    return {
+      key,
+      type,
+      servar,
+      value: Array.isArray(value)
+        ? stripEmptyRepeatEntries(value, servar)
+        : value
+    };
+  });
+};
+
 // The step's answers as a submit would save them, for a server rule that runs
 // before they are saved. Files and cards only exist on the server once saved.
 export const unsavedStepAnswers = (
   step: any,
-  visiblePositions: any
-): Record<string, any> => {
-  const servars = new Map<string, any>(
-    step.servar_fields.map(({ servar }: any) => [servar.key, servar])
-  );
-  return Object.fromEntries(
-    Object.entries(formatStepFields(step, visiblePositions, false))
+  visiblePositions: any,
+  saveHideIfFields = false,
+  servarByKey?: Map<string, any>
+): Record<string, any> =>
+  Object.fromEntries(
+    shapeStepSubmissionFields(
+      step,
+      visiblePositions,
+      saveHideIfFields,
+      servarByKey
+    )
       .filter(
-        ([, { type, value }]) =>
+        ({ type, value }) =>
           value !== undefined &&
           type !== 'payment_method' &&
           !FILE_FIELD_TYPES.includes(type)
       )
-      .map(([key, { value }]) => [
-        key,
-        Array.isArray(value)
-          ? stripEmptyRepeatEntries(value, servars.get(key))
-          : value
-      ])
+      .map(({ key, value }) => [key, value])
   );
-};
 
 export const formatAllFormFields = (steps: any, forUser = false) => {
   let formattedFields = {};
