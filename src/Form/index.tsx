@@ -55,6 +55,7 @@ import {
   getDefaultFormFieldValue,
   normalizeRepeatArrayValue,
   stripEmptyRepeatEntries,
+  unsavedStepAnswers,
   getFieldValue,
   saveInitialValuesAndUrlParams,
   updateStepFieldOptions,
@@ -1491,7 +1492,18 @@ function Form({
 
           try {
             if (logicRule.server_side) {
-              await runServerSideLogic(logicRule, client, _draft);
+              const step = internalState[_internalId]?.currentStep;
+              await runServerSideLogic(logicRule, client, _draft, {
+                ...defaultClient.unsavedCustomFields(),
+                ...client.unsavedCustomFields(),
+                ...(step &&
+                  unsavedStepAnswers(
+                    step,
+                    formSettings.saveHideIfFields
+                      ? null
+                      : getVisiblePositions(step, _internalId)
+                  ))
+              });
             } else {
               await runClientSideLogic(
                 logicRule,

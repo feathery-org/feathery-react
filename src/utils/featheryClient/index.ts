@@ -215,6 +215,8 @@ export default class FeatheryClient extends IntegrationClient {
    */
   pendingCustomFieldUpdates: { [key: string]: any };
   pendingRepeatedFileKeys: Set<string>;
+  // Values taken from the queue by a save that hasn't settled yet
+  private sendingCustomFieldUpdates: Record<string, any> = {};
 
   /**
    * Debounced implementation of submitCustom
@@ -1112,6 +1114,7 @@ export default class FeatheryClient extends IntegrationClient {
       this.fieldSavesSending.add(sending);
       const customKeyValues = { ...this.pendingCustomFieldUpdates };
       this.pendingCustomFieldUpdates = {}; // Clear pending updates after copying them
+      this.sendingCustomFieldUpdates = customKeyValues;
       const repeatedFileKeys = this.pendingRepeatedFileKeys;
       this.pendingRepeatedFileKeys = new Set();
 
@@ -1206,6 +1209,7 @@ export default class FeatheryClient extends IntegrationClient {
     // the request, including its initial step-answer wait, has settled.
     const removeInFlight = () => {
       delete this.customSubmitInFlight[uniqueId];
+      this.sendingCustomFieldUpdates = {};
       this.fieldSavesSending.delete(sending);
       markSent();
     };
@@ -1462,6 +1466,21 @@ export default class FeatheryClient extends IntegrationClient {
     delete fileDeduplicationCount[fieldKey];
   }
 
+  // Values set on the form that the server may not have stored yet. A rule can
+  // change one while it is queued, so the form's current value wins
+  unsavedCustomFields(): Record<string, any> {
+    const queued = {
+      ...this.sendingCustomFieldUpdates,
+      ...this.pendingCustomFieldUpdates
+    };
+    return Object.fromEntries(
+      Object.entries(queued).map(([key, value]) => [
+        key,
+        key in fieldValues ? fieldValues[key] : value
+      ])
+    );
+  }
+
   // Withdraws an autosaved value not sent yet, unless something newer replaced it
   discardPendingCustomField(fieldKey: string, value: unknown) {
     if (
@@ -1580,12 +1599,15 @@ export default class FeatheryClient extends IntegrationClient {
     return eventPromise;
   }
 
-  runServerSideLogicRule(id: string) {
+  // fieldValues: answers the form holds that may not be saved yet. The rule
+  // reads them over the saved ones; sending them doesn't save them
+  runServerSideLogicRule(id: string, fieldValues: Record<string, any> = {}) {
     const { userId, collaboratorId } = initInfo();
     const data: any = {
       id: id,
       form_key: this.formKey,
-      fuser_key: userId
+      fuser_key: userId,
+      field_values: normalizeKnownAsciiValues(fieldValues, this.formKey)
     };
     if (collaboratorId) data.collaborator_id = collaboratorId;
 

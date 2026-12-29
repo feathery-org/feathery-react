@@ -8,6 +8,7 @@ import {
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { JSForm } from '..';
 import { fieldValues } from '../../utils/init';
+import internalState from '../../utils/internalState';
 
 const textField = {
   id: 'el-name',
@@ -121,6 +122,33 @@ describe('autosave on field change', () => {
 
     expect(ValidationMod.isFieldValid).not.toHaveBeenCalled();
     expect(ClientMod._spies.submitCustom).not.toHaveBeenCalled();
+  });
+
+  it('hands a server rule the answers on screen, over older queued ones', async () => {
+    ClientMod._spies.state.logicRules = [
+      {
+        id: 'rule-1',
+        trigger_event: 'change',
+        server_side: true,
+        elements: ['s-name']
+      }
+    ];
+    FieldHelperMod.unsavedStepAnswers.mockImplementation(() => ({
+      name: fieldValues.name
+    }));
+    internalState['iid-autosave-server-rule'] = {
+      currentStep: { id: 's1' }
+    } as any;
+    const form = await renderForm(false, 'server-rule');
+
+    changeField(form, 'Ada', textField);
+    await act(async () => {});
+
+    expect(ClientMod._spies.runServerSideLogicRule).toHaveBeenCalledWith(
+      'rule-1',
+      { set_by_rule: 'queued', name: 'Ada' }
+    );
+    ClientMod._spies.state.logicRules = [];
   });
 
   it('skips a value written without the change handler, like a rollback', async () => {

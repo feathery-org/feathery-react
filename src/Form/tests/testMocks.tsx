@@ -117,7 +117,10 @@ jest.mock('../../utils/init', () => {
     linkSecret: ''
   };
   return {
-    defaultClient: { flushCustomFields: jest.fn() },
+    defaultClient: {
+      flushCustomFields: jest.fn(),
+      unsavedCustomFields: () => ({})
+    },
     FieldValues: {} as any,
     fieldValues: {} as any,
     fileRetryStatus: {} as any,
@@ -186,6 +189,7 @@ jest.mock('../../utils/fieldHelperFunctions', () => ({
   normalizeRepeatArrayValue: (value: any) => value,
   saveInitialValuesAndUrlParams: () => {},
   stripEmptyRepeatEntries: (value: any) => value,
+  unsavedStepAnswers: jest.fn(() => ({})),
   updateStepFieldOptions: () => {},
   updateStepFieldProperties: () => {},
   updateStepFieldStyles: () => {}
@@ -407,6 +411,7 @@ jest.mock('../../utils/featheryClient', () => {
   const submitFilesSpy = jest.fn().mockResolvedValue(undefined);
   const autosaveFilesSpy = jest.fn().mockResolvedValue(undefined);
   const discardPendingCustomFieldSpy = jest.fn();
+  const runServerSideLogicRuleSpy = jest.fn().mockResolvedValue({});
   const forgetUploadedFileSpy = jest.fn();
   // Lets a test answer the session fetch with something other than a loadable
   // step (e.g. the access link flags that carry no form data), turn the form
@@ -423,7 +428,8 @@ jest.mock('../../utils/featheryClient', () => {
     // action gates the step) instead of the empty default.
     steps: null as any[] | null,
     // The form-level autosave setting
-    autosave: false
+    autosave: false,
+    logicRules: [] as any[]
   };
 
   class MockClient {
@@ -445,7 +451,7 @@ jest.mock('../../utils/featheryClient', () => {
         session_gated: state.sessionGated,
         completion_behavior: '',
         formOff: state.formOff,
-        logic_rules: [],
+        logic_rules: state.logicRules,
         shared_codes: [],
         track_hashes: false,
         autosave: state.autosave
@@ -475,6 +481,8 @@ jest.mock('../../utils/featheryClient', () => {
     autosaveFiles = autosaveFilesSpy;
     discardPendingCustomField = discardPendingCustomFieldSpy;
     forgetUploadedFile = forgetUploadedFileSpy;
+    unsavedCustomFields = () => ({ set_by_rule: 'queued', name: 'older' });
+    runServerSideLogicRule = runServerSideLogicRuleSpy;
     autosaveEnabled = false;
     registerEvent = registerEventSpy;
     runAIExtraction = jest.fn();
@@ -501,6 +509,7 @@ jest.mock('../../utils/featheryClient', () => {
       autosaveFiles: autosaveFilesSpy,
       discardPendingCustomField: discardPendingCustomFieldSpy,
       forgetUploadedFile: forgetUploadedFileSpy,
+      runServerSideLogicRule: runServerSideLogicRuleSpy,
       state
     }
   };

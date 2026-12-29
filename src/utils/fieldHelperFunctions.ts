@@ -413,6 +413,32 @@ export const formatStepFields = (
   return formattedFields;
 };
 
+// The step's answers as a submit would save them, for a server rule that runs
+// before they are saved. Files and cards only exist on the server once saved.
+export const unsavedStepAnswers = (
+  step: any,
+  visiblePositions: any
+): Record<string, any> => {
+  const servars = new Map<string, any>(
+    step.servar_fields.map(({ servar }: any) => [servar.key, servar])
+  );
+  return Object.fromEntries(
+    Object.entries(formatStepFields(step, visiblePositions, false))
+      .filter(
+        ([, { type, value }]) =>
+          value !== undefined &&
+          type !== 'payment_method' &&
+          !FILE_FIELD_TYPES.includes(type)
+      )
+      .map(([key, { value }]) => [
+        key,
+        Array.isArray(value)
+          ? stripEmptyRepeatEntries(value, servars.get(key))
+          : value
+      ])
+  );
+};
+
 export const formatAllFormFields = (steps: any, forUser = false) => {
   let formattedFields = {};
   Object.values(steps).forEach((step) => {
