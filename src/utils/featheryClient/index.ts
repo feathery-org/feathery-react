@@ -1602,10 +1602,7 @@ export default class FeatheryClient extends IntegrationClient {
 
   // unsavedAnswers: answers the form holds that may not be saved yet. The rule
   // reads them over the saved ones; sending them doesn't save them
-  runServerSideLogicRule(
-    id: string,
-    unsavedAnswers: Record<string, any> = {}
-  ) {
+  runServerSideLogicRule(id: string, unsavedAnswers: Record<string, any> = {}) {
     const { userId, collaboratorId } = initInfo();
     const data: any = {
       id: id,
