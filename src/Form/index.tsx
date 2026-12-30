@@ -1493,17 +1493,31 @@ function Form({
           try {
             if (logicRule.server_side) {
               const step = internalState[_internalId]?.currentStep;
-              await runServerSideLogic(logicRule, client, _draft, {
-                ...defaultClient.unsavedCustomFields(),
-                ...client.unsavedCustomFields(),
-                ...(step &&
-                  unsavedStepAnswers(
-                    step,
-                    getVisiblePositions(step, _internalId),
-                    formSettings.saveHideIfFields,
-                    servarByKey
-                  ))
-              });
+              const unsavedByDefaultClient =
+                defaultClient.unsavedCustomFields();
+              const unsavedByForm = client.unsavedCustomFields();
+              const changedKeys = await runServerSideLogic(
+                logicRule,
+                client,
+                _draft,
+                {
+                  ...unsavedByDefaultClient,
+                  ...unsavedByForm,
+                  ...(step &&
+                    unsavedStepAnswers(
+                      step,
+                      getVisiblePositions(step, _internalId),
+                      formSettings.saveHideIfFields,
+                      servarByKey
+                    ))
+                }
+              );
+              saveOverOlderValues(
+                defaultClient,
+                unsavedByDefaultClient,
+                changedKeys
+              );
+              saveOverOlderValues(client, unsavedByForm, changedKeys);
             } else {
               await runClientSideLogic(
                 logicRule,
@@ -2499,6 +2513,28 @@ function Form({
 
   const warnAutosave = (error: unknown) =>
     console.warn('Feathery autosave failed', error);
+
+  // The server stores what a rule changed, but a save of the older value can
+  // still reach it afterwards, so the rule's value is saved again behind it
+  const saveOverOlderValues = (
+    savingClient: any,
+    unsavedAtStart: Record<string, any>,
+    changedKeys: string[]
+  ) => {
+    const olderValues = {
+      ...unsavedAtStart,
+      ...savingClient.unsavedCustomFields()
+    };
+    const newValues: Record<string, any> = {};
+    changedKeys.forEach((key) => {
+      if (!(key in olderValues)) return;
+      newValues[key] = fieldValues[key];
+      if (key in autosaveQueued.current)
+        autosaveQueued.current[key] = fieldValues[key];
+    });
+    if (Object.keys(newValues).length)
+      savingClient.submitCustom(newValues).catch(warnAutosave);
+  };
 
   const autosaveField = (fieldKey: string) => {
     if (!formSettings.autosave || !visiblePositions || !activeStep) return;

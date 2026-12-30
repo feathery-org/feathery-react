@@ -116,13 +116,16 @@ jest.mock('../../utils/init', () => {
     linkToken: '',
     linkSecret: ''
   };
+  const fieldValues: Record<string, any> = {};
   return {
     defaultClient: {
       flushCustomFields: jest.fn(),
       unsavedCustomFields: () => ({})
     },
     FieldValues: {} as any,
-    fieldValues: {} as any,
+    fieldValues,
+    setFieldValues: (values: Record<string, any>) =>
+      Object.assign(fieldValues, values),
     fileRetryStatus: {} as any,
     initState,
     initInfo: jest.fn(() => ({

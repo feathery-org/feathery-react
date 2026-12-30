@@ -125,6 +125,30 @@ describe('step save and completion ordering', () => {
     expect(client.unsavedCustomFields()).toEqual({});
   });
 
+  it("saves a rule's value after an older one already on its way", async () => {
+    const { client } = createClientWithStorage();
+    const saved: any[] = [];
+    let finishOlderSave: ((value: any) => void) | undefined;
+    jest
+      .spyOn(client, '_fetch')
+      .mockImplementation((_url: any, options: any) => {
+        saved.push(JSON.parse(options.body.get('custom_key_values')));
+        if (saved.length > 1) return Promise.resolve({ ok: true });
+        return new Promise((resolve) => (finishOlderSave = resolve));
+      });
+
+    client.submitCustom({ name: 'typed' }, { shouldFlush: true });
+    await waitUntil(() => finishOlderSave !== undefined);
+    client.submitCustom({ name: 'typed more' });
+    client.submitCustom({ name: 'set by rule' });
+    const flushed = client.flushCustomFields();
+    expect(saved).toEqual([{ name: 'typed' }]);
+
+    finishOlderSave?.({ ok: true });
+    await flushed;
+    expect(saved).toEqual([{ name: 'typed' }, { name: 'set by rule' }]);
+  });
+
   it('saves repeated file values with their row indices, including empty rows', async () => {
     const { client } = createClientWithStorage();
     const { filePathMap } = jest.requireMock('../init');

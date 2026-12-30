@@ -213,8 +213,13 @@ describe('runServerSideLogic', () => {
       })
     };
 
-    await runServerSideLogic(SERVER_RULE, client, false);
+    const reportedChanges = await runServerSideLogic(
+      SERVER_RULE,
+      client,
+      false
+    );
 
+    expect(reportedChanges).toEqual([]);
     expect(fieldValues.trustee).toEqual(['No']);
     expect(fieldValues.notes).toBe('');
     expect(fieldValues.score).toBe(42);

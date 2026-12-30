@@ -158,6 +158,67 @@ describe('autosave on field change', () => {
     );
   });
 
+  describe('when a server rule changes the answer just typed', () => {
+    const runRule = async (autosave: boolean, id: string) => {
+      ClientMod._spies.state.logicRules = [
+        {
+          id: 'rule-1',
+          trigger_event: 'change',
+          server_side: true,
+          elements: ['s-name']
+        }
+      ];
+      ClientMod._spies.runServerSideLogicRule.mockResolvedValueOnce({
+        field_data: { name: 'ADA', city: 'Paris' },
+        changed_fields: ['name', 'city']
+      });
+      internalState[`iid-autosave-${id}`] = {
+        currentStep: { id: 's1' }
+      } as any;
+      const form = await renderForm(autosave, id);
+      changeField(form, 'Ada', textField);
+      await act(async () => {});
+      delete internalState[`iid-autosave-${id}`];
+      return form;
+    };
+
+    it('saves the changed answer over the older one being saved', async () => {
+      // The older save finishes while the rule runs
+      ClientMod._spies.unsavedCustomFields
+        .mockReturnValueOnce({ name: 'Ada' })
+        .mockReturnValue({});
+
+      await runRule(true, 'rule-over-save');
+
+      expect(ClientMod._spies.submitCustom.mock.calls).toEqual([
+        [{ name: 'Ada' }],
+        [{ name: 'ADA' }]
+      ]);
+    });
+
+    it("withdraws the rule's value once the step submit carries it", async () => {
+      ClientMod._spies.unsavedCustomFields.mockReturnValue({ name: 'Ada' });
+      FieldHelperMod._spies.formattedFields = {
+        name: { value: 'ADA', type: 'text_field', displayName: '' }
+      };
+      const form = await runRule(true, 'rule-then-submit');
+
+      await submit(form);
+
+      expect(ClientMod._spies.discardPendingCustomField).toHaveBeenCalledWith(
+        'name',
+        'ADA'
+      );
+    });
+
+    it('saves nothing when no older answer is being saved', async () => {
+      await runRule(false, 'rule-no-save');
+
+      expect(fieldValues.name).toBe('ADA');
+      expect(ClientMod._spies.submitCustom).not.toHaveBeenCalled();
+    });
+  });
+
   it('skips a value written without the change handler, like a rollback', async () => {
     const form = await renderForm(true, 'rollback');
 

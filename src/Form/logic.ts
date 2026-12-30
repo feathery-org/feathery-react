@@ -561,17 +561,20 @@ function areFieldValuesEqual(previous: unknown, next: unknown): boolean {
   return false;
 }
 
+// Resolves to the keys the server says the rule changed. Older backends don't
+// say, and a guess could save an echoed old answer over a newer one
 export const runServerSideLogic = async (
   logicRule: ServerSideLogicRule,
   client: any,
   isDraft: boolean,
   // Answers on screen that may not be saved yet; the rule reads them as sent
   unsavedAnswers: Record<string, any> = {}
-) => {
+): Promise<string[]> => {
   // for now, skip running server-side logic rules if they're draft rules
   if (isDraft) {
-    return;
+    return [];
   }
+  let changedKeys: string[] = [];
   const valuesAtStart = { ...fieldValues };
   const response = await client.runServerSideLogicRule(
     logicRule.id,
@@ -591,7 +594,8 @@ export const runServerSideLogic = async (
         )
       ) as typeof fieldValues;
       setFieldValues(updates, false, true);
-      markFieldsSetByLogic(response.changed_fields);
+      changedKeys = response.changed_fields;
+      markFieldsSetByLogic(changedKeys);
     } else {
       // Older backends omit changed_fields and echo every submission field;
       // diff pre/post values so untouched fields still fire field-change emails.
@@ -614,6 +618,7 @@ export const runServerSideLogic = async (
   if (response?.error) {
     handleRuleError(response?.error, logicRule);
   }
+  return changedKeys;
 };
 
 const AsyncFunction = async function () {}.constructor;
