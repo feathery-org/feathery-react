@@ -54,7 +54,8 @@ import {
   getDefaultFieldValue,
   getDefaultFormFieldValue,
   normalizeRepeatArrayValue,
-  stripEmptyRepeatEntries,
+  shapeStepSubmissionFields,
+  unsavedStepAnswers,
   getFieldValue,
   saveInitialValuesAndUrlParams,
   updateStepFieldOptions,
@@ -1491,7 +1492,32 @@ function Form({
 
           try {
             if (logicRule.server_side) {
-              await runServerSideLogic(logicRule, client, _draft);
+              const step = internalState[_internalId]?.currentStep;
+              const unsavedByDefaultClient =
+                defaultClient.unsavedCustomFields();
+              const unsavedByForm = client.unsavedCustomFields();
+              const changedKeys = await runServerSideLogic(
+                logicRule,
+                client,
+                _draft,
+                {
+                  ...unsavedByDefaultClient,
+                  ...unsavedByForm,
+                  ...(step &&
+                    unsavedStepAnswers(
+                      step,
+                      getVisiblePositions(step, _internalId),
+                      formSettings.saveHideIfFields,
+                      servarByKey
+                    ))
+                }
+              );
+              saveOverOlderValues(
+                defaultClient,
+                unsavedByDefaultClient,
+                changedKeys
+              );
+              saveOverOlderValues(client, unsavedByForm, changedKeys);
             } else {
               await runClientSideLogic(
                 logicRule,
@@ -2488,6 +2514,28 @@ function Form({
   const warnAutosave = (error: unknown) =>
     console.warn('Feathery autosave failed', error);
 
+  // The server stores what a rule changed, but a save of the older value can
+  // still reach it afterwards, so the rule's value is saved again behind it
+  const saveOverOlderValues = (
+    savingClient: any,
+    unsavedAtStart: Record<string, any>,
+    changedKeys: string[]
+  ) => {
+    const olderValues = {
+      ...unsavedAtStart,
+      ...savingClient.unsavedCustomFields()
+    };
+    const newValues: Record<string, any> = {};
+    changedKeys.forEach((key) => {
+      if (!(key in olderValues)) return;
+      newValues[key] = fieldValues[key];
+      if (key in autosaveQueued.current)
+        autosaveQueued.current[key] = fieldValues[key];
+    });
+    if (Object.keys(newValues).length)
+      savingClient.submitCustom(newValues).catch(warnAutosave);
+  };
+
   const autosaveField = (fieldKey: string) => {
     if (!formSettings.autosave || !visiblePositions || !activeStep) return;
     if (submittedStepKey.current === activeStep.key) return;
@@ -2695,17 +2743,18 @@ function Form({
       );
     }
 
-    const featheryFields = Object.entries(formattedFields).map(([key, val]) => {
-      const servar = servarByKey.get(key);
-      let newVal = val.value as any;
-      newVal = Array.isArray(newVal)
-        ? stripEmptyRepeatEntries(newVal, servar)
-        : newVal;
-      const field: Record<string, any> = { key, [val.type]: newVal };
+    const featheryFields = shapeStepSubmissionFields(
+      activeStep,
+      null,
+      false,
+      servarByKey,
+      formattedFields
+    ).map(({ key, type, value, servar }) => {
+      const field: Record<string, any> = { key, [type]: value };
       // Only the file submit path reads this. Setting it on every field would
       // change the shape of the JSON submit body, which carries these objects
       // verbatim.
-      if (FILE_FIELD_TYPES.includes(val.type))
+      if (FILE_FIELD_TYPES.includes(type))
         field.repeated = Boolean(servar?.repeated);
       return field;
     });

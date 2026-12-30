@@ -4,6 +4,7 @@ import {
   getDefaultFieldValue,
   getDefaultFormFieldValue,
   saveInitialValuesAndUrlParams,
+  unsavedStepAnswers,
   updateStepFieldOptions
 } from '../fieldHelperFunctions';
 import { featheryWindow } from '../browser';
@@ -13,6 +14,39 @@ import { normalizeAsciiValue } from '../ascii';
 jest.mock('../init');
 
 describe('fieldHelperFunctions', () => {
+  it('unsavedStepAnswers formats answers as a submit does, without files or cards', () => {
+    const field = (key, type, extra = {}) => ({
+      servar: { key, type, metadata: {}, ...extra }
+    });
+    Object.assign(fieldValues, {
+      us_name: 'Ada',
+      us_site: 'https://a.co/x y',
+      us_rows: ['a', null, 'b'],
+      us_doc: [{}],
+      us_card: { complete: true }
+    });
+
+    expect(
+      unsavedStepAnswers(
+        {
+          servar_fields: [
+            field('us_name', 'text_field'),
+            field('us_site', 'url'),
+            field('us_rows', 'text_field', { repeated: true }),
+            field('us_doc', 'file_upload'),
+            field('us_card', 'payment_method'),
+            field('us_untouched', 'text_field')
+          ]
+        },
+        null
+      )
+    ).toEqual({
+      us_name: 'Ada',
+      us_site: 'https://a.co/x%20y',
+      us_rows: ['a', 'b']
+    });
+  });
+
   describe('getDefaultFieldValue', () => {
     const arrayField = (type, metadata, servarExtras = {}) => ({
       servar: { key: 'key1', type, metadata, ...servarExtras }

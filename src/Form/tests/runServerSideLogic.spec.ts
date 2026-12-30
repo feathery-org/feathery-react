@@ -142,6 +142,52 @@ describe('runServerSideLogic', () => {
     expect(getFieldsSetOnlyByLogic(['status', 'score'])).toEqual(['score']);
   });
 
+  it('sends unsaved answers and keeps answers typed while the rule ran', async () => {
+    Object.assign(fieldValues, { client: 'B', note: 'draft', total: 1 });
+    const client = {
+      runServerSideLogicRule: jest.fn().mockImplementation(async () => {
+        fieldValues.client = 'C';
+        fieldValues.phone = '555';
+        return {
+          field_data: { client: 'B', note: 'draft', phone: '111', total: 7 },
+          changed_fields: ['total'],
+          file_values: {}
+        };
+      })
+    };
+
+    await runServerSideLogic(SERVER_RULE, client, false, {
+      client: 'B',
+      note: 'draft'
+    });
+
+    expect(client.runServerSideLogicRule).toHaveBeenCalledWith(SERVER_RULE.id, {
+      client: 'B',
+      note: 'draft'
+    });
+    expect(fieldValues).toMatchObject({
+      client: 'C',
+      phone: '555',
+      total: 7
+    });
+  });
+
+  it('does not put a saved answer back over the one the rule was sent', async () => {
+    // A server that predates field_values echoes the saved answer
+    fieldValues.client = 'B';
+    const client = {
+      runServerSideLogicRule: jest.fn().mockResolvedValue({
+        field_data: { client: 'A' },
+        changed_fields: [],
+        file_values: {}
+      })
+    };
+
+    await runServerSideLogic(SERVER_RULE, client, false, { client: 'B' });
+
+    expect(fieldValues.client).toBe('B');
+  });
+
   it('falls back to diffing fieldValues when an older backend omits changed_fields', async () => {
     updateSessionValues({
       servars: ['status', 'trustee', 'notes', 'meta'],
@@ -167,8 +213,13 @@ describe('runServerSideLogic', () => {
       })
     };
 
-    await runServerSideLogic(SERVER_RULE, client, false);
+    const reportedChanges = await runServerSideLogic(
+      SERVER_RULE,
+      client,
+      false
+    );
 
+    expect(reportedChanges).toEqual([]);
     expect(fieldValues.trustee).toEqual(['No']);
     expect(fieldValues.notes).toBe('');
     expect(fieldValues.score).toBe(42);

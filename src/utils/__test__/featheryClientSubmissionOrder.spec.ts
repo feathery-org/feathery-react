@@ -89,6 +89,66 @@ describe('step save and completion ordering', () => {
     ...row
   });
 
+  it('sends a server rule the answers whose save has not finished', async () => {
+    const { client } = createClientWithStorage();
+    let finishSave: ((value: any) => void) | undefined;
+    const bodies: any[] = [];
+    jest
+      .spyOn(client, '_fetch')
+      .mockImplementation(async (url: any, options: any) => {
+        if (url.includes('logic-rule/execute')) {
+          bodies.push(JSON.parse(options.body));
+          return { ok: true, json: async () => ({}) };
+        }
+        return new Promise((resolve) => (finishSave = resolve));
+      });
+
+    const save = client.submitCustom({ a: 1, b: 1 }, { shouldFlush: true });
+    await waitUntil(() => finishSave !== undefined);
+    client.submitCustom({ b: 2 });
+    expect(client.unsavedCustomFields()).toEqual({ a: 1, b: 2 });
+
+    await client.runServerSideLogicRule('rule', client.unsavedCustomFields());
+    expect(bodies).toEqual([
+      expect.objectContaining({ id: 'rule', field_values: { a: 1, b: 2 } })
+    ]);
+
+    // A rule that ran meanwhile set b on the form, but not in the queue
+    const { fieldValues } = jest.requireMock('../init');
+    fieldValues.b = 3;
+    expect(client.unsavedCustomFields()).toEqual({ a: 1, b: 3 });
+    delete fieldValues.b;
+
+    client.discardPendingCustomField('b', 2);
+    finishSave?.({ ok: true });
+    await save;
+    expect(client.unsavedCustomFields()).toEqual({});
+  });
+
+  it("saves a rule's value after an older one already on its way", async () => {
+    const { client } = createClientWithStorage();
+    const saved: any[] = [];
+    let finishOlderSave: ((value: any) => void) | undefined;
+    jest
+      .spyOn(client, '_fetch')
+      .mockImplementation((_url: any, options: any) => {
+        saved.push(JSON.parse(options.body.get('custom_key_values')));
+        if (saved.length > 1) return Promise.resolve({ ok: true });
+        return new Promise((resolve) => (finishOlderSave = resolve));
+      });
+
+    client.submitCustom({ name: 'typed' }, { shouldFlush: true });
+    await waitUntil(() => finishOlderSave !== undefined);
+    client.submitCustom({ name: 'typed more' });
+    client.submitCustom({ name: 'set by rule' });
+    const flushed = client.flushCustomFields();
+    expect(saved).toEqual([{ name: 'typed' }]);
+
+    finishOlderSave?.({ ok: true });
+    await flushed;
+    expect(saved).toEqual([{ name: 'typed' }, { name: 'set by rule' }]);
+  });
+
   it('saves repeated file values with their row indices, including empty rows', async () => {
     const { client } = createClientWithStorage();
     const { filePathMap } = jest.requireMock('../init');
