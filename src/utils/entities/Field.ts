@@ -26,7 +26,7 @@ import { dataURLToFile, isBase64Image } from '../image';
 import internalState from '../internalState';
 import { markFieldsSetByLogic } from '../fieldValueSources';
 
-/**
+/*
  * Represents a field in a form.  Part of the SDK coding model.
  * For repeating fields, value is an array.
  *
@@ -46,22 +46,47 @@ import { markFieldsSetByLogic } from '../fieldValueSources';
  * SEE: https://stackoverflow.com/questions/35128241/extreme-es6-array-extension-weirdness-it-reverts-to-regular-array-with-webpack
  */
 
+/**
+ * A field's value and properties, read and changed through `context.fields[<fieldId>]`
+ * in event handlers, the context ref and advanced logic rules.
+ *
+ * @remarks
+ * `context.fields` holds every form field and hidden field you have, not just the
+ * ones on the loaded form. Comparison methods take strings or other fields, and
+ * return true if any of the values passed matches.
+ *
+ * @example
+ * ```ts
+ * const { age, plan, email } = context.fields;
+ * if (age.lessThan('18')) plan.value = 'student';
+ * email.required = plan.equals('business');
+ * ```
+ *
+ * @category Events & context
+ */
 export default class Field {
+  /** @internal */
   _fieldKey = '';
+  /** @internal */
   _formUuid = '';
+  /** @internal */
   _hiddenField = false;
+  /** @internal */
   _sourceField: any = null;
 
+  /** @internal */
   constructor(fieldKey: string, formUuid: string, hiddenField = false) {
     this._fieldKey = fieldKey;
     this._formUuid = formUuid;
     this._hiddenField = hiddenField;
   }
 
+  /** The field ID. Read-only. */
   get id(): string {
     return this._fieldKey;
   }
 
+  /** @internal */
   _runFieldUpdate() {
     // The Field API is how logic rules and host code write values
     markFieldsSetByLogic([this._fieldKey]);
@@ -84,6 +109,7 @@ export default class Field {
     );
   }
 
+  /** Resets the value to the field's default (`null` for hidden fields) and saves it. */
   clear() {
     let newVal = null;
     if (!this._hiddenField) {
@@ -99,6 +125,13 @@ export default class Field {
   }
 
   // raw field value
+  /**
+   * The field value. Read/write: assigning saves the new value.
+   *
+   * An array for multi-value and repeating fields, where `field.value[0] = ...` also saves.
+   * File values are promises of a `File`; a Base64 image is converted to a PNG file.
+   * `null` if the field has no value.
+   */
   get value(): FeatheryFieldTypes {
     // need to track changes via a proxy to any field value that is an Object or Array
     const fieldVal = fieldValues[this._fieldKey];
@@ -155,6 +188,7 @@ export default class Field {
   // The servar when this field is a selection field. fieldValues is shared by
   // every loaded form, so a key that is not on this form is looked up on the
   // others.
+  /** @internal */
   _getSelectionServar(): any {
     if (this._hiddenField) return null;
     const servar = internalState[this._formUuid]?.steps
@@ -164,6 +198,7 @@ export default class Field {
     return findSelectionServars([this._fieldKey]).get(this._fieldKey) ?? null;
   }
 
+  /** @internal */
   _getFormSpecificProps(): {
     type: string;
     displayText: string;
@@ -178,6 +213,7 @@ export default class Field {
     return { type, displayText, required, onThisForm };
   }
 
+  /** @internal */
   _getSourceField(): any {
     if (this._sourceField === null && internalState) {
       this._sourceField = Object.values(
@@ -193,6 +229,9 @@ export default class Field {
   }
 
   // read-only props that are only relevant to form fields
+  /**
+   * The field type, e.g. `text_field` or `checkbox`. Read-only, and only available for fields on the loaded form.
+   */
   get type(): string {
     const { type, onThisForm } = this._getFormSpecificProps();
     if (!onThisForm)
@@ -206,6 +245,9 @@ export default class Field {
     console.warn('The type property is read-only');
   }
 
+  /**
+   * The label shown to the user with the field. Read-only, and only available for fields on the loaded form.
+   */
   get displayText(): string {
     const { displayText, onThisForm } = this._getFormSpecificProps();
     if (!onThisForm)
@@ -219,6 +261,9 @@ export default class Field {
     console.warn('The displayText property is read-only');
   }
 
+  /**
+   * `true` if the field is on the loaded form, `false` if it belongs to another form. Read-only.
+   */
   get onThisForm(): boolean {
     const { onThisForm } = this._getFormSpecificProps();
     return onThisForm;
@@ -229,6 +274,9 @@ export default class Field {
   }
 
   // Indicates that this field is a hidden field (not that it is hidden)
+  /**
+   * `true` for hidden fields, the fields that store data without appearing on the form. Read-only.
+   */
   get isHiddenField(): boolean {
     return this._hiddenField;
   }
@@ -237,6 +285,7 @@ export default class Field {
     console.warn('The isHiddenField property is read-only');
   }
 
+  /** Whether the field must be filled before the step can be submitted. Read/write. */
   get required(): boolean {
     const { required, onThisForm } = this._getFormSpecificProps();
     if (!onThisForm)
@@ -258,6 +307,12 @@ export default class Field {
   }
 
   // options for the field
+  /**
+   * The options the user can pick from, for fields that have them (dropdowns, radio buttons, etc.). Read/write.
+   *
+   * Assign a new array to change them; edits to the existing array are not picked up.
+   * Each option is `{ value, label?, image? }`, or a plain string when setting.
+   */
   get options(): OptionType[] {
     const field = this._getSourceField();
 
@@ -303,12 +358,19 @@ export default class Field {
     context.updateFieldOptions({ [this._fieldKey]: newOptions });
   }
 
+  /**
+   * Updates the field's styles at runtime, e.g. `field.setStyles({ background_color: 'FF0000' })`.
+   * @param newStyles - Style properties to change.
+   */
   setStyles(newStyles: FieldStyles) {
     const context = internalState[this._formUuid];
     context.updateFieldStyles(this._fieldKey, newStyles);
   }
 
   // field placeholder text
+  /**
+   * Placeholder text shown while the field is empty. Read/write; an array for repeating fields.
+   */
   get placeholder(): string {
     const field = this._getSourceField();
     if (!field) return '';
@@ -352,6 +414,7 @@ export default class Field {
   }
 
   // is the field disabled
+  /** Whether the field is disabled. Read/write. */
   get disabled(): boolean {
     const field = this._getSourceField();
     return field ? field.properties.disabled : false;
@@ -363,11 +426,23 @@ export default class Field {
   }
 
   // errors for a field - write only
+  /**
+   * Shows an error on the field. While a field has an error, the step can't be submitted.
+   *
+   * Pass a message, or `{ index, message }` to target one repetition of a repeating field.
+   *
+   * @example
+   * ```ts
+   * const { email } = context.fields;
+   * if (!email.contains('@')) email.setError('Enter a valid email');
+   * ```
+   */
   setError(errors: string | { index: number; message: string }) {
     internalState[this._formUuid].setFieldErrors({ [this._fieldKey]: errors });
   }
 
   // helper function to create a comparisonRule
+  /** @internal */
   _comparisonRule(
     comparison: OPERATOR_CODE,
     values?: ({ id: string } | string)[]
@@ -385,6 +460,7 @@ export default class Field {
     };
   }
 
+  /** @internal */
   _executeLogic(
     comparison: OPERATOR_CODE,
     values?: ({ id: string } | string)[]
@@ -397,106 +473,210 @@ export default class Field {
   // Comparison operator methods
   //
   /// ////////////////////////////////////////////////////////////////////////
+  /**
+   * Returns true if the field **equals** any of the values passed.
+   * @category Comparison methods
+   */
   equals(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('equal', values);
   }
 
+  /**
+   * Returns true if the field **does not equal** any of the values passed.
+   * @category Comparison methods
+   */
   notEquals(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('not_equal', values);
   }
 
+  /**
+   * Returns true if the field equals, ignoring case, any of the values passed.
+   * @category Comparison methods
+   */
   equalsIgnoreCase(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('equal_ignore_case', values);
   }
 
+  /**
+   * Returns true if the field does not equal, ignoring case, any of the values passed.
+   * @category Comparison methods
+   */
   notEqualsIgnoreCase(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('not_equal_ignore_case', values);
   }
 
+  /**
+   * Returns true if the field is **greater than** any of the values passed.
+   * @category Comparison methods
+   */
   greaterThan(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('greater_than', values);
   }
 
+  /**
+   * Returns true if the field is **greater than or equal to** any of the values passed.
+   * @category Comparison methods
+   */
   greaterThanOrEqual(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('greater_than_or_equal', values);
   }
 
+  /**
+   * Returns true if the field is **less than** any of the values passed.
+   * @category Comparison methods
+   */
   lessThan(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('less_than', values);
   }
 
+  /**
+   * Returns true if the field is **less than or equal to** any of the values passed.
+   * @category Comparison methods
+   */
   lessThanOrEqual(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('less_than_or_equal', values);
   }
 
+  /**
+   * Returns true if the field has a value, set by the user or by logic.
+   * @category Comparison methods
+   */
   isFilled(): boolean {
     return this._executeLogic('is_filled');
   }
 
+  /**
+   * Returns true if the field has no value.
+   * @category Comparison methods
+   */
   isEmpty(): boolean {
     return this._executeLogic('is_empty');
   }
 
+  /**
+   * Returns true if the field value is true or truthy.
+   * @category Comparison methods
+   */
   isTrue(): boolean {
     return this._executeLogic('is_true');
   }
 
+  /**
+   * Returns true if the field value is false or falsy.
+   * @category Comparison methods
+   */
   isFalse(): boolean {
     return this._executeLogic('is_false');
   }
 
+  /**
+   * Returns true if the field text **contains** the text of any of the values passed. Case-sensitive.
+   * @category Comparison methods
+   */
   contains(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('contains', values);
   }
 
+  /**
+   * Returns true if the field text **does not contain** the text of any of the values passed. Case-sensitive.
+   * @category Comparison methods
+   */
   doesNotContain(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('not_contains', values);
   }
 
+  /**
+   * Returns true if the field text contains, ignoring case, the text of any of the values passed.
+   * @category Comparison methods
+   */
   containsIgnoreCase(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('contains_ignore_case', values);
   }
 
+  /**
+   * Returns true if the field text does not contain, ignoring case, the text of any of the values passed.
+   * @category Comparison methods
+   */
   doesNotContainIgnoreCase(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('not_contains_ignore_case', values);
   }
 
+  /**
+   * Returns true if the field text **starts with** the text of any of the values passed. Case-sensitive.
+   * @category Comparison methods
+   */
   startsWith(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('starts_with', values);
   }
 
+  /**
+   * Returns true if the field text **does not start with** the text of any of the values passed. Case-sensitive.
+   * @category Comparison methods
+   */
   doesNotStartWith(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('not_starts_with', values);
   }
 
+  /**
+   * Returns true if the field text **ends with** the text of any of the values passed. Case-sensitive.
+   * @category Comparison methods
+   */
   endsWith(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('ends_with', values);
   }
 
+  /**
+   * Returns true if the field text **does not end with** the text of any of the values passed. Case-sensitive.
+   * @category Comparison methods
+   */
   doesNotEndWith(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('not_ends_with', values);
   }
 
+  /**
+   * Returns true if the field value is a number.
+   * @category Comparison methods
+   */
   isNumerical(): boolean {
     return this._executeLogic('is_numerical');
   }
 
+  /**
+   * Returns true if the field value is text and not a number.
+   * @category Comparison methods
+   */
   isText(): boolean {
     return this._executeLogic('is_text');
   }
 
+  /**
+   * For multi-value fields: returns true if any selected value exactly equals any of the values passed.
+   * @category Comparison methods
+   */
   selectionsInclude(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('selections_include', values);
   }
 
+  /**
+   * For multi-value fields: returns true if no selected value exactly equals any of the values passed.
+   * @category Comparison methods
+   */
   selectionsDoNotInclude(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('selections_dont_include', values);
   }
 
+  /**
+   * Returns true if the field holds as many values as any of the values passed.
+   * @category Comparison methods
+   */
   hasSameLengthAs(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('equal_length', values);
   }
 
+  /**
+   * Returns true if the field does not hold as many values as any of the values passed.
+   * @category Comparison methods
+   */
   doesNotHaveSameLengthAs(...values: ({ id: string } | string)[]): boolean {
     return this._executeLogic('not_equal_length', values);
   }

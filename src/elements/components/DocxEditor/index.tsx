@@ -88,6 +88,7 @@ export interface DocxSaveResult {
   [key: string]: unknown;
 }
 
+/** @internal */
 export interface DocxEditorProps {
   envelopeId?: string;
   /** Document to open. `buffer` when the host already fetched the bytes (e.g.
@@ -219,6 +220,7 @@ const PREVIEW_DOCUMENT = JSON.stringify({
 // the CDN at runtime (no bundle bloat) and renders directly in the page (no
 // iframe), so the toolbar and the AI assistant drive the editor via its API.
 // I/O-agnostic — bytes in via `source`, bytes out via `onSave`; no Feathery API.
+/** @internal */
 function DocxEditor({
   source,
   fileName = 'document',
