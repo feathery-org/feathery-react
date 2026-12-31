@@ -516,6 +516,16 @@ export const getFormContext = (formUuid: string) => {
       actionIds: IntegrationActionIds,
       options: IntegrationActionOptions
     ) => formState.client.customRolloutAction(actionIds, options),
+    /**
+     * Runs a computer agent for the current submission.
+     *
+     * @remarks
+     * Resolves with `{ run_id, run_url }` once the run is created. Pass
+     * `waitForCompletion: true` to wait for its result instead, for up to 30 minutes.
+     * `onStatusUpdate` and `onComplete` are called as the run progresses and ends. If
+     * the run can't start, resolves with `{ status: 'error', message }`.
+     * @category Integrations
+     */
     runComputerAgent: async (
       agentId: string,
       options?: RunComputerAgentOptions
@@ -546,6 +556,15 @@ export const getFormContext = (formUuid: string) => {
       options: ExtractionActionOptions | boolean = { waitForCompletion: false },
       pages?: PageSelectionInput
     ) => formState.runAIExtraction(extractionId, options, pages),
+    /**
+     * Forwards the email that triggered an extraction. Runs in server-side logic rules.
+     *
+     * @remarks
+     * Send it to a list of `emails` or a configured `emailGroup`. `prefix` is added to
+     * the start of the subject, `submissionId` links the email to a submission, and
+     * `combineRecipients` sends one email to everyone instead of one each.
+     * @category Integrations
+     */
     forwardInboxEmail: (options: ForwardInboxEmailOptions) =>
       formState.forwardInboxEmail(options),
     /**
@@ -553,6 +572,15 @@ export const getFormContext = (formUuid: string) => {
      * @category Integrations
      */
     setCalendlyUrl: (url: string) => formState.setCalendlyUrl(url),
+    /**
+     * Fills Quik forms with the current submission's data.
+     *
+     * @remarks
+     * `fillType` is `'html'` or `'pdf'`, and `docusignConnectionId` is the DocuSign
+     * connection to sign with. `attachments` adds document templates or existing
+     * envelopes `'before'` or `'after'` (the default) the Quik forms.
+     * @category Integrations
+     */
     fillQuikForms: (params: FillQuikParams) => formState.fillQuikForms(params),
     /**
      * Sends documents for signature through the form's DocuSign integration.
@@ -578,6 +606,15 @@ export const getFormContext = (formUuid: string) => {
      */
     getDocusignEnvelope: (params: GetDocusignEnvelopeParams) =>
       formState.getDocusignEnvelope(params),
+    /**
+     * Sends a draft DocuSign envelope, or cancels or discards one.
+     *
+     * @remarks
+     * Set `status` to `'sent'` to send a draft, `'voided'` to cancel an envelope
+     * (requires `voidedReason`), or `'discarded'` to move it to the recycle bin.
+     * `notification` changes a draft's reminder and expiration schedule as it's sent.
+     * @category Integrations
+     */
     updateDocusignEnvelope: (params: UpdateDocusignEnvelopeParams) =>
       formState.updateDocusignEnvelope(params),
     /**
@@ -631,13 +668,39 @@ export const getFormContext = (formUuid: string) => {
      */
     getEgnyteFile: (params: GetEgnyteFileParams) =>
       formState.getEgnyteFile(params),
+    /**
+     * Lists the brands in the connected DocuSign account.
+     * @category Integrations
+     */
     getDocusignBrands: () => formState.getDocusignBrands(),
+    /**
+     * Submits an application to an Alloy journey.
+     *
+     * @remarks
+     * `entities` lists the people or businesses to evaluate. Resolves with
+     * `{ ok: true, payload }`, or `{ ok: false, error }` if it fails.
+     * @category Integrations
+     */
     applyAlloyJourney: (journeyToken: string, entities: AlloyEntities) =>
       formState.client.alloyJourneyApplication(journeyToken, entities),
+    /**
+     * Finds LoanPro customers that match the current user's verified email.
+     * Resolves with `{ ok, payload }` or `{ ok, error }`.
+     * @category Integrations
+     */
     searchLoanProCustomer: () =>
       formState.client.searchLoanProCustomerByAuthorizedEmail(),
+    /**
+     * Creates a LoanPro customer with the current user's verified email.
+     * Resolves with `{ ok, payload }` or `{ ok, error }`.
+     * @category Integrations
+     */
     createLoanProCustomer: (bodyParams: LoanProCustomerObject) =>
       formState.client.createLoanProCustomerWithAuthorizedEmail(bodyParams),
+    /**
+     * Marks a collaborator's part of the form as complete, by collaborator template ID.
+     * @category Form state
+     */
     setCollaboratorAsCompleted: async (templateId: string) => {
       await waitForPendingStepSubmission(formState.client);
       await Promise.all([
@@ -646,6 +709,10 @@ export const getFormContext = (formUuid: string) => {
       ]);
       return formState.client.setCollaboratorAsCompleted(templateId);
     },
+    /**
+     * Sets the status of a collaborator's task, by collaborator template ID and task status ID.
+     * @category Form state
+     */
     setTaskStatus: (templateId: string, taskStatusId: string) =>
       formState.client.setTaskStatus(templateId, taskStatusId),
     /**
@@ -1353,16 +1420,48 @@ export const getFormContext = (formUuid: string) => {
         })
       );
     },
+    /**
+     * Lists the Quik forms available for the given dealers.
+     * @category Integrations
+     */
     getQuikForms: (props: { dealerNames: string[] }) =>
       formState.client.getQuikForms(props),
+    /**
+     * Lists the signer roles on the given Quik forms.
+     * @category Integrations
+     */
     getQuikFormRoles: (props: { formIds: number[] }) =>
       formState.client.getQuikFormRoles(props),
+    /**
+     * Lists the Quik forms needed to open an account type at a custodian. Set
+     * `isTransition` for an account moving from another firm.
+     * @category Integrations
+     */
     getQuikAccountForms: (props: {
       custodian: string;
       accountType: string;
       isTransition?: boolean;
     }) => formState.client.getQuikAccountForms(props),
+    /**
+     * Returns rows from your uploaded logic config.
+     *
+     * @remarks
+     * `filter` maps column headers to the values to match, `keys` picks the columns to
+     * return, and `unique` drops duplicate rows. Leave them out to get everything.
+     * @category Integrations
+     */
     getConfig: (params: GetConfigParams) => formState.client.getConfig(params),
+    /**
+     * Screens a name against sanctions lists, with
+     * `sanctions.screen({ name, entityType, threshold })`. Requires sanctions screening
+     * to be enabled for your account.
+     *
+     * @remarks
+     * Resolves with a `result` of `'clear'`, `'potential_match'` or `'unavailable'`. Only
+     * `'clear'` is a pass. Rejects if the screening couldn't run, for example because the
+     * form doesn't save data, so don't treat an error as clear.
+     * @category Integrations
+     */
     sanctions: {
       screen: (params: SanctionsScreenParams) =>
         formState.client.screenSanctions(params)
