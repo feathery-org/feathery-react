@@ -77,12 +77,11 @@ export type FieldData = {
 };
 
 /**
- * Form state and functions for one rendered form. Event handlers receive it as
- * their argument, and advanced logic rules in the dashboard see the same object
- * as `feathery`.
+ * Reads and controls a form while someone fills it out. Use it to set field
+ * values, move between steps, run integrations and more.
  *
  * @remarks
- * Each event handler adds its own properties on top of these, such as
+ * Each event handler adds its own properties to the context, such as
  * `submitFields` in `onSubmit` or `trigger` in `onChange`.
  *
  * @example

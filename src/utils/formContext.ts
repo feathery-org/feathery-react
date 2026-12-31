@@ -707,20 +707,28 @@ export const getFormContext = (formUuid: string) => {
      * enabled and the form to have login enabled.
      *
      * @remarks
-     * Takes one options object (`HubActionOptions`) with `hubId`, `operation` and the
-     * options below.
+     * Takes one options object with the `hubId` to use, an `operation` and that
+     * operation's options:
+     * - `get` returns the entries that match `where`, or all of them without it.
+     *   `fields` picks what each entry returns, `sort` and `sortDirection` order the
+     *   entries, and `limit` caps how many come back.
+     * - `create` saves `data` and returns the new entry.
+     * - `update` saves `data` to the entries that match `where` and returns
+     *   `{ updated: <count> }`.
+     * - `delete` removes the entries that match `where` and returns
+     *   `{ deleted: <count> }`.
+     * - `verify` and `unverify` change whether an entry is verified. `verification`
+     *   holds the options.
      *
      * `where` is a list of conditions that must all match: `{ entryId }` or
-     * `{ fieldId, value }` (exact match on that column).
-     * - `get`: returns matching entries; all entries without `where`. With
-     *   `fuzzySearch: { parameters: [{ fieldId, term, weight }], threshold }` it
-     *   returns entries whose weighted trigram similarity to the terms is at least
-     *   `threshold` (0 to 1), most similar first, each with a `similarity_score`.
-     *   Weights must be above 0 and add up to 1; without `limit`, at most 10,000
-     *   entries come back.
-     * - `create`: pass `data`; returns the created entry.
-     * - `update`: pass `data` and `where`; returns `{ updated: <count> }`.
-     * - `delete`: pass `where`; returns `{ deleted: <count> }`.
+     * `{ fieldId, value }`, with an optional `operator`. To act on one entry, you can
+     * pass `entryId` instead. `relations` saves related entries.
+     *
+     * To rank a `get` by similarity, pass
+     * `fuzzySearch: { parameters: [{ fieldId, term, weight }], threshold }`. It returns
+     * entries that score at least `threshold` (0 to 1), most similar first, each with a
+     * `similarity_score`. Weights must be above 0 and add up to 1. Without `limit`, at
+     * most 10,000 entries come back.
      *
      * @example
      * ```ts
@@ -800,13 +808,22 @@ export const getFormContext = (formUuid: string) => {
      * can't be combined with `merge`. Each packet is a list of document IDs, or
      * `{ name, documents, fileName }` to name it and its merged file.
      *
-     * A signer's `excludedDocuments` hides documents from that signer in DocuSign,
-     * by template ID, `quik:<form_id>` or document reference.
+     * In a DocuSign envelope, everyone sees every document by default. To hide some
+     * from a signer, set `excludedDocuments` on their `signers` entry to a list of
+     * template IDs, document references, `quik:<form_id>` for every copy of a Quik form,
+     * or positions starting at 0 when each template produces one PDF:
+     * - The signer needs an email. Every entry for that person that sets exclusions must
+     *   set the same ones.
+     * - DocuSign shows signers every document that has fields. Each signer must exclude
+     *   other signers' documents they have no fields on, or generation fails.
+     * - Exclusions don't work with `merge` or `download`. If you set `envelopeAction`,
+     *   use `sign`, or `open_in_editor` offering Sign or Draft.
+     * - With `mergeGroups`, exclude every document in the packet you want to hide.
      *
-     * `ccRecipients` (DocuSign only) adds completion copies: an email, or
-     * `{ email, name, excludedDocuments, excludedPackets }`, where
-     * `excludedDocuments` hides documents by 0-based position (not with
-     * `mergeGroups`) and `excludedPackets` hides named `mergeGroups` packets.
+     * `ccRecipients` (DocuSign only) adds people who get a completed copy: an email, or
+     * `{ email, name, excludedDocuments, excludedPackets }`. For them,
+     * `excludedDocuments` is a list of positions starting at 0 and can't be used with
+     * `mergeGroups`, and `excludedPackets` is a list of packet names from `mergeGroups`.
      *
      * @example
      * ```ts
