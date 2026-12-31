@@ -534,26 +534,75 @@ export const columnFitFinalizer: Finalizer = {
               contentMinimum(cell, now).width
             );
           });
+      const beside = (row: NfNode, cell: NfNode): NfNode | undefined => {
+        const freshIds = new Set(added(row).map((c) => c.id));
+        const cells = arr<NfNode>(row.cells);
+        const at = cells.indexOf(cell);
+        return (
+          cells
+            .slice(0, at)
+            .reverse()
+            .find((c) => !freshIds.has(c.id)) ??
+          cells.slice(at + 1).find((c) => !freshIds.has(c.id))
+        );
+      };
+      const spanOf = (cell: NfNode) => {
+        const f = typeof cell.style === 'string' ? now[cell.style] ?? {} : {};
+        return Math.max(1, Number(f.columnSpan) || 1);
+      };
+      // A new column takes one width in every row, from a cell beside it spanning one column, so its rows line up
+      const newColumns = Math.max(...rows.map((r) => added(r).length));
+      const columnWidths = Array.from({ length: newColumns }, (_, k) => {
+        const besides = rows
+          .map((r) => added(r)[k] && beside(r, added(r)[k]))
+          .filter((c): c is NfNode => !!c);
+        const single = besides.find((c) => spanOf(c) === 1);
+        if (single) return points(single);
+        return besides.length ? points(besides[0]) / spanOf(besides[0]) : NaN;
+      });
       let changed = false;
+      let copied: NfNode[] = [];
       for (const row of rows) {
         const fresh = added(row);
         const freshIds = new Set(fresh.map((c) => c.id));
         const kept = arr<NfNode>(row.cells).filter((c) => !freshIds.has(c.id));
-        const freshWidth = fresh.reduce((n, c) => n + points(c), 0);
-        const keptWidth = kept.reduce((n, c) => n + points(c), 0);
+        // A new Auto cell beside point widths lands a sliver wide, so it takes its column's width and narrows with the others
+        const unsized = kept.some((c) => widthOf(now, c).type === 'Point')
+          ? fresh.filter(
+              (c) =>
+                widthOf(now, c).type === 'Auto' &&
+                Number.isFinite(columnWidths[fresh.indexOf(c)])
+            )
+          : [];
+        for (const cell of unsized) {
+          cell.style = formats.intern({
+            ...(typeof cell.style === 'string'
+              ? formats.get(cell.style) ?? {}
+              : {}),
+            preferredWidth: round(columnWidths[fresh.indexOf(cell)]),
+            preferredWidthType: 'Point'
+          });
+          ids.push(cell.id);
+        }
+        if (!copied.length) copied = unsized;
+        const fitting = [...kept, ...unsized];
+        const freshWidth = fresh
+          .filter((c) => !unsized.includes(c))
+          .reduce((n, c) => n + points(c), 0);
+        const keptWidth = fitting.reduce((n, c) => n + points(c), 0);
         if (!Number.isFinite(freshWidth + keptWidth)) continue;
         if (freshWidth + keptWidth <= room + 0.5) continue;
         if (!(room - freshWidth > 0)) continue;
         // in proportion, but no column under what its longest word needs (review D7)
         const fittedPts = fitColumns(
-          kept.map((c) => points(c)),
-          kept.map(
+          fitting.map((c) => points(c)),
+          fitting.map(
             (c) => columnMinimum[arr<NfNode>(row.cells).indexOf(c)] ?? 0
           ),
           room - freshWidth
         );
         const freshUnit = widthOf(now, fresh[0]).type;
-        for (const [k, cell] of kept.entries()) {
+        for (const [k, cell] of fitting.entries()) {
           const own = widthOf(now, cell).type;
           const unit =
             own !== 'Auto' ? own : freshUnit !== 'Auto' ? freshUnit : 'Point';
@@ -569,11 +618,19 @@ export const columnFitFinalizer: Finalizer = {
             preferredWidth: width,
             preferredWidthType: unit
           });
-          ids.push(cell.id);
+          if (!unsized.includes(cell)) ids.push(cell.id);
         }
         changed = true;
       }
       if (changed) tables.push(table.id);
+      if (copied.length)
+        fitted.push(
+          `table ${
+            table.id
+          }: the new column was written with no width, so it takes the width of the column beside it, ${copied
+            .map((c) => round(points(c)))
+            .join(', ')} pt`
+        );
     }
     const summaries = [
       ...(tables.length

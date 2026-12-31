@@ -759,8 +759,13 @@ export class DocumentSession {
           kept.set(from, to);
       }
     }
+    // Hand back only format ids the committed document holds
+    const holds = (id: string) =>
+      view.get(id) !== undefined || id in view.nf.formats;
     return Object.fromEntries(
-      Object.entries(mapping).map(([tmp, id]) => [tmp, kept.get(id) ?? id])
+      Object.entries(mapping)
+        .map(([tmp, id]) => [tmp, kept.get(id) ?? id])
+        .filter(([, id]) => holds(id))
     );
   }
 

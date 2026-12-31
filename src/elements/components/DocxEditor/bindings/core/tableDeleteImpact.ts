@@ -9,7 +9,9 @@
 // on reference resolution; nothing here re-implements it.
 
 import { applyRules, ApplyRulesResult } from './engine';
-import { parseTag } from './tagDsl';
+import { parseExpression } from './formula';
+import { scanBindings } from './sfdtAdapter';
+import { formatTag, parseTag } from './tagDsl';
 import { SfdtBlock, SfdtDocument, SfdtRow } from './sfdtTypes';
 
 export interface OrphanedFormula {
@@ -18,12 +20,18 @@ export interface OrphanedFormula {
   tags: string[];
 }
 
+export interface FormulaRewrite {
+  fromTag: string;
+  toTag: string;
+}
+
 export interface TableDeleteImpact {
   /** What is being deleted, for the confirmation copy. */
   scope: 'table' | 'row' | 'range';
   /** Bound table id when the block is a tagged wrapper, else null. */
   tableId: string | null;
   orphans: OrphanedFormula[];
+  rewrites?: FormulaRewrite[];
 }
 
 /** Rows of the table at (section, block): a bare table or a cc-wrapped one. */
@@ -141,11 +149,83 @@ export function analyzeRowDeleteImpact(
     ? trimmedBlock?.rows
     : trimmedBlock?.blocks?.find((child) => Array.isArray(child.rows))?.rows;
   trimmedRows?.splice(rowStart, rowEnd - rowStart + 1);
+  const orphans = analyzeBindingOrphans(doc, trimmed);
+  const rewrites = orphans.length ? sumRewrites(doc, trimmed, orphans) : [];
   return {
     scope: 'row',
     tableId: boundTableId(block),
-    orphans: analyzeBindingOrphans(doc, trimmed)
+    orphans: rewrites.length ? [] : orphans,
+    rewrites
   };
+}
+
+/**
+ * Each stranded sum's tag without the names the delete removed, or none unless
+ * every stranded formula then evaluates again
+ */
+function sumRewrites(
+  doc: SfdtDocument,
+  trimmed: SfdtDocument,
+  orphans: OrphanedFormula[]
+): FormulaRewrite[] {
+  const surviving = new Set(
+    scanBindings(trimmed).occurrences.map((occurrence) => occurrence.name)
+  );
+  const removed = new Set(
+    scanBindings(doc)
+      .occurrences.map((occurrence) => occurrence.name)
+      .filter((name) => !surviving.has(name))
+  );
+  const rewrites: FormulaRewrite[] = [];
+  for (const tag of orphans.flatMap((orphan) => orphan.tags)) {
+    const def = parseTag(tag);
+    if (def?.kind !== 'formula') continue;
+    const ast = parseExpression(def.expression);
+    const args = topLevelArgs(def.expression);
+    if (!('op' in ast) || ast.op !== 'sum' || args.length !== ast.args.length)
+      continue;
+    const kept = args.filter((arg) => !removed.has(arg));
+    if (!kept.length || kept.length === args.length) continue;
+    rewrites.push({
+      fromTag: tag,
+      toTag: formatTag({ ...def, expression: `sum(${kept.join(',')})` })
+    });
+  }
+  if (!rewrites.length) return [];
+  const rewritten = JSON.parse(JSON.stringify(trimmed)) as SfdtDocument;
+  retagContentControls(rewritten, rewrites);
+  return analyzeBindingOrphans(doc, rewritten).length ? [] : rewrites;
+}
+
+/** The arguments of a call like `sum(a,b)`, as written */
+function topLevelArgs(expression: string): string[] {
+  const body = expression.slice(
+    expression.indexOf('(') + 1,
+    expression.lastIndexOf(')')
+  );
+  const args: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === '(') depth++;
+    else if (body[i] === ')') depth--;
+    else if (body[i] === ',' && !depth) {
+      args.push(body.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  args.push(body.slice(start).trim());
+  return args;
+}
+
+function retagContentControls(node: unknown, rewrites: FormulaRewrite[]): void {
+  if (!node || typeof node !== 'object') return;
+  const props = (node as { contentControlProperties?: { tag?: string } })
+    .contentControlProperties;
+  const rewrite = rewrites.find(({ fromTag }) => fromTag === props?.tag);
+  if (props && rewrite) props.tag = rewrite.toTag;
+  for (const value of Object.values(node as Record<string, unknown>))
+    retagContentControls(value, rewrites);
 }
 
 /**

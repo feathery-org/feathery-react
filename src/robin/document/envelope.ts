@@ -1215,11 +1215,13 @@ export const bindingErrorSchema = z.looseObject({
 });
 export type BindingError = z.output<typeof bindingErrorSchema>;
 
-/** A paragraph style that makes a paragraph an item of one of the document's lists */
+/** A list the document's paragraphs use, by listId, with how its items are marked */
 export const listStyleSchema = z.looseObject({
-  name: z.string().min(1),
+  name: z.string().min(1).optional(),
   listId: z.int(),
-  look: z.enum(['bullet', 'numbered'])
+  look: z.enum(['bullet', 'numbered']),
+  marker: z.string(),
+  font: z.string().optional()
 });
 export type ListStyle = z.output<typeof listStyleSchema>;
 

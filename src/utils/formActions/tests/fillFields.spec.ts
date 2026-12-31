@@ -1,6 +1,10 @@
 import internalState from '../../internalState';
 import { fillFields } from '../fillFields';
 import * as formActionUtils from '../utils';
+import {
+  _clearShownHubRecords,
+  isHostWrittenValue
+} from '../../shownHubRecords';
 
 // The real first-interaction release needs a configured client, covered in utils.spec
 let markInteraction: jest.SpyInstance;
@@ -45,6 +49,7 @@ describe('fillFields', () => {
 
   afterEach(() => {
     delete (internalState as any)[formUuid];
+    _clearShownHubRecords();
   });
 
   it('reports a form that has not loaded as a failed call', async () => {
@@ -82,6 +87,18 @@ describe('fillFields', () => {
     expect(state.formActions.changeValue).toHaveBeenCalledTimes(1);
     expect(runFieldChangeLogic.mock.calls[0][0].servar.key).toBe('name');
     expect(settled).toBe(true);
+  });
+
+  it('records the values it wrote as the host’s own, and not one the form refused', async () => {
+    makeState(jest.fn());
+
+    await fillFields(formUuid, [
+      { key: 'name', value: 'entry-9' },
+      { key: 'missing', value: 'entry-7' }
+    ]);
+
+    expect(isHostWrittenValue(formUuid, 'entry-9')).toBe(true);
+    expect(isHostWrittenValue(formUuid, 'entry-7')).toBe(false);
   });
 
   it('counts a fill as the person interacting with the form', async () => {

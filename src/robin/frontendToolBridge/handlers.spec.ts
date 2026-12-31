@@ -32,6 +32,19 @@ function formContext(overrides: Record<string, unknown> = {}) {
     getTableRows: jest.fn(() => ({ ok: true })),
     deleteTableRow: jest.fn(() => ({ ok: true })),
     triggerTableAction: jest.fn(async () => ({ ok: true })),
+    getHubTableScopes: () => ({
+      ok: true,
+      tables: [{ tableId: 't', fieldValues: {} }]
+    }),
+    getTablePendingEdits: jest.fn(() => ({
+      ok: true,
+      revision: 'r1',
+      edits: 1,
+      deletions: 0,
+      newRows: 0,
+      blocked: true
+    })),
+    saveTableEdits: jest.fn(async () => ({ ok: true })),
     liveDocument: liveDocument().accessor,
     ...overrides
   } as unknown as FormContext;
@@ -66,6 +79,7 @@ describe('the action map', () => {
       'trigger_table_action',
       'set_table_findings',
       'focus_table_cell',
+      'save_table_edits',
       'document_write',
       'document_resolve'
     ]);
@@ -75,6 +89,78 @@ describe('the action map', () => {
 });
 
 describe('form actions', () => {
+  const scalar = { rowIndex: 0, fieldKey: 'name', value: 'Alice' };
+  const link = { rowIndex: 0, fieldKey: 'house', relation: { add: ['house'] } };
+  const immediate = { ok: false, reason: 'not_buffered', message: 'Immediate' };
+
+  test.each([
+    ['add_table_row', {}],
+    ['delete_table_row', { rowIndex: 0 }],
+    ['set_table_cells', { cells: [scalar] }],
+    ['set_table_cells', { cells: [scalar, link] }]
+  ] as const)(
+    'refuses every immediate hub write through %s %j',
+    async (name, args) => {
+      const rows = ['Ada'];
+      const actions = actionsFor(
+        formContext({
+          getTablePendingEdits: () => immediate,
+          addTableRow: () => rows.push(''),
+          deleteTableRow: () => rows.pop(),
+          setTableCells: () => {
+            rows[0] = 'Alice';
+          }
+        })
+      );
+      for (let i = 0; i < 50; i++) {
+        const result = await actions[name].run({ tableId: 't', ...args });
+        expect(rows).toEqual(['Ada']);
+        expect(result).toMatchObject(immediate);
+      }
+    }
+  );
+
+  test('rechecks scope after a step change and preserves a classic non-hub edit', async () => {
+    const loading = { ok: false, reason: 'not_loaded', message: 'Loading' };
+    let loaded = false;
+    const actions = actionsFor(
+      formContext({
+        getHubTableScopes: () => (loaded ? { ok: true, tables: [] } : loading),
+        getTablePendingEdits: () => immediate
+      })
+    );
+    const remove = () =>
+      actions.delete_table_row.run({ tableId: 't', rowIndex: 0 });
+    await expect(remove()).resolves.toEqual(loading);
+    loaded = true;
+    await expect(remove()).resolves.toEqual({ ok: true });
+  });
+
+  test('refuses a hub buffer without a revision', async () => {
+    const actions = actionsFor(
+      formContext({ getTablePendingEdits: () => ({ ok: true, revision: '' }) })
+    );
+    await expect(
+      actions.delete_table_row.run({ tableId: 't', rowIndex: 0 })
+    ).resolves.toMatchObject({ ok: false });
+  });
+
+  test('routes mixed cell writes together without exposing an unscoped option search', async () => {
+    const setTableCells = jest.fn(() => ({
+      ok: true,
+      applied: [],
+      rejected: []
+    }));
+    const actions = actionsFor(formContext({ setTableCells }));
+    expect(actions.search_table_relation_options).toBeUndefined();
+    const cells = [
+      { rowIndex: 0, fieldKey: 'name', value: 'Alice' },
+      { rowIndex: 0, fieldKey: 'house', relation: { add: ['house'] } }
+    ];
+    await actions.set_table_cells.run({ tableId: 't', cells });
+    expect(setTableCells).toHaveBeenCalledWith('t', cells);
+  });
+
   test('answers that the form has not loaded before it has', async () => {
     const actions = actionsFor(null);
     await expect(actions.get_form_state.run({})).resolves.toEqual({
@@ -105,6 +191,11 @@ describe('form actions', () => {
       actionLabel: 'Approve',
       rowIndex: 0
     });
+    await actions.get_table_pending_edits.run({ tableId: 'table-1' });
+    await actions.save_table_edits.run({
+      tableId: 'table-1',
+      expectedRevision: 'rev-1'
+    });
 
     expect(context.fillFields).toHaveBeenCalledWith(fields);
     expect(context.clickElement).toHaveBeenCalledWith('button-1', 2);
@@ -116,6 +207,8 @@ describe('form actions', () => {
       { rowIndex: 0 },
       'Approve'
     );
+    expect(context.getTablePendingEdits).toHaveBeenCalledWith('table-1');
+    expect(context.saveTableEdits).toHaveBeenCalledWith('table-1', 'rev-1');
   });
 });
 

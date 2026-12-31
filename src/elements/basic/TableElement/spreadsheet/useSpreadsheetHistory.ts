@@ -1,5 +1,12 @@
 import { useCallback, useRef, useState } from 'react';
 import { CellWrite } from '../types';
+import {
+  composeEdit,
+  isRelationEdit,
+  linkedIds,
+  rebaseRelation,
+  TableRelations
+} from './relationEdits';
 import { CellPatch } from './model';
 
 type SpreadsheetCommand = {
@@ -25,7 +32,8 @@ const EMPTY_HISTORY: HistoryStacks = { past: [], future: [] };
  * rather than silently diverging from the backend.
  */
 export function useSpreadsheetHistory(
-  applyWrites: (writes: CellWrite[]) => void
+  applyWrites: (writes: CellWrite[]) => void,
+  relations?: TableRelations
 ) {
   const [stacks, setStacks] = useState<HistoryStacks>(EMPTY_HISTORY);
   // The stacks are read through a ref so undo/redo can apply their writes
@@ -39,7 +47,33 @@ export function useSpreadsheetHistory(
   }, []);
 
   const applyRef = useRef(applyWrites);
-  applyRef.current = applyWrites;
+  applyRef.current = (writes) => {
+    const composed: CellWrite[] = [];
+    for (const write of writes) {
+      const { rowIndex, fieldKey, value } = write;
+      if (!relations?.columns[fieldKey]) {
+        composed.push(write);
+        continue;
+      }
+      if (!isRelationEdit(value) || !relations.editable(rowIndex, fieldKey))
+        continue;
+      const { base, pending, membership } = relations.state(rowIndex, fieldKey);
+      // Single picks and clears replace the current selection, even after rollback.
+      if (!relations.columns[fieldKey].many) {
+        composed.push({ ...write, value: rebaseRelation(base, value, false) });
+        continue;
+      }
+      const known = linkedIds(membership);
+      // A saved addition may now be beyond the listed links.
+      if (base.count > base.items.length)
+        value.removed.forEach((id) => {
+          if (!membership.has(id)) known.add(id);
+        });
+      const edit = composeEdit(base, pending, value, true, known);
+      composed.push({ ...write, value: edit });
+    }
+    if (composed.length) applyWrites(composed);
+  };
 
   const execute = useCallback(
     (label: string, patches: CellPatch[]) => {
@@ -98,6 +132,9 @@ function toWrites(
   return patches.map((patch) => ({
     fieldKey: patch.fieldKey,
     rowIndex: patch.rowIndex,
-    value: patch[value]
+    value:
+      value === 'before' && typeof patch.before === 'function'
+        ? patch.before()
+        : patch[value]
   }));
 }

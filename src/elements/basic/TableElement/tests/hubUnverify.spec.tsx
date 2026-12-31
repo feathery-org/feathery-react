@@ -334,7 +334,43 @@ describe('auto-validating Data Hub rows on save', () => {
   });
 });
 
-describe('deleting a row right after its save auto-verified it', () => {
+describe('deleting a staged row with auto-verification enabled', () => {
+  test('a queued classic edit is skipped and cannot auto-verify a deleted row', async () => {
+    const dataHubAction = mockHub(async ({ operation }) => {
+      if (operation === 'delete') return { deleted: 0 };
+      if (operation === 'verify') return { verified_count: 1 };
+      return { updated: 1 };
+    });
+    const { result } = setup(dataHubAction, { hub_auto_verify: true });
+    await waitFor(() => expect(result.current.entryIds).toHaveLength(2));
+    dataHubAction.mockClear();
+
+    act(() => {
+      result.current.handleCellEdit(key('email'), 1, 'bob@x.io');
+      result.current.handleDeleteRow(1);
+    });
+    await waitFor(() => expect(result.current.saving).toBe(false));
+    expect(dataHubAction).toHaveBeenCalledTimes(1);
+    expect(dataHubAction).toHaveBeenCalledWith({
+      operation: 'delete',
+      hubId: 'hub1',
+      verification: 'unverified',
+      where: [{ entryId: 'entry2' }]
+    });
+
+    // A failed delete restores the classic display, without requeuing the edit.
+    expect(result.current.hubFieldValues[key('email')][1]).toBe('bob@x.io');
+    act(() => result.current.handleCellEdit(key('name'), 1, 'Robert'));
+    await waitFor(() => expect(result.current.saving).toBe(false));
+    expect(dataHubAction.mock.calls[1][0]).toEqual({
+      operation: 'update',
+      hubId: 'hub1',
+      verification: 'unverified',
+      where: [{ entryId: 'entry2' }],
+      data: { name: 'Robert' }
+    });
+  });
+
   test('scopes the delete to the set the row ended up in', async () => {
     let finishUpdate: () => void = () => {};
     const dataHubAction = mockHub(({ operation }) => {

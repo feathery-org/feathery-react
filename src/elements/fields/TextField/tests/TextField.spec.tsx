@@ -4,7 +4,8 @@ import {
   createTextFieldProps,
   createStatefulAcceptHandler,
   getMockFieldValue,
-  resetMockFieldValue
+  resetMockFieldValue,
+  setMockFieldValue
 } from './test-utils';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import TextField from '../index';
@@ -158,5 +159,44 @@ describe('TextField - Base Functionality', () => {
 
       expect(input().value).toBe('Mr. John Jr.');
     });
+  });
+
+  describe('Filler input vs mask sync', () => {
+    const undoByKeyboard = () =>
+      fireEvent.keyDown(input(), { key: 'z', keyCode: 90, metaKey: true });
+    const undoByBrowser = () =>
+      input().dispatchEvent(
+        new InputEvent('beforeinput', {
+          inputType: 'historyUndo',
+          bubbles: true,
+          cancelable: true
+        })
+      );
+
+    it.each([
+      ['keyboard', undoByKeyboard],
+      ['browser', undoByBrowser]
+    ])(
+      'reports a %s undo of a value logic set as filler input',
+      (_source, undo) => {
+        const element = createTextFieldElement('text_field');
+        const onAccept = createStatefulAcceptHandler();
+        const props = createTextFieldProps(element, { onAccept });
+        const { rerender } = render(<TextField {...props} />);
+        setMockFieldValue('logic');
+        rerender(<TextField {...props} element={{ ...element }} />);
+        onAccept.mockClear();
+
+        act(() => {
+          input().focus();
+          undo();
+        });
+
+        expect(input().value).toBe('');
+        expect(onAccept).toHaveBeenLastCalledWith('', expect.anything(), {
+          isMaskSync: false
+        });
+      }
+    );
   });
 });

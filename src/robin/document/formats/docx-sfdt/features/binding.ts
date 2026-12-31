@@ -25,9 +25,6 @@ import type { NfNode, NormalForm } from '../../../tree';
 import { fromNormalForm } from '../adapter/fromNormalForm';
 import { toNfKey } from '../adapter/keys';
 
-/** A content control's title is its tag cut to this many characters (all 84 flagship controls). */
-export const TITLE_CAP = 60;
-
 const VIEW_ORDER = [
   'table',
   'name',

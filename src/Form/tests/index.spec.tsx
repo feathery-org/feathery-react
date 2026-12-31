@@ -28,6 +28,16 @@ import {
   UNSAVED_DOCX_MESSAGE
 } from '../../elements/components/DocxEditor/docxDirtyRegistry';
 import { hasUnsavedWork, setUnsavedWork } from '../../utils/unsavedWork';
+import {
+  getFieldsSetOnlyByLogic,
+  markFieldsSetByLogic,
+  resetFieldValueSources
+} from '../../utils/fieldValueSources';
+import {
+  ACTION_ADD_REPEATED_ROW,
+  ACTION_REMOVE_REPEATED_ROW,
+  ACTION_STORE_FIELD
+} from '../../utils/elementActions';
 
 let originalFetchForm: any;
 
@@ -159,6 +169,158 @@ describe('validation feedback navigation', () => {
       );
       expect(typingField).toHaveFocus();
       if (announcement) expect(announcement).toBeEmptyDOMElement();
+    }
+  );
+});
+
+describe('field value sources', () => {
+  beforeEach(() => resetFieldValueSources());
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    delete fieldValues.approved;
+    delete fieldValues.country;
+    delete fieldValues.options;
+    delete fieldValues.guests;
+    delete (internalState as any)['iid-repeat-row'];
+  });
+
+  it('counts a store-field button as a non-logic write of a field logic set', async () => {
+    render(<JSForm formId='f1' _internalId='iid-store-field' />);
+    await screen.findByTestId('btn');
+    markFieldsSetByLogic(['approved']);
+
+    await act(async () => {
+      await GridMod._spies.form.runElementActions({
+        actions: [
+          {
+            type: ACTION_STORE_FIELD,
+            custom_store_field_key: 'approved',
+            custom_store_value: true
+          }
+        ],
+        element: { id: 'b1', properties: {} },
+        elementType: 'button',
+        submit: false
+      });
+    });
+
+    expect(getFieldsSetOnlyByLogic(['approved'])).toEqual([]);
+  });
+
+  it('counts writes that bypass changeValue, such as a checkbox group or an address pick', async () => {
+    render(<JSForm formId='f1' _internalId='iid-direct-write' />);
+    await screen.findByTestId('btn');
+    markFieldsSetByLogic(['country', 'options', 'untouched']);
+
+    act(() => {
+      GridMod._spies.form.updateFieldValues({ country: 'CA', options: ['b'] });
+    });
+
+    expect(
+      getFieldsSetOnlyByLogic(['country', 'options', 'untouched'])
+    ).toEqual(['untouched']);
+  });
+
+  it('counts a filler who enters the value logic already set', async () => {
+    render(<JSForm formId='f1' _internalId='iid-same-value' />);
+    await screen.findByTestId('btn');
+    fieldValues.country = 'US';
+    markFieldsSetByLogic(['country']);
+
+    act(() => {
+      GridMod._spies.form.updateFieldValues({ country: 'US' });
+    });
+
+    expect(getFieldsSetOnlyByLogic(['country'])).toEqual([]);
+  });
+
+  it('leaves a field logic set as set by logic when a hide-if rule resets it', async () => {
+    jest
+      .spyOn(FormHelperMod, 'mapFormSettingsResponse')
+      .mockReturnValue({ clearHideIfFields: true });
+    jest
+      .spyOn(FieldHelperMod, 'getFieldValue')
+      .mockReturnValue({ value: 'yes', valueList: undefined });
+    ClientMod._spies.state.steps = [
+      {
+        key: 'step-1',
+        id: 's1',
+        servar_fields: [
+          {
+            id: 'field-0',
+            position: [0],
+            properties: {},
+            servar: {
+              id: 'servar-0',
+              key: 'approved',
+              type: 'text_field',
+              metadata: {}
+            }
+          }
+        ],
+        buttons: [],
+        next_conditions: []
+      }
+    ];
+    HideAndRepeatsMod._spies.visiblePositions = { k: [false] };
+    markFieldsSetByLogic(['approved']);
+
+    render(<JSForm formId='f1' _internalId='iid-hide-if-reset' />);
+    await screen.findByTestId('btn');
+
+    expect(fieldValues.approved).toBe('');
+    expect(getFieldsSetOnlyByLogic(['approved'])).toEqual(['approved']);
+  });
+
+  it('leaves a field logic set as set by logic when a change opts out of marking', async () => {
+    render(<JSForm formId='f1' _internalId='iid-unmarked-change' />);
+    await screen.findByTestId('btn');
+    markFieldsSetByLogic(['country']);
+    const field = { servar: { key: 'country', type: 'text_field' } };
+
+    act(() => {
+      GridMod._spies.form.changeValue('CA', field, null, {
+        markSetOutsideLogic: false
+      });
+    });
+
+    expect(fieldValues.country).toBe('CA');
+    expect(getFieldsSetOnlyByLogic(['country'])).toEqual(['country']);
+  });
+
+  it.each([
+    [ACTION_ADD_REPEATED_ROW, ['logic'], ['logic', '']],
+    [ACTION_REMOVE_REPEATED_ROW, ['logic', 'second'], ['logic']]
+  ])(
+    'leaves a repeated field logic set as set by logic after %s',
+    async (actionType, initialValues, expectedValues) => {
+      const RepeatMod = jest.requireMock('../../utils/repeat');
+      const container = { id: 'guests-container' };
+      jest.spyOn(RepeatMod, 'getContainerById').mockReturnValue(container);
+      jest.spyOn(RepeatMod, 'getFieldsInRepeat').mockReturnValue([
+        { servar: { key: 'guests', type: 'text_field' } }
+      ]);
+      (internalState as any)['iid-repeat-row'] = {
+        updateFieldOptions: jest.fn()
+      };
+
+      render(<JSForm formId='f1' _internalId='iid-repeat-row' />);
+      await screen.findByTestId('btn');
+      fieldValues.guests = initialValues;
+      markFieldsSetByLogic(['guests']);
+
+      await act(async () => {
+        await GridMod._spies.form.runElementActions({
+          actions: [{ type: actionType, repeat_container: container.id }],
+          element: { id: 'b1', properties: {}, repeat: 1 },
+          elementType: 'button',
+          submit: false
+        });
+      });
+
+      expect(fieldValues.guests).toEqual(expectedValues);
+      expect(getFieldsSetOnlyByLogic(['guests'])).toEqual(['guests']);
     }
   );
 });

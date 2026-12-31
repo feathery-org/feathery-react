@@ -4,7 +4,7 @@ import Form, { JSForm, Props as FormProps, StyledContainer } from './Form';
 import {
   init,
   updateUserId,
-  setFieldValues,
+  setFieldValuesByLogic as setFieldValues,
   getFieldValues,
   updateTheme
 } from './utils/init';

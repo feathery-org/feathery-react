@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ConnectAccountModal from './ConnectAccountModal';
+import { ConnectionLockedError } from './errors';
 
 // A fake config component that lets tests trigger `onError` directly, since
 // the real `box` stub (BoxFolderPicker) never calls it.
@@ -93,6 +94,29 @@ describe('ConnectAccountModal', () => {
     await waitFor(() =>
       expect(screen.getByText('Change account')).not.toBeDisabled()
     );
+  });
+
+  it('stops offering Change account once the connection is refused as locked', async () => {
+    const message =
+      'This connection was set up by another user. Only they can change it.';
+    const onChangeAccount = jest
+      .fn()
+      .mockResolvedValue(new ConnectionLockedError(message));
+    render(
+      <ConnectAccountModal
+        {...baseProps}
+        provider='docusign'
+        onChangeAccount={onChangeAccount}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Change account'));
+
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(screen.queryByText('Change account')).toBeNull();
+    expect(
+      screen.getByText('This connection was set up by another user.')
+    ).toBeTruthy();
   });
 
   it('renders nothing when show is false', () => {

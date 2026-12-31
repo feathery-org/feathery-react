@@ -49,8 +49,8 @@ const chooseOption = (name: string | RegExp) => {
   fireEvent.click(within(listbox).getByRole('option', { name }));
 };
 const NEW_ACCOUNT_OPTION = 'Connect a new account...';
-// Waits for the folder picker's browse call *and* its resulting render, so
-// BoxFolderPicker's post-fetch state updates settle inside act().
+// Waits for the folder picker's browse call, empty-state render, and parent
+// footer action effect so BoxFolderPicker's post-fetch updates settle in act().
 const pickerLoaded = async (
   props: ReturnType<typeof createProps>,
   calls: number
@@ -59,6 +59,11 @@ const pickerLoaded = async (
     expect(props.client.browseAccountResources).toHaveBeenCalledTimes(calls)
   );
   await screen.findByText('This folder does not contain any folders.');
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: 'Select “All Files”' })
+    ).toBeEnabled()
+  );
 };
 
 describe('saved Box credentials', () => {

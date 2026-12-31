@@ -20,15 +20,7 @@ type ChoiceMenuProps = {
   onCancel: () => void;
 };
 
-/** The menu under a dropdown cell. Focus stays on the grid, which drives the
- * highlight (see `useGridInteractions`), so closing it never strands the keys. */
-export function ChoiceMenu({
-  choices,
-  value,
-  label,
-  onPick,
-  onCancel
-}: ChoiceMenuProps) {
+export function useMenuPlacement(size: number) {
   const ref = React.useRef<HTMLDivElement>(null);
   const [above, setAbove] = React.useState(false);
 
@@ -53,7 +45,21 @@ export function ChoiceMenu({
         viewportHeight: boxBottom - boxTop
       }).above
     );
-  }, []);
+  }, [size]);
+
+  return { ref, above };
+}
+
+/** The menu under a dropdown cell. Focus stays on the grid, which drives the
+ * highlight (see `useGridInteractions`), so closing it never strands the keys. */
+export function ChoiceMenu({
+  choices,
+  value,
+  label,
+  onPick,
+  onCancel
+}: ChoiceMenuProps) {
+  const { ref, above } = useMenuPlacement(choices.length);
 
   // Keep the highlighted row in view as the arrow keys move it.
   React.useEffect(() => {

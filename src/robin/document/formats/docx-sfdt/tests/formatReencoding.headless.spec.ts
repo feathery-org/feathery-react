@@ -149,4 +149,36 @@ describe('writes the editor re-encodes land', () => {
     expect(write).toMatchObject({ ok: true, committed: true });
     expect((await native()).sections[0].blocks[0].paragraphFormat).toMatchObject({ lineSpacing: 0.93, lineSpacingType: 'Multiple' });
   });
+
+  it('moving every paragraph off a list of their own lands, though the editor drops the list (Hilb ef32ffbe)', async () => {
+    const bullet = { characterFormat: { fontFamily: 'Symbol' }, followCharacter: 'Tab', listLevelPattern: 'Bullet', numberFormat: '', paragraphFormat: { leftIndent: 36, firstLineIndent: -18 }, restartLevel: 0, startAt: 0 };
+    await lane.call('open', doc([{ sectionFormat: page(), blocks: [para('Binding Requirements'), para('Signed disclosure form', { listFormat: { listId: 2, listLevelNumber: 0 } }), para('Response to recommendations', { listFormat: { listId: 2, listLevelNumber: 0 } })], headersFooters: {} }], {
+      styles: [
+        { name: 'Normal', type: 'Paragraph', paragraphFormat: { borders: BORDERS, listFormat: {} }, characterFormat: {}, next: 'Normal' },
+        { name: 'List Bullet', type: 'Paragraph', paragraphFormat: { borders: BORDERS, listFormat: { listId: 1 } }, characterFormat: {}, basedOn: 'Normal', next: 'List Bullet' }
+      ],
+      lists: [{ abstractListId: 1, levelOverrides: [], listId: 1 }, { abstractListId: 2, levelOverrides: [], listId: 2 }],
+      abstractLists: [{ abstractListId: 1, levels: [bullet] }, { abstractListId: 2, levels: [bullet] }]
+    }));
+    const items = [await nodeAt(['sections', 0, 'blocks', 1]), await nodeAt(['sections', 0, 'blocks', 2])];
+    const ids = items.map((n) => n.id);
+
+    const write = await dispatch('write', { intent: 'bullet the requirements', scope: { ids }, changes: [{ kind: 'set', target: { ids, shape: Object.fromEntries(items.map((n) => [n.id, n.shape])) }, props: { listFormat: { listId: 1, listLevelNumber: 0 } } }] });
+
+    expect(write).toMatchObject({ ok: true, committed: true });
+    expect((await native()).lists.map((l: any) => l.listId)).toEqual([1]);
+  });
+
+  it('a paragraph inserted beside pictures the person added lands (Hilb 25c87b7c)', async () => {
+    await lane.call('open', doc([{ sectionFormat: page(), blocks: [para('Location Schedule'), para(''), para(''), para('')], headersFooters: {} }]));
+    const picture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    await lane.call('userInsertImage', '0;1;0', picture, 450, 337.5);
+    await lane.call('userInsertImage', '0;3;0', picture, 450, 337.5);
+    const anchor = await lane.call<string>('idAt', ['sections', 0, 'blocks', 3]);
+    const section = await nodeAt(['sections', 0]);
+
+    const write = await dispatch('write', { intent: 'add a banner above the picture', scope: { ids: [section.id, anchor] }, changes: [{ kind: 'insert_before', anchor, container: section.shape, node: { kind: 'paragraph', inlines: [{ kind: 'run', text: 'Location #2' }] } }] });
+
+    expect(write).toMatchObject({ ok: true, committed: true });
+  });
 });

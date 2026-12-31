@@ -28,7 +28,15 @@ import { authState } from '../auth/LoginForm';
 import { showsFormatInText } from '../elements/fields/TextField/mask';
 import { registerOptionLabels } from './optionLabels';
 import { normalizeAsciiFieldValues } from './ascii';
+import {
+  markFieldsSetByLogic,
+  resetFieldValueSources
+} from './fieldValueSources';
 import { setCspNonce } from './csp';
+import {
+  isSelectionField,
+  toSelectionFieldValue
+} from './fieldHelperFunctions';
 
 export type FeatheryFieldTypes =
   | null
@@ -63,7 +71,6 @@ type InitOptions = {
   collaboratorReview?: '' | 'readOnly' | 'editable';
   /**
    * IDs of forms to fetch during initialization, so they render faster later.
-   * The `firebase` global is available after preloading a form with Firebase login enabled.
    */
   preloadForms?: string[];
   /**
@@ -89,6 +96,14 @@ type InitOptions = {
    * param when not passed.
    */
   linkToken?: string;
+  /**
+   * The form's secret, which lets a login-protected form render in an embed you
+   * trust. Show only one form with a secret per page if it uses API connectors,
+   * AI extractions, invites or document generation.
+   */
+  // The one-form limit lasts until @feathery/client-utils forwards request
+  // options to its header provider.
+  secret?: string;
   /**
    * Content-Security-Policy nonce of the host page. Feathery adds it to every
    * script and style tag it injects, including those inside custom component
@@ -121,6 +136,7 @@ type InitState = {
   // until the link's Continue screen is confirmed, and for expiring links,
   // which are not single use and so never need redeeming.
   linkSecret: string;
+  formSecrets: Record<string, string>;
   // Step keys the user has completed (i.e. submitted), loaded lazily when a
   // stepper renders and updated as the user advances. Used to render stepper
   // completion so a step skipped over (navigated past without submitting)
@@ -153,6 +169,8 @@ const initState: InitState = {
   overrideUserId: false,
   linkToken: '',
   linkSecret: '',
+  secret: '',
+  formSecrets: {},
   language: '',
   formSchemas: {},
   formSessions: {},
@@ -255,6 +273,7 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
   if (options.theme) initState.theme = options.theme;
   if (options.collaboratorId) initState.collaboratorId = options.collaboratorId;
   if (options.linkToken) initState.linkToken = options.linkToken;
+  if (options.secret) initState.secret = options.secret.trim();
   if (options.collaboratorReview)
     initState.collaboratorReview = options.collaboratorReview;
   if (options.cspNonce) setCspNonce(options.cspNonce);
@@ -316,10 +335,13 @@ function init(sdkKey: string, options: InitOptions = {}): Promise<string> {
 function _fetchFormData(formIds: string[]) {
   formIds.forEach((key) => {
     const formClient = new FeatheryClient(key);
-    formClient.fetchCacheForm().then((stepsResponse: any) => {
-      initState.formSchemas[key] = stepsResponse;
-      registerTextVariableFields(stepsResponse);
-    });
+    formClient
+      .fetchCacheForm(undefined, { suppressAuthError: true })
+      .then((stepsResponse: any) => {
+        if (!stepsResponse?.steps) return;
+        initState.formSchemas[key] = stepsResponse;
+        registerTextVariableFields(stepsResponse);
+      });
   });
 }
 
@@ -373,6 +395,7 @@ function resetSubmissionState(): void {
   fieldValues = {};
   filePathMap = {};
   restoredFileKeys.clear();
+  resetFieldValueSources();
   initState.formSessions = {};
   initState.fieldValuesInitialized = false;
 }
@@ -386,7 +409,7 @@ function resetSubmissionState(): void {
  * @remarks
  * Without `merge`, field values from the previous user are cleared, internal `_`
  * URL parameters are stripped, and every rendered form remounts (the page reloads
- * if the user is logged in through {@link LoginForm}).
+ * if the user is logged in).
  *
  * The new ID is saved to the tracking cookie when `userTracking` is `'cookie'`.
  *
@@ -493,6 +516,61 @@ export function normalizeKnownAsciiValues<T extends Record<string, any>>(
   return normalizeAsciiFieldValues(values, fields, fields.size > 0);
 }
 
+// fieldValues is shared by every loaded form, so a key is converted only when
+// every form that has it agrees it is a selection field with the same repeat
+// shape. Keys on no loaded form are left alone.
+export function findSelectionServars(keys: string[]): Map<string, any> {
+  const servarsByKey = new Map<string, any[]>(keys.map((key) => [key, []]));
+  Object.values(initState.formSchemas).forEach((schema) => {
+    Object.values(schema.steps ?? {}).forEach((step: any) => {
+      (step.servar_fields ?? []).forEach(({ servar }: any) =>
+        servarsByKey.get(servar.key)?.push(servar)
+      );
+    });
+  });
+
+  const selectionServars = new Map<string, any>();
+  servarsByKey.forEach((servars, key) => {
+    const [firstServar] = servars;
+    const isUnambiguousSelection =
+      firstServar &&
+      servars.every(
+        (servar) =>
+          isSelectionField(servar) &&
+          Boolean(servar.repeated) === Boolean(firstServar.repeated)
+      );
+    if (isUnambiguousSelection) selectionServars.set(key, firstServar);
+  });
+  return selectionServars;
+}
+
+/**
+ * Store field values from users and the server. Selection fields get the list
+ * shape the backend accepts, and files become the promises file fields expect.
+ */
+function setFieldValues(
+  userVals: FieldValues,
+  rerender = true,
+  skipServerSubmit = false
+): void {
+  const selectionServars = findSelectionServars(Object.keys(userVals));
+  const result: FieldValues = {};
+  Object.entries(userVals).forEach(([key, userVal]) => {
+    const selectionServar = selectionServars.get(key);
+    const value = selectionServar
+      ? toSelectionFieldValue(selectionServar, userVal)
+      : userVal;
+    if (Array.isArray(value))
+      result[key] = value.map((entry) => parseUserVal(entry, key));
+    else result[key] = parseUserVal(value, key);
+  });
+
+  Object.assign(fieldValues, result);
+  if (!skipServerSubmit) defaultClient.submitCustom(result);
+
+  if (rerender) rerenderAllForms();
+}
+
 /**
  * Sets field values for the current user and saves them to Feathery.
  *
@@ -521,22 +599,14 @@ export function normalizeKnownAsciiValues<T extends Record<string, any>>(
  *
  * @category Field values
  */
-function setFieldValues(
+function setFieldValuesByLogic(
   userVals: FieldValues,
   rerender = true,
   skipServerSubmit = false
 ): void {
-  const result: FieldValues = {};
-  Object.entries(userVals).forEach(([key, value]) => {
-    if (Array.isArray(value))
-      result[key] = value.map((entry) => parseUserVal(entry, key));
-    else result[key] = parseUserVal(value, key);
-  });
-
-  Object.assign(fieldValues, result);
-  if (!skipServerSubmit) defaultClient.submitCustom(result);
-
-  if (rerender) rerenderAllForms();
+  setFieldValues(userVals, rerender, skipServerSubmit);
+  // The host page's code sets these values, so they count as set by logic
+  markFieldsSetByLogic(Object.keys(userVals));
 }
 
 /**
@@ -648,12 +718,88 @@ function logFeatheryBadge() {
   );
 }
 
+// Tracks concurrent mounts per formId so unmounting one instance doesn't wipe
+// the secret still needed by another mounted instance of the same form.
+// Passing a per-mount `owner` symbol makes repeated registrations from the same
+// instance (e.g., eager registration on A/B `new_form_id` followed by effect)
+// idempotent so unmount never leaves a leaked entry behind.
+type FormSecretEntry = { secret: string; owner?: symbol };
+const formSecretRefs = new Map<string, FormSecretEntry[]>();
+
+function setFormSecret(formId: string, secret?: string, owner?: symbol) {
+  if (!formId) return;
+  const trimmed = secret?.trim() ?? '';
+  if (trimmed) {
+    const stack = formSecretRefs.get(formId) ?? [];
+    if (owner) {
+      const existingIdx = stack.findIndex((entry) => entry.owner === owner);
+      if (existingIdx !== -1) stack.splice(existingIdx, 1);
+    }
+    stack.push({ secret: trimmed, owner });
+    formSecretRefs.set(formId, stack);
+    initState.formSecrets[formId] = trimmed;
+  } else if (owner) {
+    clearFormSecret(formId, undefined, owner);
+  } else {
+    formSecretRefs.delete(formId);
+    delete initState.formSecrets[formId];
+  }
+}
+
+function clearFormSecret(formId: string, secret?: string, owner?: symbol) {
+  if (!formId) return;
+  const trimmed = secret?.trim() ?? '';
+  if (!trimmed && !owner) {
+    formSecretRefs.delete(formId);
+    delete initState.formSecrets[formId];
+    return;
+  }
+  const stack = formSecretRefs.get(formId);
+  if (stack) {
+    let idx = -1;
+    if (owner) {
+      idx = stack.findIndex((entry) => entry.owner === owner);
+    } else {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].secret === trimmed) {
+          idx = i;
+          break;
+        }
+      }
+    }
+    if (idx !== -1) stack.splice(idx, 1);
+    if (stack.length > 0) {
+      initState.formSecrets[formId] = stack[stack.length - 1].secret;
+      return;
+    }
+    formSecretRefs.delete(formId);
+  }
+  if (owner || initState.formSecrets[formId] === trimmed) {
+    delete initState.formSecrets[formId];
+  }
+}
+
+function clearOwnerFormSecrets(owner: symbol) {
+  for (const [formId, stack] of Array.from(formSecretRefs.entries())) {
+    const remaining = stack.filter((entry) => entry.owner !== owner);
+    if (remaining.length === stack.length) continue;
+    if (remaining.length > 0) {
+      formSecretRefs.set(formId, remaining);
+      initState.formSecrets[formId] = remaining[remaining.length - 1].secret;
+    } else {
+      formSecretRefs.delete(formId);
+      delete initState.formSecrets[formId];
+    }
+  }
+}
+
 export {
   init,
   initInfo,
   updateUserId,
   updateTheme,
   setFieldValues,
+  setFieldValuesByLogic,
   getFieldValues,
   registerKnownFieldKeys,
   registerTextVariableFields,
@@ -661,6 +807,9 @@ export {
   markStepCompleted,
   loadCompletedSteps,
   adoptLinkRedemption,
+  setFormSecret,
+  clearFormSecret,
+  clearOwnerFormSecrets,
   initState,
   initFormsPromise,
   fieldValues,

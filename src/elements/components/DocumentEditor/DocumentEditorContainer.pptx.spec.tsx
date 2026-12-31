@@ -7,7 +7,15 @@ import {
   waitFor
 } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { initState } from '../../../utils/init';
+import {
+  fieldValues,
+  initState,
+  setFieldValuesByLogic
+} from '../../../utils/init';
+import {
+  getFieldsSetOnlyByLogic,
+  resetFieldValueSources
+} from '../../../utils/fieldValueSources';
 import { ACTION_GENERATE_ENVELOPES } from '../../../utils/elementActions';
 import { featheryWindow } from '../../../utils/browser';
 import DocumentEditorContainer from './DocumentEditorContainer';
@@ -147,6 +155,7 @@ const schema = {
             actions: [
               {
                 type: ACTION_GENERATE_ENVELOPES,
+                envelope_action: 'open_in_editor',
                 editor_mode: CONTAINER,
                 documents: [`document-${CONTAINER}`],
                 editor_toolbar_actions: ['download']
@@ -474,6 +483,34 @@ describe('presentation document tabs', () => {
     });
   });
 
+  it('counts a saved deck written to a field logic set as a non-logic write', async () => {
+    initState.sdkKey = 'test-key';
+    setFieldValuesByLogic(
+      { 'packet-files': 'https://example.com/logic.pptx' },
+      false,
+      true
+    );
+    const localSchema = JSON.parse(JSON.stringify(schema));
+    const action = localSchema.steps[0].buttons[0].properties.actions[0];
+    action.editor_toolbar_actions = ['save', 'download'];
+    action.save_document_field_key = 'packet-files';
+    initState.formSchemas = { 'form-key': localSchema };
+    render(<DocumentEditorContainer containerId={CONTAINER} />);
+    await screen.findByTestId('pptx-editor:https://example.com/deck.pptx');
+
+    await act(async () => fireEvent.click(screen.getByTestId('pptx-save')));
+
+    expect(mockSubmitCustom).toHaveBeenLastCalledWith({
+      'packet-files': [
+        'https://example.com/saved.pptx',
+        'https://example.com/second.pptx'
+      ]
+    });
+    expect(getFieldsSetOnlyByLogic(['packet-files'])).toEqual([]);
+    delete fieldValues['packet-files'];
+    resetFieldValueSources();
+  });
+
   it('fires the document-review logic when a PPTX deck is saved', async () => {
     const runDocumentReviewLogic = jest.fn();
     setFormInternalState('form-1', { runDocumentReviewLogic });
@@ -534,6 +571,36 @@ describe('presentation document tabs', () => {
     expect(screen.getAllByRole('tab')).toHaveLength(2);
     fireEvent.click(screen.getByRole('tab', { name: 'Overview.pptx' }));
     await screen.findByTestId('pptx-editor:https://example.com/deck.pptx');
+  });
+
+  it('keeps the tab list in place when switching from DOCX to PDF', async () => {
+    const packet = (featheryWindow() as any)[PENDING_DRAFTS_KEY][CONTAINER];
+    Object.assign(packet.envelopes[1], {
+      type: 'docx',
+      key: 'Letter.docx',
+      file: 'https://example.com/letter.docx'
+    });
+    packet.envelopes.push({
+      id: 'envelope-3',
+      document: 'third-template',
+      key: 'Signed.pdf',
+      file: 'https://example.com/signed.pdf',
+      type: 'pdf',
+      signed: true
+    });
+    render(<DocumentEditorContainer containerId={CONTAINER} />);
+    await screen.findByTestId('pptx-editor:https://example.com/deck.pptx');
+    fireEvent.click(screen.getByRole('tab', { name: 'Letter.docx' }));
+    await screen.findByTestId('docx-editor:https://example.com/letter.docx');
+    const tabList = screen.getByRole('tablist');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Signed.pdf' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId('docx-editor:https://example.com/letter.docx')
+      ).toBeNull()
+    );
+    expect(screen.getByRole('tablist')).toBe(tabList);
   });
 
   it('keeps the active PPTX open when another tab has no current file', async () => {

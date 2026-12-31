@@ -197,6 +197,36 @@ describe('A: the facts report every value a finalizer derived, by node, with its
       ])
     );
   });
+
+  it('(d) a recomputed number states how far it moved, in its own display', () => {
+    const summaryAfterRate = (rate: string) => {
+      const s = stateOf(flagship);
+      const run = firstRun(s.view.get('n144') as NfNode);
+      const r = prepareWrite(s, {
+        intent: 'Change the Buildings rate.',
+        scope: { ids: [run.id] },
+        changes: [replaceText(run, rate)]
+      } as unknown as WriteInput);
+      if (r.outcome !== 'verified')
+        throw new Error(JSON.stringify(r).slice(0, 600));
+      return String(
+        r.facts.find((f) => f.kind === 'finalizer' && f.name === 'formulas')
+          ?.summary
+      );
+    };
+
+    const raised = summaryAfterRate('$740.50');
+    expect(raised).toContain(
+      'line_total n148: "$7,686.00" to "$8,886.00" (+$1,200.00)'
+    );
+    expect(raised).toContain(
+      'property_premium_subtotal n228: "$22,054.40" to "$23,254.40" (+$1,200.00)'
+    );
+    expect(summaryAfterRate('$540.50')).toContain(
+      'line_total n148: "$7,686.00" to "$6,486.00" (-$1,200.00)'
+    );
+  });
+
 });
 
 describe("A2: what a finalizer touches is never charged to the model's scope", () => {

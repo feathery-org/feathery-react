@@ -19,7 +19,9 @@ jest.mock('../init', () => ({
     linkToken: '',
     linkSecret: '',
     collaboratorId: '',
-    collaboratorReview: ''
+    collaboratorReview: '',
+    secret: '',
+    formSecrets: {}
   }
 }));
 
@@ -46,6 +48,8 @@ beforeEach(() => {
   setEnvironment(US_PRODUCTION);
   openedWithLink('');
   actingAsCollaborator('');
+  initState.secret = '';
+  initState.formSecrets = {};
 });
 
 describe('the credentials a gated request carries', () => {
@@ -98,6 +102,69 @@ describe('the credentials a gated request carries', () => {
     });
 
     expect(options.headers).toEqual({ 'X-Feathery-Collaborator': 'collab' });
+  });
+
+  it('sends the global secret from init on backend requests', () => {
+    initState.secret = 'fthr_emb_global';
+
+    expect(linkHeadersForUrl(sessionUrl())).toEqual({
+      'X-Feathery-Embed-Secret': 'fthr_emb_global'
+    });
+    expect(linkHeadersForUrl(getCdnUrl())).toBeUndefined();
+  });
+
+  it('resolves per-form auth secrets by formKey or URL form_key and prefers them over global', () => {
+    initState.secret = 'fthr_emb_global';
+    initState.formSecrets = {
+      formA: 'fthr_emb_a',
+      formB: 'fthr_emb_b'
+    };
+
+    expect(
+      linkHeadersForUrl(`${getApiUrl()}panel/v20/?form_key=formA`)
+    ).toEqual({
+      'X-Feathery-Embed-Secret': 'fthr_emb_a'
+    });
+    expect(withLinkRequestHeaders(sessionUrl(), {}, 'formB').headers).toEqual({
+      'X-Feathery-Embed-Secret': 'fthr_emb_b'
+    });
+    expect(withLinkRequestHeaders(sessionUrl(), {}, 'formC').headers).toEqual({
+      'X-Feathery-Embed-Secret': 'fthr_emb_global'
+    });
+    expect(
+      linkHeadersForUrl(`${getApiUrl()}integration/custom/`, {
+        body: JSON.stringify({ form_key: 'formB', action: 'run' })
+      })
+    ).toEqual({
+      'X-Feathery-Embed-Secret': 'fthr_emb_b'
+    });
+    expect(
+      withLinkRequestHeaders(`${getApiUrl()}integration/custom/`, {
+        method: 'POST',
+        body: JSON.stringify({ panel_key: 'formA' })
+      }).headers
+    ).toEqual({
+      'X-Feathery-Embed-Secret': 'fthr_emb_a'
+    });
+  });
+
+  it('falls back to the sole registered per-form secret only when a request omits form_key', () => {
+    initState.formSecrets = { onlyForm: 'fthr_emb_only' };
+
+    expect(linkHeadersForUrl(sessionUrl())).toEqual({
+      'X-Feathery-Embed-Secret': 'fthr_emb_only'
+    });
+    expect(
+      linkHeadersForUrl(`${getApiUrl()}panel/v20/?panel_key=onlyForm`)
+    ).toEqual({
+      'X-Feathery-Embed-Secret': 'fthr_emb_only'
+    });
+    expect(
+      linkHeadersForUrl(`${getApiUrl()}panel/v20/?form_key=otherForm`)
+    ).toBeUndefined();
+    expect(
+      withLinkRequestHeaders(sessionUrl(), {}, 'otherForm').headers
+    ).toBeUndefined();
   });
 });
 

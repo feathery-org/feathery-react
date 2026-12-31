@@ -44,9 +44,11 @@ export function useColumnFilters<R>({
   // say) would match every row against '' and hide the whole sheet.
   const filters = useMemo<ColumnFilters>(() => {
     const present = new Set(columns.map((column) => column.field_key));
-    return Object.fromEntries(
-      Object.entries(stored).filter(([fieldKey]) => present.has(fieldKey))
-    );
+    const visible: Record<string, ColumnFilter> = Object.create(null);
+    for (const [fieldKey, filter] of Object.entries(stored)) {
+      if (present.has(fieldKey)) visible[fieldKey] = filter;
+    }
+    return visible;
   }, [stored, columns]);
 
   const visibleRows = useMemo(

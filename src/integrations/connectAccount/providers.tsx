@@ -43,7 +43,8 @@ export const CONFIG_COMPONENTS: Record<
 export const PROVIDER_LABELS: Record<string, string> = {
   box: 'Box',
   [SALESFORCE_PROVIDER]: 'Salesforce',
-  'charles-schwab': 'Charles Schwab'
+  'charles-schwab': 'Charles Schwab',
+  docusign: 'Docusign'
 };
 
 /** The field under `feathery.connections.<provider>.` whose presence means

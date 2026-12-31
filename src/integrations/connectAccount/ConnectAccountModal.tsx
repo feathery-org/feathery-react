@@ -3,6 +3,7 @@ import CloseIcon from '../../elements/components/icons/Close';
 import { featheryDoc, featheryWindow } from '../../utils/browser';
 import { MODAL_Z_INDEX } from '../../utils/styles';
 import { CONFIG_COMPONENTS, PROVIDER_LABELS } from './providers';
+import { ConnectionLockedError } from './errors';
 import type { ProviderFooterAction } from './providers';
 
 const MODAL_TITLE_ID = 'feathery-connect-account-modal-title';
@@ -80,7 +81,9 @@ type ConnectAccountModalProps = {
   // rejected, etc.) so handleChangeAccount can surface it, or undefined on
   // success. Must never reject: this is called fire-and-forget from a click
   // handler, so an unhandled rejection would fail silently.
-  onChangeAccount: (saveCredential?: boolean) => Promise<string | void>;
+  onChangeAccount: (
+    saveCredential?: boolean
+  ) => Promise<string | ConnectionLockedError | void>;
   onSaved: (values: Record<string, string>) => void;
   onClose: () => void;
 };
@@ -108,6 +111,8 @@ function ConnectAccountModal({
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(!chooseCredential);
   const [locked, setLocked] = useState(lockedByOwner);
+  // Only the user who made this connection may change it
+  const [changeRefused, setChangeRefused] = useState(false);
   const [selectedCredential, setSelectedCredential] = useState('');
   const [pendingDelete, setPendingDelete] = useState('');
   const [deletingCredential, setDeletingCredential] = useState(false);
@@ -136,6 +141,7 @@ function ConnectAccountModal({
   // changes, so a message from a previous account/provider never reappears.
   useEffect(() => {
     setError('');
+    setChangeRefused(false);
   }, [show, provider]);
 
   useEffect(() => {
@@ -211,6 +217,8 @@ function ConnectAccountModal({
       featheryDoc().removeEventListener('mousedown', closeOnOutsideClick);
   }, [accountMenuOpen]);
 
+  const offersSavedAccounts = credentials.length > 0 || canSaveCredential;
+
   const handleChangeAccount = async () => {
     if (changingAccount) return;
     setError('');
@@ -220,10 +228,13 @@ function ConnectAccountModal({
     // user-gesture chain the popup relies on.
     setChangingAccount(true);
     try {
-      const errorMessage = await onChangeAccount(
+      const failure = await onChangeAccount(
         canSaveCredential && rememberCredential
       );
-      if (errorMessage) setError(errorMessage);
+      if (failure instanceof ConnectionLockedError) {
+        setError(failure.message);
+        setChangeRefused(true);
+      } else if (failure) setError(failure);
       else {
         setConnected(true);
         setLocked(false);
@@ -455,10 +466,20 @@ function ConnectAccountModal({
               }}
             >
               {locked
-                ? 'This connection was set up by another user and is locked to them. Choose one of your saved accounts or connect a new one to use your own instead.'
-                : 'Select a saved account or connect a new one.'}
+                ? `This connection was set up by another user and is locked to them. ${
+                    offersSavedAccounts
+                      ? 'Choose one of your saved accounts or connect a new one'
+                      : 'Connect an account'
+                  } to use your own instead.`
+                : offersSavedAccounts
+                ? 'Select a saved account or connect a new one.'
+                : changeRefused
+                ? 'This connection was set up by another user.'
+                : connected
+                ? 'Change the account this form uses.'
+                : 'Connect an account to continue.'}
             </p>
-            {!credentials.length && !canSaveCredential && connected && !locked && (
+            {!offersSavedAccounts && connected && !locked && (
               // Without a saved-account menu, this is the only place the current account shows
               <p
                 css={{
@@ -473,7 +494,7 @@ function ConnectAccountModal({
                   : `Your ${providerLabel} account is connected.`}
               </p>
             )}
-            {!credentials.length && !canSaveCredential && (
+            {!offersSavedAccounts && !changeRefused && (
               <button
                 type='button'
                 onClick={handleChangeAccount}
@@ -485,7 +506,12 @@ function ConnectAccountModal({
                   background: 'none',
                   color: '#52525b',
                   textDecoration: 'underline',
-                  cursor: 'pointer'
+                  cursor: 'pointer',
+                  '&:focus-visible': {
+                    outline: '2px solid #52525b',
+                    outlineOffset: '2px'
+                  },
+                  '&:disabled': { opacity: 0.5, cursor: 'default' }
                 }}
               >
                 {locked
@@ -496,7 +522,7 @@ function ConnectAccountModal({
               </button>
             )}
           </div>
-          {(credentials.length > 0 || canSaveCredential) && (
+          {offersSavedAccounts && (
             <div
               css={{
                 display: 'flex',

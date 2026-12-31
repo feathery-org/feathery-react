@@ -1,9 +1,20 @@
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
-import { fieldValues, initState } from '../../../utils/init';
+import {
+  fieldValues,
+  initState,
+  setFieldValuesByLogic
+} from '../../../utils/init';
+import {
+  getFieldsSetOnlyByLogic,
+  resetFieldValueSources
+} from '../../../utils/fieldValueSources';
 import { ACTION_GENERATE_ENVELOPES } from '../../../utils/elementActions';
-import { featheryWindow } from '../../../utils/browser';
-import { setFormInternalState } from '../../../utils/internalState';
+import { featheryDoc, featheryWindow } from '../../../utils/browser';
+import internalState, {
+  setFormInternalState
+} from '../../../utils/internalState';
+import FeatheryClient from '../../../utils/featheryClient';
 import { rebindRevisionGroups } from '../../../utils/documentEditorPrimitives';
 import DocumentEditorContainer from './DocumentEditorContainer';
 import {
@@ -52,7 +63,8 @@ jest.mock('../DocxEditor', () => {
     onTerminalAction,
     onTerminalActionDraft,
     onSaved,
-    onDownloaded
+    onDownloaded,
+    bindings
   }: any) {
     mockHistory = history;
     React.useEffect(() => {
@@ -153,6 +165,24 @@ jest.mock('../DocxEditor', () => {
           onClick: () =>
             onSave(new Blob(['docx']), { bindingValues: { amount: null } })
         }),
+      // What the bindings report when the document opens
+      React.createElement('button', {
+        key: 'report-opened-bindings',
+        'data-testid': 'report-opened-bindings',
+        onClick: () =>
+          bindings?.onFieldValues?.({ amount: '100', approved: 'true' })
+      }),
+      // Bindings report text, so an untouched number or checkbox reads back
+      // as '100' or 'true'
+      onSave &&
+        React.createElement('button', {
+          key: 'save-untouched-bindings',
+          'data-testid': 'save-untouched-bindings',
+          onClick: () =>
+            onSave(new Blob(['docx']), {
+              bindingValues: { amount: '100', approved: 'true' }
+            })
+        }),
       React.createElement('button', {
         'data-testid': 'report-error',
         onClick: () => onError?.('Save failed; retry')
@@ -208,19 +238,27 @@ const mockSubmitCustom = jest.fn().mockResolvedValue({});
 jest.mock('../../../utils/featheryClient', () => ({
   __esModule: true,
   API_URL: 'https://api.test/',
-  default: jest.fn().mockImplementation(function (this: any, formKey: string) {
-    this.formKey = formKey;
-    this.finalizeEnvelope = (...args: any[]) => mockFinalizeEnvelope(...args);
-    this.finalizeEnvelopeReview = (...args: any[]) =>
-      mockFinalizeEnvelopeReview(...args);
-    this.getCurrentEnvelope = (...args: any[]) =>
-      mockGetCurrentEnvelope(...args);
-    this.saveEnvelopeFile = (...args: any[]) => mockSaveEnvelopeFile(...args);
-    this.submitCustom = (...args: any[]) => mockSubmitCustom(...args);
-    this.restoreEnvelopeVersion = (...args: any[]) =>
-      mockRestoreEnvelopeVersion(...args);
-    this.downloadEnvelopePdf = jest.fn().mockResolvedValue(new Blob());
-  })
+  default: jest
+    .fn()
+    .mockImplementation(function (
+      this: any,
+      formKey: string,
+      _ignoreNetworkErrors?: any,
+      draft = false
+    ) {
+      this.formKey = formKey;
+      this.draft = draft;
+      this.finalizeEnvelope = (...args: any[]) => mockFinalizeEnvelope(...args);
+      this.finalizeEnvelopeReview = (...args: any[]) =>
+        mockFinalizeEnvelopeReview(...args);
+      this.getCurrentEnvelope = (...args: any[]) =>
+        mockGetCurrentEnvelope(...args);
+      this.saveEnvelopeFile = (...args: any[]) => mockSaveEnvelopeFile(...args);
+      this.submitCustom = (...args: any[]) => mockSubmitCustom(...args);
+      this.restoreEnvelopeVersion = (...args: any[]) =>
+        mockRestoreEnvelopeVersion(...args);
+      this.downloadEnvelopePdf = jest.fn().mockResolvedValue(new Blob());
+    })
 }));
 
 const PENDING_DRAFTS_KEY = '__featheryDocxEditorDrafts';
@@ -234,6 +272,7 @@ const schemaFor = (containerIds: string[]) => ({
           actions: [
             {
               type: ACTION_GENERATE_ENVELOPES,
+              envelope_action: 'open_in_editor',
               editor_mode: containerId,
               documents: [`document-${containerId}`]
             }
@@ -275,7 +314,7 @@ describe('DocumentEditorContainer lifecycle', () => {
   });
 
   it('shows a blank editor preview without connecting it to a generated envelope', () => {
-    const { getByTestId } = render(
+    const { container, getByTestId } = render(
       <DocumentEditorContainer
         containerId='document-container-a'
         formId='form-1'
@@ -286,6 +325,9 @@ describe('DocumentEditorContainer lifecycle', () => {
     const preview = getByTestId('editor:none');
     expect(preview).toHaveAttribute('data-preview', 'true');
     expect(hasDirtyDocxEditors('form-1')).toBe(false);
+    expect(container.firstElementChild).toHaveStyle({
+      contain: 'inline-size'
+    });
   });
 
   describe('dirty state tracking', () => {
@@ -509,6 +551,7 @@ describe('DocumentEditorContainer signing outcomes', () => {
                   actions: [
                     {
                       type: ACTION_GENERATE_ENVELOPES,
+                      envelope_action: 'open_in_editor',
                       editor_mode: CONTAINER,
                       documents: [`document-${CONTAINER}`],
                       ...action
@@ -543,6 +586,26 @@ describe('DocumentEditorContainer signing outcomes', () => {
     initState.formSchemas = {};
     delete (featheryWindow() as any)[PENDING_DRAFTS_KEY];
     jest.restoreAllMocks();
+  });
+
+  it('contains the Word editor to the width its host gives it', async () => {
+    seed({});
+    const { container, getByTestId } = mount();
+    await waitFor(() =>
+      expect(
+        getByTestId(`save:https://example.com/${CONTAINER}.docx`)
+      ).toBeTruthy()
+    );
+
+    const shell = container.firstElementChild as HTMLElement;
+    expect(shell).toHaveStyle({ contain: 'inline-size' });
+    // jsdom drops this property from computed style, so read Emotion's rule
+    const styleSheets: StyleSheetList = featheryDoc().styleSheets;
+    const shellRules = Array.from(styleSheets)
+      .flatMap((sheet) => Array.from(sheet.cssRules))
+      .map((rule) => rule.cssText)
+      .filter((text) => text.startsWith(`.${shell.classList[0]}`));
+    expect(shellRules.join()).toContain('contain-intrinsic-inline-size: 200px');
   });
 
   it('forwards version-history save metadata to the client', async () => {
@@ -583,6 +646,132 @@ describe('DocumentEditorContainer signing outcomes', () => {
     await waitFor(() => expect(mockSaveEnvelopeFile).toHaveBeenCalled());
     expect(mockSubmitCustom).not.toHaveBeenCalled();
     delete fieldValues.amount;
+    initState.sdkKey = sdkKey;
+  });
+
+  it('counts a document edit written back to a field logic set as a non-logic write', async () => {
+    mockSubmitCustom.mockClear();
+    const sdkKey = initState.sdkKey;
+    initState.sdkKey = 'test-key';
+    setFieldValuesByLogic({ amount: '100' }, false, true);
+    seed({});
+    const { getByTestId } = mount();
+    await waitFor(() => expect(getByTestId('save-blank-number')).toBeTruthy());
+
+    await act(async () => {
+      getByTestId('save-blank-number').click();
+    });
+
+    await waitFor(() =>
+      expect(mockSubmitCustom).toHaveBeenCalledWith({ amount: null })
+    );
+    expect(getFieldsSetOnlyByLogic(['amount'])).toEqual([]);
+    delete fieldValues.amount;
+    resetFieldValueSources();
+    initState.sdkKey = sdkKey;
+  });
+
+  it('counts a save to a field logic set as a non-logic write when the file keeps its URL', async () => {
+    mockSubmitCustom.mockClear();
+    const sdkKey = initState.sdkKey;
+    initState.sdkKey = 'test-key';
+    const fileUrl = `https://example.com/${CONTAINER}.docx`;
+    setFieldValuesByLogic({ doc_url_field: fileUrl }, false, true);
+    seed({
+      editor_toolbar_actions: ['save'],
+      save_document_field_key: 'doc_url_field'
+    });
+    const { getByTestId } = mount();
+    const saveId = `save:${fileUrl}`;
+    await waitFor(() => expect(getByTestId(saveId)).toBeTruthy());
+
+    await act(async () => {
+      getByTestId(saveId).click();
+    });
+
+    await waitFor(() =>
+      expect(mockSubmitCustom).toHaveBeenCalledWith({ doc_url_field: fileUrl })
+    );
+    expect(getFieldsSetOnlyByLogic(['doc_url_field'])).toEqual([]);
+    delete fieldValues.doc_url_field;
+    resetFieldValueSources();
+    initState.sdkKey = sdkKey;
+  });
+
+  it('leaves a number or checkbox binding the filler did not touch as set by logic', async () => {
+    mockSubmitCustom.mockClear();
+    const sdkKey = initState.sdkKey;
+    initState.sdkKey = 'test-key';
+    setFieldValuesByLogic({ amount: 100, approved: true }, false, true);
+    seed({});
+    const { getByTestId } = mount();
+    await waitFor(() =>
+      expect(getByTestId('save-untouched-bindings')).toBeTruthy()
+    );
+
+    await act(async () => {
+      getByTestId('save-untouched-bindings').click();
+    });
+
+    await waitFor(() => expect(mockSaveEnvelopeFile).toHaveBeenCalled());
+    expect(mockSubmitCustom).not.toHaveBeenCalled();
+    expect(fieldValues).toMatchObject({ amount: 100, approved: true });
+    expect(getFieldsSetOnlyByLogic(['amount', 'approved'])).toEqual([
+      'amount',
+      'approved'
+    ]);
+    delete fieldValues.amount;
+    delete fieldValues.approved;
+    resetFieldValueSources();
+    initState.sdkKey = sdkKey;
+  });
+
+  it('does not count a binding left as the document opened as a non-logic write', async () => {
+    mockSubmitCustom.mockClear();
+    const sdkKey = initState.sdkKey;
+    initState.sdkKey = 'test-key';
+    // The document shows the decimal binding as '100', its own canonical text
+    setFieldValuesByLogic({ amount: '100.00' }, false, true);
+    seed({});
+    const { getByTestId } = mount();
+    await waitFor(() =>
+      expect(getByTestId('save-untouched-bindings')).toBeTruthy()
+    );
+    fireEvent.click(getByTestId('report-opened-bindings'));
+
+    await act(async () => {
+      getByTestId('save-untouched-bindings').click();
+    });
+
+    await waitFor(() =>
+      expect(mockSubmitCustom).toHaveBeenCalledWith({ amount: '100' })
+    );
+    expect(getFieldsSetOnlyByLogic(['amount'])).toEqual(['amount']);
+    delete fieldValues.amount;
+    resetFieldValueSources();
+    initState.sdkKey = sdkKey;
+  });
+
+  it('counts a binding the filler changed since the document opened as a non-logic write', async () => {
+    mockSubmitCustom.mockClear();
+    const sdkKey = initState.sdkKey;
+    initState.sdkKey = 'test-key';
+    setFieldValuesByLogic({ amount: '100' }, false, true);
+    seed({});
+    const { getByTestId } = mount();
+    await waitFor(() => expect(getByTestId('save-blank-number')).toBeTruthy());
+    fireEvent.click(getByTestId('report-opened-bindings'));
+
+    await act(async () => {
+      getByTestId('save-blank-number').click();
+    });
+
+    await waitFor(() =>
+      expect(mockSubmitCustom).toHaveBeenCalledWith({ amount: null })
+    );
+    expect(getFieldsSetOnlyByLogic(['amount'])).toEqual([]);
+    delete fieldValues.amount;
+    resetFieldValueSources();
     initState.sdkKey = sdkKey;
   });
 
@@ -749,6 +938,164 @@ describe('DocumentEditorContainer signing outcomes', () => {
 
     delete fieldValues.signer_field;
     delete fieldValues.buyer_field;
+  });
+
+  it('signs with the action a feathery.generateDocuments packet carries when no button targets the container', async () => {
+    initState.formSchemas = {};
+    const sdkAction = {
+      type: ACTION_GENERATE_ENVELOPES,
+      envelope_action: 'open_in_editor',
+      editor_mode: CONTAINER,
+      documents: [`document-${CONTAINER}`],
+      sign_method: 'docusign',
+      editor_toolbar_actions: ['sign'],
+      envelope_signers: [
+        {
+          document_id: `document-${CONTAINER}`,
+          email: 'buyer@test.com',
+          filler: false
+        }
+      ]
+    };
+    (featheryWindow() as any)[PENDING_DRAFTS_KEY] = {
+      [CONTAINER]: {
+        containerId: CONTAINER,
+        ...draftFor(CONTAINER),
+        action: sdkAction,
+        formKey: 'sdk-form-key'
+      }
+    };
+    const { getByTestId } = mount();
+
+    await waitFor(() => expect(getByTestId('terminal:sign')).toBeTruthy());
+    await act(async () => {
+      getByTestId('terminal:sign').click();
+    });
+
+    await waitFor(() => expect(mockFinalizeEnvelopeReview).toHaveBeenCalled());
+    expect(mockFinalizeEnvelope.mock.calls[0]).toEqual([
+      `envelope-${CONTAINER}`,
+      [
+        {
+          document_id: `document-${CONTAINER}`,
+          email: 'buyer@test.com',
+          filler: false
+        }
+      ],
+      'docusign'
+    ]);
+    const [action] = mockFinalizeEnvelopeReview.mock.calls[0];
+    expect(action.sign_method).toBe('docusign');
+    // No button generated it, so there's no source element.
+    expect(action.source_element_id).toBeUndefined();
+    // The client is built for the form the SDK call ran in.
+    expect(
+      (FeatheryClient as unknown as jest.Mock).mock.calls.some(
+        ([formKey]) => formKey === 'sdk-form-key'
+      )
+    ).toBe(true);
+  });
+
+  it('takes the toolbar from a feathery.generateDocuments packet that arrives after mount', async () => {
+    seed({ editor_toolbar_actions: ['download'] });
+    const { getByTestId, queryByTestId } = mount();
+    await waitFor(() =>
+      expect(
+        getByTestId(`editor:https://example.com/${CONTAINER}.docx`)
+      ).toBeTruthy()
+    );
+    expect(queryByTestId('terminal:sign')).toBeNull();
+
+    const packet = {
+      containerId: CONTAINER,
+      documents: [`document-${CONTAINER}`],
+      envelopes: [
+        {
+          id: 'envelope-sdk',
+          document: `document-${CONTAINER}`,
+          file: 'https://example.com/sdk.docx',
+          type: 'docx',
+          signed: false
+        }
+      ],
+      action: {
+        type: ACTION_GENERATE_ENVELOPES,
+        envelope_action: 'open_in_editor',
+        editor_mode: CONTAINER,
+        documents: [`document-${CONTAINER}`],
+        editor_toolbar_actions: ['sign']
+      },
+      formKey: 'form-key'
+    };
+    await act(async () => {
+      (featheryWindow() as any)[PENDING_DRAFTS_KEY][CONTAINER] = packet;
+      featheryWindow().dispatchEvent(
+        new CustomEvent('feathery-docx-editor-refresh', { detail: packet })
+      );
+    });
+
+    await waitFor(() =>
+      expect(getByTestId('editor:https://example.com/sdk.docx')).toBeTruthy()
+    );
+    expect(getByTestId('terminal:sign')).toBeTruthy();
+  });
+
+  it('keeps the open document and its signers together when a new packet cannot replace it', async () => {
+    const packetFor = (name: string) => ({
+      containerId: CONTAINER,
+      documents: [`document-${CONTAINER}`],
+      envelopes: [
+        {
+          id: `envelope-${name}`,
+          document: `document-${CONTAINER}`,
+          file: `https://example.com/${name}.docx`,
+          type: 'docx',
+          signed: false
+        }
+      ],
+      action: {
+        type: ACTION_GENERATE_ENVELOPES,
+        envelope_action: 'open_in_editor',
+        editor_mode: CONTAINER,
+        documents: [`document-${CONTAINER}`],
+        sign_method: 'docusign',
+        editor_toolbar_actions: ['sign'],
+        envelope_signers: [
+          {
+            document_id: `document-${CONTAINER}`,
+            email: `${name}@test.com`,
+            filler: false
+          }
+        ]
+      },
+      formKey: 'form-key'
+    });
+    initState.formSchemas = {};
+    (featheryWindow() as any)[PENDING_DRAFTS_KEY] = {
+      [CONTAINER]: packetFor('first')
+    };
+    const { getByTestId, findByText } = mount();
+    await waitFor(() => expect(getByTestId('terminal:sign')).toBeTruthy());
+
+    mockBeforeReplace.mockRejectedValueOnce(new Error('save failed'));
+    await act(async () => {
+      featheryWindow().dispatchEvent(
+        new CustomEvent('feathery-docx-editor-refresh', {
+          detail: packetFor('second')
+        })
+      );
+    });
+    await findByText(/could not be saved/);
+    await act(async () => {
+      getByTestId('terminal:sign').click();
+    });
+
+    await waitFor(() => expect(mockFinalizeEnvelopeReview).toHaveBeenCalled());
+    const [envelopeId, signers] = mockFinalizeEnvelope.mock.calls[0];
+    expect(envelopeId).toBe('envelope-first');
+    expect(signers.map((signer: any) => signer.email)).toEqual([
+      'first@test.com'
+    ]);
   });
 
   it('sends draft=true from the Save as Draft menu entry', async () => {
@@ -1651,5 +1998,129 @@ describe("DocumentEditorContainer: Robin's document session", () => {
     expect(debug).toHaveBeenCalled();
     unreadable.unmount();
     debug.mockRestore();
+  });
+});
+
+describe('DocumentEditorContainer draft preview forwarding', () => {
+  const CONTAINER = 'document-container-draft';
+  const DRAFT_FORM = 'form-draft-preview';
+  const LIVE_FORM = 'form-live-preview';
+
+  const seedSchema = (action: Record<string, any> = {}) => {
+    initState.formSchemas = {
+      'form-key': {
+        steps: [
+          {
+            id: 'step-0',
+            buttons: [
+              {
+                id: 'generate-button',
+                properties: {
+                  actions: [
+                    {
+                      type: ACTION_GENERATE_ENVELOPES,
+                      envelope_action: 'open_in_editor',
+                      editor_mode: CONTAINER,
+                      documents: [`document-${CONTAINER}`],
+                      ...action
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    };
+  };
+
+  beforeEach(() => {
+    (FeatheryClient as unknown as jest.Mock).mockClear();
+    mockGetCurrentEnvelope.mockReset().mockResolvedValue({});
+    mockFinalizeEnvelope.mockReset().mockResolvedValue({});
+    mockFinalizeEnvelopeReview
+      .mockReset()
+      .mockResolvedValue({ docusign_envelope_id: 'ds-1', status: 'sent' });
+  });
+
+  afterEach(() => {
+    initState.formSchemas = {};
+    delete (featheryWindow() as any)[PENDING_DRAFTS_KEY];
+    delete internalState[DRAFT_FORM];
+    delete internalState[LIVE_FORM];
+  });
+
+  it('constructs FeatheryClient with draft=true when the parent form is in draft preview', async () => {
+    setFormInternalState(DRAFT_FORM, { client: { draft: true } });
+    seedSchema({
+      sign_method: 'docusign',
+      editor_toolbar_actions: ['sign'],
+      envelope_signers: [
+        { document_id: `document-${CONTAINER}`, email: 'signer@example.test' }
+      ]
+    });
+    // Reload path without pending packet triggers getCurrentEnvelope on the draft client.
+    const reloadView = render(
+      <DocumentEditorContainer containerId={CONTAINER} formId={DRAFT_FORM} />
+    );
+    await waitFor(() =>
+      expect(mockGetCurrentEnvelope).toHaveBeenCalledWith(
+        `document-${CONTAINER}`
+      )
+    );
+    expect(FeatheryClient).toHaveBeenCalledWith('form-key', undefined, true);
+    reloadView.unmount();
+
+    // Finalize path (finalizeEnvelope + finalizeEnvelopeReview) also uses the draft client.
+    (FeatheryClient as unknown as jest.Mock).mockClear();
+    (featheryWindow() as any)[PENDING_DRAFTS_KEY] = {
+      [CONTAINER]: {
+        envelopes: [
+          {
+            id: 'env-override',
+            file: 'https://example.com/override.docx',
+            document: 'doc-override-target',
+            source_document: `document-${CONTAINER}`,
+            type: 'docx',
+            signed: false
+          }
+        ]
+      }
+    };
+    const { getByTestId, unmount } = render(
+      <DocumentEditorContainer containerId={CONTAINER} formId={DRAFT_FORM} />
+    );
+    await waitFor(() => expect(getByTestId('terminal:sign')).toBeTruthy());
+    await act(async () => {
+      getByTestId('terminal:sign').click();
+    });
+    await waitFor(() => expect(mockFinalizeEnvelopeReview).toHaveBeenCalled());
+    expect(FeatheryClient).toHaveBeenCalledWith('form-key', undefined, true);
+    expect(mockFinalizeEnvelope).toHaveBeenCalledWith(
+      'env-override',
+      [
+        expect.objectContaining({
+          document_id: `document-${CONTAINER}`,
+          email: 'signer@example.test'
+        })
+      ],
+      'docusign'
+    );
+    unmount();
+  });
+
+  it('constructs FeatheryClient with draft=false outside draft preview', async () => {
+    setFormInternalState(LIVE_FORM, { client: { draft: false } });
+    seedSchema();
+    const { unmount } = render(
+      <DocumentEditorContainer containerId={CONTAINER} formId={LIVE_FORM} />
+    );
+    await waitFor(() =>
+      expect(mockGetCurrentEnvelope).toHaveBeenCalledWith(
+        `document-${CONTAINER}`
+      )
+    );
+    expect(FeatheryClient).toHaveBeenCalledWith('form-key', undefined, false);
+    unmount();
   });
 });

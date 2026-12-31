@@ -460,6 +460,11 @@ function nativeProps(target: string, was: Obj, is: Obj): Obj | null {
       return null;
     out[k] = v;
   }
+  // Vendored, 34.1.31: a row going automatic loses its height outside the undo history, so it goes through the splice
+  if (target === 'row' && out.heightType === 'Auto') return null;
+  // Vendored, 34.1.31: an automatic row turns a height set before its type to 0
+  if (target === 'row' && 'heightType' in out)
+    return { heightType: out.heightType, ...out };
   return out;
 }
 

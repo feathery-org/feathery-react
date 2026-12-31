@@ -527,6 +527,45 @@ export const choiceOptionStyle = (highlighted: boolean, empty: boolean) =>
     '&:hover': { backgroundColor: colors.gray100 }
   } as const);
 
+export const relationPickerStyle = (above: boolean) =>
+  ({
+    ...choiceMenuStyle(above),
+    display: 'flex',
+    flexDirection: 'column',
+    minWidth: 'max(100%, 200px)',
+    maxWidth: '360px',
+    gap: '4px',
+    whiteSpace: 'normal',
+    '& > input': {
+      font: 'inherit',
+      border: `1px solid ${colors.gray300}`,
+      borderRadius: '4px',
+      padding: '6px 8px',
+      minWidth: 0
+    },
+    '& [role=listbox]': { overflowY: 'auto' },
+    '& footer': { display: 'flex', justifyContent: 'flex-end', gap: '6px' },
+    '& button': {
+      font: 'inherit',
+      backgroundColor: colors.gray100,
+      border: 0,
+      borderRadius: '4px',
+      padding: '5px 10px',
+      cursor: 'pointer'
+    }
+  } as const);
+
+export const relationOptionStyle = (highlighted: boolean, empty = false) =>
+  ({
+    ...choiceOptionStyle(highlighted, empty),
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    whiteSpace: 'normal',
+    overflowWrap: 'anywhere',
+    cursor: 'pointer'
+  } as const);
+
 // A range's perimeter is deliberately lighter than the 2px ring on the focused
 // cell, so the active cell still reads as the active one inside a selection.
 const RANGE_EDGE_WIDTH = '1px';

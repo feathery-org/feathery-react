@@ -37,6 +37,70 @@ const isLinkGatedRequest = (url: any): url is string => {
 const COLLABORATOR_HEADER = 'X-Feathery-Collaborator';
 // Review mode reopens a completed role; the backend refuses its writes without it
 const COLLABORATOR_REVIEW_HEADER = 'X-Feathery-Collaborator-Review';
+// Per-form embed secret for trusted embeds of login-protected forms
+const EMBED_SECRET_HEADER = 'X-Feathery-Embed-Secret';
+
+// Tracks the formKey of an in-flight synchronous apiFetch() initiation so
+// client-utils' single-arg header provider knows which form owns the request
+// (preventing a sole secured form's secret from leaking onto a public form's
+// body-keyed POSTs on the same page).
+let activeRequestFormKey: string | undefined;
+
+export const withActiveRequestFormKey = <T>(
+  formKey: string | undefined,
+  fn: () => T
+): T => {
+  const previous = activeRequestFormKey;
+  activeRequestFormKey = formKey || undefined;
+  try {
+    return fn();
+  } finally {
+    activeRequestFormKey = previous;
+  }
+};
+
+const extractFormKeyFromUrl = (url: string): string | undefined => {
+  try {
+    const params = new URL(url).searchParams;
+    return params.get('form_key') || params.get('panel_key') || undefined;
+  } catch (e) {
+    return undefined;
+  }
+};
+
+const extractFormKeyFromBody = (body: any): string | undefined => {
+  if (!body) return undefined;
+  if (typeof body === 'string') {
+    try {
+      const parsed = JSON.parse(body);
+      if (parsed && typeof parsed === 'object') {
+        const key = parsed.form_key || parsed.panel_key;
+        return typeof key === 'string' && key ? key : undefined;
+      }
+    } catch (e) {
+      return undefined;
+    }
+  }
+  if (typeof FormData !== 'undefined' && body instanceof FormData) {
+    const key = body.get('form_key') || body.get('panel_key');
+    return typeof key === 'string' && key ? key : undefined;
+  }
+  return undefined;
+};
+
+export const resolveSecret = (formKey?: string): string => {
+  const formSecrets = initState.formSecrets;
+  if (formKey) {
+    if (formSecrets?.[formKey]) return formSecrets[formKey];
+    return initState.secret || '';
+  }
+  if (initState.secret) return initState.secret;
+  if (formSecrets) {
+    const registered = Object.values(formSecrets);
+    if (registered.length === 1) return registered[0];
+  }
+  return '';
+};
 
 /**
  * The credentials a request to `url` should carry so the backend can resolve a
@@ -55,7 +119,8 @@ const COLLABORATOR_REVIEW_HEADER = 'X-Feathery-Collaborator-Review';
  * collaborator id, so every request after that has to send what it learned.
  */
 export const linkHeadersForUrl = (
-  url: any
+  url: any,
+  formKeyOrOptions?: string | { body?: any }
 ): Record<string, string> | undefined => {
   if (!isLinkGatedRequest(url)) return undefined;
 
@@ -65,6 +130,13 @@ export const linkHeadersForUrl = (
   if (initState.collaboratorId)
     headers[COLLABORATOR_HEADER] = initState.collaboratorId;
   if (initState.collaboratorReview) headers[COLLABORATOR_REVIEW_HEADER] = '1';
+
+  const explicitFormKey =
+    typeof formKeyOrOptions === 'string'
+      ? formKeyOrOptions
+      : extractFormKeyFromBody(formKeyOrOptions?.body) ?? activeRequestFormKey;
+  const secret = resolveSecret(explicitFormKey ?? extractFormKeyFromUrl(url));
+  if (secret) headers[EMBED_SECRET_HEADER] = secret;
 
   return Object.keys(headers).length ? headers : undefined;
 };
@@ -80,8 +152,12 @@ export const linkHeadersForUrl = (
  * client through integrationClient leaves `FeatheryClient extends
  * IntegrationClient` holding a half-built class.
  */
-export const withLinkRequestHeaders = (url: any, options: any) => {
-  const linkHeaders = linkHeadersForUrl(url);
+export const withLinkRequestHeaders = (
+  url: any,
+  options: any,
+  formKey?: string
+) => {
+  const linkHeaders = linkHeadersForUrl(url, formKey ?? options);
   if (!linkHeaders) return options;
 
   // `fetch` takes a Headers instance as readily as a plain object, and the
