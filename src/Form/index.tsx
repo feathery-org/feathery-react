@@ -518,10 +518,6 @@ export interface Props {
    * Runs after the user completes an action (Sign, Create Draft, Download, Save or
    * Continue) on the Generate Documents review screen.
    *
-   * @remarks
-   * The Sign button reads "Send for signature" unless the user is the only signer
-   * and signs with Feathery eSign; either way its `action` is `'sign'`.
-   *
    * @example
    * ```tsx
    * <Form
@@ -572,10 +568,6 @@ export interface Props {
   /**
    * Loader to show while the form first loads.
    *
-   * @remarks
-   * By default no loader shows, except while waiting on login. `show: true` always
-   * shows it and `show: false` never does.
-   *
    * @example
    * ```tsx
    * <Form
@@ -605,10 +597,6 @@ export interface Props {
   /**
    * Shows the form as a popup over the page instead of inline. The page behind is
    * dimmed and blurred.
-   *
-   * @remarks
-   * Pass both `show` and `onHide`: the user closes the popup by clicking outside
-   * it or on its `X`, which only calls `onHide`.
    *
    * @example
    * ```tsx

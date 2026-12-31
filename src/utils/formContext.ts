@@ -380,9 +380,7 @@ export const getFormContext = (formUuid: string) => {
       return step.next_conditions.length === 0;
     },
     /**
-     * Returns details of the current step: `stepName`, `previousStepName`, `totalSteps`,
-     * `backgroundColor` (hex), `language` (if set) and `hideRules`, the conditional
-     * show/hide rules of its elements keyed by element.
+     * Returns details of the current step, such as its name.
      *
      * @example
      * ```ts
@@ -483,9 +481,6 @@ export const getFormContext = (formUuid: string) => {
     },
     /**
      * Opens a URL. `target` defaults to `'_blank'` (new tab); pass `'_self'` to navigate the current tab.
-     *
-     * @remarks
-     * With any target other than `'_blank'`, pending field saves are flushed first so no data is lost.
      * @category Navigation & validation
      */
     openUrl: async (url: string, target = '_blank') => {
@@ -604,10 +599,8 @@ export const getFormContext = (formUuid: string) => {
      * `false`.
      *
      * @remarks
-     * Rejects with an error named `DocusignEnvelopeError` when the lookup fails: its
-     * `status` is the HTTP status (`404` for an unknown envelope, `429`, `400` or
-     * `502`) and `errorCode` is DocuSign's own code, e.g. `ENVELOPE_DOES_NOT_EXIST`,
-     * or `null`. It also rejects on network failures instead of resolving empty.
+     * Rejects with a `DocusignEnvelopeError` if the lookup fails. Its `status` is
+     * the HTTP status and `errorCode` is DocuSign's error code, or `null`.
      * @category Third-party integrations
      */
     getDocusignEnvelope: (params: GetDocusignEnvelopeParams) =>
@@ -653,8 +646,6 @@ export const getFormContext = (formUuid: string) => {
      *
      * @remarks
      * Requires reading to be allowed in the form's Egnyte integration settings.
-     * Resolves with `{ path, files, folders, count, offset, total_count }`; each file
-     * has `name`, `path`, `size` and `last_modified`, each folder `name` and `path`.
      * Large folders come back in pages: pass `count` (up to 1000) and `offset` to walk
      * them.
      *
@@ -673,8 +664,7 @@ export const getFormContext = (formUuid: string) => {
      *
      * @remarks
      * Requires reading to be allowed in the form's Egnyte integration settings.
-     * Resolves with `{ name, path, content_type, data, size }`, where `data` is the
-     * file as base64. Pass a `path` from `listEgnyteFolder()` unchanged.
+     * Pass a `path` from `listEgnyteFolder()` unchanged.
      * @category Third-party integrations
      */
     getEgnyteFile: (params: GetEgnyteFileParams) =>

@@ -105,9 +105,8 @@ type InitOptions = {
   // options to its header provider.
   secret?: string;
   /**
-   * Content-Security-Policy nonce of the host page. Feathery adds it to every
-   * script and style tag it injects, including those inside custom component
-   * iframes, so forms render under a strict CSP without `'unsafe-inline'`.
+   * Content-Security-Policy nonce of your page, so forms render under a strict
+   * CSP.
    */
   cspNonce?: string;
   /** @internal */
@@ -211,8 +210,6 @@ export const restoredFileKeys = new Set<string>();
  * Only the first call takes effect; later calls resolve with the current user ID
  * and ignore their options. Use {@link updateUserId} or {@link updateTheme} to
  * change the user or theme afterwards.
- *
- * Throws if `sdkKey` is missing or if `options.userId` is passed but empty.
  *
  * @example
  * ```tsx
@@ -417,11 +414,8 @@ function resetSubmissionState(): void {
  * @param merge - If `true`, the current user's data (field values, metrics) is merged into `newUserId` and the form stays mounted. If `false`, the session starts fresh as `newUserId`. Defaults to `false`.
  *
  * @remarks
- * Without `merge`, field values from the previous user are cleared, internal `_`
- * URL parameters are stripped, and every rendered form remounts (the page reloads
- * if the user is logged in).
- *
- * The new ID is saved to the tracking cookie when `userTracking` is `'cookie'`.
+ * Without `merge`, field values from the previous user are cleared and every
+ * rendered form remounts. The page reloads if the user is logged in.
  *
  * @example
  * ```ts
@@ -591,8 +585,7 @@ function setFieldValues(
  * @remarks
  * Value types depend on the field: a `File` (or array of them) for file upload
  * fields, a Base64 PNG data URL for signature fields, an array for repeating or
- * multi-select fields, and a string, number or boolean otherwise. Base64 images
- * are converted to PNG files, and files are stored as promises of `File`.
+ * multi-select fields, and a string, number or boolean otherwise.
  *
  * Inside event handlers you can also write `context.fields[<fieldId>].value` directly.
  *
