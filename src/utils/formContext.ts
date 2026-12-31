@@ -510,7 +510,7 @@ export const getFormContext = (formUuid: string) => {
      * });
      * if (!result.ok) context.fields.email.setError('Lookup failed');
      * ```
-     * @category Integrations
+     * @category Automation & data
      */
     runIntegrationActions: (
       actionIds: IntegrationActionIds,
@@ -524,7 +524,7 @@ export const getFormContext = (formUuid: string) => {
      * `waitForCompletion: true` to wait for its result instead, for up to 30 minutes.
      * `onStatusUpdate` and `onComplete` are called as the run progresses and ends. If
      * the run can't start, resolves with `{ status: 'error', message }`.
-     * @category Integrations
+     * @category Automation & data
      */
     runComputerAgent: async (
       agentId: string,
@@ -540,7 +540,9 @@ export const getFormContext = (formUuid: string) => {
      * Options: `waitForCompletion` (wait for the result instead of returning right away),
      * `variantId` (run with that variant), and `pages`, an array of page numbers to
      * run once on, or an array of arrays to run once per page group. The extraction's
-     * file fields are submitted first. Passing `pages` as the third argument is deprecated.
+     * file fields are submitted first.
+     *
+     * @param pages - Deprecated. Set `pages` in the options instead.
      *
      * @example
      * ```ts
@@ -549,7 +551,7 @@ export const getFormContext = (formUuid: string) => {
      *   pages: [1, 2]
      * });
      * ```
-     * @category Integrations
+     * @category Automation & data
      */
     runAIExtraction: async (
       extractionId: string,
@@ -563,25 +565,15 @@ export const getFormContext = (formUuid: string) => {
      * Send it to a list of `emails` or a configured `emailGroup`. `prefix` is added to
      * the start of the subject, `submissionId` links the email to a submission, and
      * `combineRecipients` sends one email to everyone instead of one each.
-     * @category Integrations
+     * @category Automation & data
      */
     forwardInboxEmail: (options: ForwardInboxEmailOptions) =>
       formState.forwardInboxEmail(options),
     /**
      * Points an embedded Calendly scheduler at a different Calendly URL.
-     * @category Integrations
+     * @category Third-party integrations
      */
     setCalendlyUrl: (url: string) => formState.setCalendlyUrl(url),
-    /**
-     * Fills Quik forms with the current submission's data.
-     *
-     * @remarks
-     * `fillType` is `'html'` or `'pdf'`, and `docusignConnectionId` is the DocuSign
-     * connection to sign with. `attachments` adds document templates or existing
-     * envelopes `'before'` or `'after'` (the default) the Quik forms.
-     * @category Integrations
-     */
-    fillQuikForms: (params: FillQuikParams) => formState.fillQuikForms(params),
     /**
      * Sends documents for signature through the form's DocuSign integration.
      *
@@ -589,7 +581,7 @@ export const getFormContext = (formUuid: string) => {
      * `ccRecipients` entries are an email or `{ email, name, excludedDocuments }`.
      * The call rejects if one sets `excludedPackets`, which only
      * `generateDocuments` supports.
-     * @category Integrations
+     * @category Third-party integrations
      */
     sendDocusignEnvelope: (params: SendDocusignParams) =>
       formState.sendDocusignEnvelope(params),
@@ -602,7 +594,7 @@ export const getFormContext = (formUuid: string) => {
      * `status` is the HTTP status (`404` for an unknown envelope, `429`, `400` or
      * `502`) and `errorCode` is DocuSign's own code, e.g. `ENVELOPE_DOES_NOT_EXIST`,
      * or `null`. It also rejects on network failures instead of resolving empty.
-     * @category Integrations
+     * @category Third-party integrations
      */
     getDocusignEnvelope: (params: GetDocusignEnvelopeParams) =>
       formState.getDocusignEnvelope(params),
@@ -613,10 +605,15 @@ export const getFormContext = (formUuid: string) => {
      * Set `status` to `'sent'` to send a draft, `'voided'` to cancel an envelope
      * (requires `voidedReason`), or `'discarded'` to move it to the recycle bin.
      * `notification` changes a draft's reminder and expiration schedule as it's sent.
-     * @category Integrations
+     * @category Third-party integrations
      */
     updateDocusignEnvelope: (params: UpdateDocusignEnvelopeParams) =>
       formState.updateDocusignEnvelope(params),
+    /**
+     * Lists the brands in the connected DocuSign account.
+     * @category Third-party integrations
+     */
+    getDocusignBrands: () => formState.getDocusignBrands(),
     /**
      * Uploads a base64 file (`{ name, data }`) to the form's Egnyte integration, at
      * `path` under its root folder. Files over 25MB are refused.
@@ -626,13 +623,13 @@ export const getFormContext = (formUuid: string) => {
      * unless `createFolder` is `false`. A document from `getDocusignEnvelope` can be
      * passed as `file` as is; that call rejects with a `DocusignEnvelopeError`
      * when the envelope can't be fetched, so catch it before uploading.
-     * @category Integrations
+     * @category Third-party integrations
      */
     uploadFileToEgnyte: (params: UploadFileToEgnyteParams) =>
       formState.uploadFileToEgnyte(params),
     /**
      * Creates a folder at `path` under the root folder of the form's Egnyte integration.
-     * @category Integrations
+     * @category Third-party integrations
      */
     createEgnyteFolder: (params: CreateEgnyteFolderParams) =>
       formState.createEgnyteFolder(params),
@@ -652,7 +649,7 @@ export const getFormContext = (formUuid: string) => {
      * const { files } = await context.listEgnyteFolder({ path: 'Clients/Acme' });
      * const file = await context.getEgnyteFile({ path: files[0].path });
      * ```
-     * @category Integrations
+     * @category Third-party integrations
      */
     listEgnyteFolder: (params: ListEgnyteFolderParams = {}) =>
       formState.listEgnyteFolder(params),
@@ -664,36 +661,31 @@ export const getFormContext = (formUuid: string) => {
      * Requires reading to be allowed in the form's Egnyte integration settings.
      * Resolves with `{ name, path, content_type, data, size }`, where `data` is the
      * file as base64. Pass a `path` from `listEgnyteFolder()` unchanged.
-     * @category Integrations
+     * @category Third-party integrations
      */
     getEgnyteFile: (params: GetEgnyteFileParams) =>
       formState.getEgnyteFile(params),
-    /**
-     * Lists the brands in the connected DocuSign account.
-     * @category Integrations
-     */
-    getDocusignBrands: () => formState.getDocusignBrands(),
     /**
      * Submits an application to an Alloy journey.
      *
      * @remarks
      * `entities` lists the people or businesses to evaluate. Resolves with
      * `{ ok: true, payload }`, or `{ ok: false, error }` if it fails.
-     * @category Integrations
+     * @category Third-party integrations
      */
     applyAlloyJourney: (journeyToken: string, entities: AlloyEntities) =>
       formState.client.alloyJourneyApplication(journeyToken, entities),
     /**
      * Finds LoanPro customers that match the current user's verified email.
      * Resolves with `{ ok, payload }` or `{ ok, error }`.
-     * @category Integrations
+     * @category Third-party integrations
      */
     searchLoanProCustomer: () =>
       formState.client.searchLoanProCustomerByAuthorizedEmail(),
     /**
      * Creates a LoanPro customer with the current user's verified email.
      * Resolves with `{ ok, payload }` or `{ ok, error }`.
-     * @category Integrations
+     * @category Third-party integrations
      */
     createLoanProCustomer: (bodyParams: LoanProCustomerObject) =>
       formState.client.createLoanProCustomerWithAuthorizedEmail(bodyParams),
@@ -743,7 +735,7 @@ export const getFormContext = (formUuid: string) => {
      *   where: [{ fieldId: 'email', value: context.fields.email.value }]
      * });
      * ```
-     * @category Integrations
+     * @category Automation & data
      */
     dataHubAction: async ({
       hubId,
@@ -828,7 +820,7 @@ export const getFormContext = (formUuid: string) => {
      *   download: true
      * });
      * ```
-     * @category Integrations
+     * @category Automation & data
      */
     generateDocuments: ({
       documentIds: documentInputs,
@@ -1421,21 +1413,31 @@ export const getFormContext = (formUuid: string) => {
       );
     },
     /**
+     * Fills Quik forms with the current submission's data.
+     *
+     * @remarks
+     * `fillType` is `'html'` or `'pdf'`, and `docusignConnectionId` is the DocuSign
+     * connection to sign with. `attachments` adds document templates or existing
+     * envelopes `'before'` or `'after'` (the default) the Quik forms.
+     * @category Third-party integrations
+     */
+    fillQuikForms: (params: FillQuikParams) => formState.fillQuikForms(params),
+    /**
      * Lists the Quik forms available for the given dealers.
-     * @category Integrations
+     * @category Third-party integrations
      */
     getQuikForms: (props: { dealerNames: string[] }) =>
       formState.client.getQuikForms(props),
     /**
      * Lists the signer roles on the given Quik forms.
-     * @category Integrations
+     * @category Third-party integrations
      */
     getQuikFormRoles: (props: { formIds: number[] }) =>
       formState.client.getQuikFormRoles(props),
     /**
      * Lists the Quik forms needed to open an account type at a custodian. Set
      * `isTransition` for an account moving from another firm.
-     * @category Integrations
+     * @category Third-party integrations
      */
     getQuikAccountForms: (props: {
       custodian: string;
@@ -1448,7 +1450,7 @@ export const getFormContext = (formUuid: string) => {
      * @remarks
      * `filter` maps column headers to the values to match, `keys` picks the columns to
      * return, and `unique` drops duplicate rows. Leave them out to get everything.
-     * @category Integrations
+     * @category Automation & data
      */
     getConfig: (params: GetConfigParams) => formState.client.getConfig(params),
     /**
@@ -1460,7 +1462,7 @@ export const getFormContext = (formUuid: string) => {
      * Resolves with a `result` of `'clear'`, `'potential_match'` or `'unavailable'`. Only
      * `'clear'` is a pass. Rejects if the screening couldn't run, for example because the
      * form doesn't save data, so don't treat an error as clear.
-     * @category Integrations
+     * @category Automation & data
      */
     sanctions: {
       screen: (params: SanctionsScreenParams) =>
