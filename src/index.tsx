@@ -61,16 +61,16 @@ const mountedForms: Record<string, Root> = {};
  * @category Components
  */
 function renderAt(
-  elementId: any,
+  elementId: string,
   options: FormProps
 ): FormContext & { destroy: () => void };
 /** @internal */
 function renderAt(
-  elementId: any,
+  elementId: string,
   props: FormProps,
   loginEnabled?: boolean
 ): FormContext & { destroy: () => void };
-function renderAt(elementId: any, props: FormProps, loginEnabled = false) {
+function renderAt(elementId: string, props: FormProps, loginEnabled = false) {
   const container = featheryDoc().getElementById(elementId);
 
   if (mountedForms[elementId]) {

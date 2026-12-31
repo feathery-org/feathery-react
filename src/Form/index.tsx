@@ -161,6 +161,7 @@ import {
   Subgrid,
   Trigger
 } from '../types/Form';
+import type { FormProgress } from '../types/FormContextResults';
 import usePrevious from '../hooks/usePrevious';
 import ReactPortal from './components/ReactPortal';
 import { replaceTextVariables } from '../elements/components/TextNodes';
@@ -348,6 +349,11 @@ export * from './grid/StyledContainer';
 // the envelope already sent. Older backends report none, so the press decides.
 const isDocusignDraft = (draft: boolean, data: any) =>
   data?.docusign_status ? data.docusign_status === 'created' : draft;
+
+/** Attributes for the underlying HTML `<form>` element, including `data-*` ones. */
+export type FormElementProps = React.FormHTMLAttributes<HTMLFormElement> & {
+  [dataAttribute: `data-${string}`]: string | number | boolean | undefined;
+};
 
 /** Props of the {@link Form} component, also accepted by `renderAt`. */
 export interface Props {
@@ -665,7 +671,7 @@ export interface Props {
    * Props for the underlying HTML `<form>` element, e.g. `{ autoComplete: 'off' }`.
    * @category Customization
    */
-  formProps?: Record<string, any>;
+  formProps?: FormElementProps;
   /**
    * Your own components to place inside specific containers, keyed by container ID.
    * A component is added after anything the container already holds.
@@ -679,7 +685,7 @@ export interface Props {
    * ```
    * @category Customization
    */
-  customComponents?: Record<string, any>;
+  customComponents?: Record<string, ReactNode>;
   /**
    * Inline styles for the form element.
    * @category Display
@@ -873,7 +879,7 @@ function Form({
   const [shouldScrollToTop, setShouldScrollToTop] = useState(false);
   const pendingScrollRef = useRef<boolean | null>(null);
   const [finished, setFinished] = useState(false);
-  const [userProgress, setUserProgress] = useState(null);
+  const [userProgress, setUserProgress] = useState<FormProgress | null>(null);
   const [curDepth, setCurDepth] = useState(0);
   const [maxDepth, setMaxDepth] = useState(0);
   // No state since off reason is set in two locations almost simultaneously

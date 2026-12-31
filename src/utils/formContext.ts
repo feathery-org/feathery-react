@@ -18,6 +18,19 @@ import {
   updateTheme,
   updateUserId
 } from './init';
+import type {
+  ComputerAgentError,
+  ComputerAgentRun,
+  ElementHideRule,
+  FormProgress,
+  GeneratedDocuments,
+  HubActionResult,
+  IntegrationActionResult,
+  PartnerResult,
+  QuikAccountForm,
+  QuikForm,
+  StepProperties
+} from '../types/FormContextResults';
 import internalState, {
   AlloyEntities,
   GetConfigParams,
@@ -203,7 +216,7 @@ export const getFormContext = (formUuid: string) => {
      * Returns a promise. It rejects, and alerts the user, if answers are still being saved.
      * @category Navigation & validation
      */
-    setFormCompletion: () => {
+    setFormCompletion: (): Promise<void> => {
       const { client, currentStep } = formState;
       return client
         .registerEvent({
@@ -233,7 +246,7 @@ export const getFormContext = (formUuid: string) => {
      * ```
      * @category Navigation & validation
      */
-    setProgress: (val: any) => formState.setUserProgress(val),
+    setProgress: (val: FormProgress) => formState.setUserProgress(val),
     /** @internal */
     openDataMapping: ({ hubs }: { hubs: any[] }) =>
       formState.setDataMappingState?.({ show: true, hubs }),
@@ -250,7 +263,7 @@ export const getFormContext = (formUuid: string) => {
      * click would, check `validateStep()` first.
      * @category Navigation & validation
      */
-    goToStep: (stepKey: any) => {
+    goToStep: (stepKey: string) => {
       const { currentStep, navigate, steps, setStepKey, client, trackHashes } =
         formState;
       const changed = changeStep(
@@ -377,7 +390,7 @@ export const getFormContext = (formUuid: string) => {
      * ```
      * @category Form state
      */
-    getStepProperties: () => {
+    getStepProperties: (): StepProperties => {
       const state = formState;
       const step = state?.currentStep ?? {};
       const rootStyles = step
@@ -406,7 +419,7 @@ export const getFormContext = (formUuid: string) => {
         }
       });
 
-      const hideIfMap: Record<string, any> = {};
+      const hideIfMap: Record<string, ElementHideRule> = {};
       getAllElements(step).forEach(([el, type]) => {
         if (!el.hide_ifs.length) return;
         const id = type === 'field' ? el.servar.key : el.id;
@@ -510,7 +523,11 @@ export const getFormContext = (formUuid: string) => {
     runIntegrationActions: (
       actionIds: IntegrationActionIds,
       options: IntegrationActionOptions
-    ) => formState.client.customRolloutAction(actionIds, options),
+    ): Promise<IntegrationActionResult> =>
+      formState.client.customRolloutAction(
+        actionIds,
+        options
+      ) as Promise<IntegrationActionResult>,
     /**
      * Runs a computer agent for the current submission.
      *
@@ -524,9 +541,11 @@ export const getFormContext = (formUuid: string) => {
     runComputerAgent: async (
       agentId: string,
       options?: RunComputerAgentOptions
-    ) => {
+    ): Promise<ComputerAgentRun | ComputerAgentError> => {
       const res = await formState.runComputerAgent(agentId, options);
-      return res.ok ? res.payload : { status: 'error', message: res.error };
+      return res.ok
+        ? (res.payload as ComputerAgentRun)
+        : { status: 'error', message: res.error ?? '' };
     },
     /**
      * Runs an AI document extraction and resolves with its data.
@@ -668,27 +687,37 @@ export const getFormContext = (formUuid: string) => {
      * `{ ok: true, payload }`, or `{ ok: false, error }` if it fails.
      * @category Third-party integrations
      */
-    applyAlloyJourney: (journeyToken: string, entities: AlloyEntities) =>
-      formState.client.alloyJourneyApplication(journeyToken, entities),
+    applyAlloyJourney: (
+      journeyToken: string,
+      entities: AlloyEntities
+    ): Promise<PartnerResult> =>
+      formState.client.alloyJourneyApplication(
+        journeyToken,
+        entities
+      ) as Promise<PartnerResult>,
     /**
      * Finds LoanPro customers that match the current user's verified email.
      * Resolves with `{ ok, payload }` or `{ ok, error }`.
      * @category Third-party integrations
      */
     searchLoanProCustomer: () =>
-      formState.client.searchLoanProCustomerByAuthorizedEmail(),
+      formState.client.searchLoanProCustomerByAuthorizedEmail() as Promise<
+        PartnerResult<string | object>
+      >,
     /**
      * Creates a LoanPro customer with the current user's verified email.
      * Resolves with `{ ok, payload }` or `{ ok, error }`.
      * @category Third-party integrations
      */
     createLoanProCustomer: (bodyParams: LoanProCustomerObject) =>
-      formState.client.createLoanProCustomerWithAuthorizedEmail(bodyParams),
+      formState.client.createLoanProCustomerWithAuthorizedEmail(
+        bodyParams
+      ) as Promise<PartnerResult<string | object>>,
     /**
      * Marks a collaborator's part of the form as complete, by collaborator template ID.
      * @category Form state
      */
-    setCollaboratorAsCompleted: async (templateId: string) => {
+    setCollaboratorAsCompleted: async (templateId: string): Promise<void> => {
       await waitForPendingStepSubmission(formState.client);
       await Promise.all([
         formState.client.flushCustomFields(),
@@ -700,7 +729,7 @@ export const getFormContext = (formUuid: string) => {
      * Sets the status of a collaborator's task, by collaborator template ID and task status ID.
      * @category Form state
      */
-    setTaskStatus: (templateId: string, taskStatusId: string) =>
+    setTaskStatus: (templateId: string, taskStatusId: string): Promise<void> =>
       formState.client.setTaskStatus(templateId, taskStatusId),
     /**
      * Creates, reads, updates or deletes data hub entries. Requires data hubs to be
@@ -717,12 +746,19 @@ export const getFormContext = (formUuid: string) => {
      *   `{ updated: <count> }`.
      * - `delete` removes the entries that match `where` and returns
      *   `{ deleted: <count> }`.
-     * - `verify` and `unverify` change whether an entry is verified. `verification`
-     *   holds the options.
+     * - `verify` and `unverify` change whether entries are verified and return
+     *   `{ verified_count: <count> }` or `{ unverified_count: <count> }`.
+     *
+     * An entry is `{ id, data }`, with its values in `data` by field key. `verification`
+     * picks `'verified'`, `'unverified'` or `'all'` entries.
      *
      * `where` is a list of conditions that must all match: `{ entryId }` or
-     * `{ fieldId, value }`, with an optional `operator`. To act on one entry, you can
-     * pass `entryId` instead. `relations` saves related entries.
+     * `{ fieldId, value }`, with an optional `operator`. `relations` saves related
+     * entries.
+     *
+     * To act on one entry, pass `entryId` instead. Then `get` and `update` return that
+     * entry rather than a list or a count, and `delete` returns `null`. Passing `create`
+     * a list of rows adds them all as unverified and returns `{ entries, errors }`.
      *
      * To rank a `get` by similarity, pass
      * `fuzzySearch: { parameters: [{ fieldId, term, weight }], threshold }`. It returns
@@ -740,20 +776,23 @@ export const getFormContext = (formUuid: string) => {
      * ```
      * @category Automation & data
      */
-    dataHubAction: async ({
-      hubId,
-      operation,
-      entryId,
-      data,
-      where,
-      verification,
-      fields,
-      sort,
-      sortDirection,
-      limit,
-      relations,
-      fuzzySearch
-    }: HubActionOptions) => {
+    dataHubAction: async <O extends HubActionOptions>(
+      options: O
+    ): Promise<HubActionResult<O>> => {
+      const {
+        hubId,
+        operation,
+        entryId,
+        data,
+        where,
+        verification,
+        fields,
+        sort,
+        sortDirection,
+        limit,
+        relations,
+        fuzzySearch
+      }: HubActionOptions = options;
       // Create/update file a form file field from the server's copy, uploading
       // it first if unsubmitted. Other operations never file, so pass `data`.
       const refs =
@@ -988,7 +1027,7 @@ export const getFormContext = (formUuid: string) => {
       redirect?: boolean | string;
       // The data hub entry the generated files are filed in.
       hubAssociation?: HubAssociation;
-    }) => {
+    }): Promise<GeneratedDocuments> => {
       if (ccRecipients !== undefined && signMethod !== 'docusign') {
         return Promise.reject(
           new Error(
@@ -1435,16 +1474,21 @@ export const getFormContext = (formUuid: string) => {
      */
     fillQuikForms: (params: FillQuikParams) => formState.fillQuikForms(params),
     /**
-     * Lists the Quik forms available for the given dealers.
+     * Lists the Quik forms available for the given dealers: a list for one dealer, or
+     * lists keyed by dealer name for several.
      * @category Third-party integrations
      */
-    getQuikForms: (props: { dealerNames: string[] }) =>
+    getQuikForms: (props: {
+      dealerNames: string[];
+    }): Promise<QuikForm[] | Record<string, QuikForm[]>> =>
       formState.client.getQuikForms(props),
     /**
      * Lists the signer roles on the given Quik forms.
      * @category Third-party integrations
      */
-    getQuikFormRoles: (props: { formIds: number[] }) =>
+    getQuikFormRoles: (props: {
+      formIds: number[];
+    }): Promise<Record<string, any>[]> =>
       formState.client.getQuikFormRoles(props),
     /**
      * Lists the Quik forms needed to open an account type at a custodian. Set
@@ -1455,7 +1499,8 @@ export const getFormContext = (formUuid: string) => {
       custodian: string;
       accountType: string;
       isTransition?: boolean;
-    }) => formState.client.getQuikAccountForms(props),
+    }): Promise<QuikAccountForm[]> =>
+      formState.client.getQuikAccountForms(props),
     /**
      * Returns rows from your uploaded logic config.
      *
@@ -1464,7 +1509,8 @@ export const getFormContext = (formUuid: string) => {
      * return, and `unique` drops duplicate rows. Leave them out to get everything.
      * @category Automation & data
      */
-    getConfig: (params: GetConfigParams) => formState.client.getConfig(params),
+    getConfig: (params: GetConfigParams): Promise<Record<string, any>[]> =>
+      formState.client.getConfig(params),
     /**
      * Screens a name against sanctions lists, with
      * `sanctions.screen({ name, entityType, threshold })`. Requires sanctions screening

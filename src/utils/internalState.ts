@@ -20,6 +20,15 @@ import {
   PageSelectionInput
 } from '@feathery/client-utils';
 import type { DocumentReviewTrigger } from '../types/Form';
+import type {
+  DocusignBrands,
+  DocusignEnvelope,
+  EgnyteDownload,
+  EgnyteListing,
+  EgnyteUploadedFile,
+  FormProgress,
+  GeneratedDocuments
+} from '../types/FormContextResults';
 
 export type AlloyEntities = Record<string, any>[];
 export type LoanProCustomerObject = Record<string, any>;
@@ -277,7 +286,7 @@ export interface FormInternalState {
   // Resolves once an asynchronously-published inline error (e.g. a button
   // submit error) has been written, so programmatic callers can await it.
   pendingInlineErrorPublish?: Promise<void>;
-  setUserProgress: React.Dispatch<React.SetStateAction<null>>;
+  setUserProgress: React.Dispatch<React.SetStateAction<FormProgress | null>>;
   setDataMappingState?: (state: { show: boolean; hubs: any[] }) => void;
   steps: any;
   setStepKey: (key: string) => void;
@@ -300,26 +309,34 @@ export interface FormInternalState {
   runComputerAgent: (
     agentId: string,
     options?: RunComputerAgentOptions
-  ) => Promise<Record<string, any>>;
+  ) => Promise<{ ok: boolean; payload?: any; error?: string }>;
   forwardInboxEmail: (options: ForwardInboxEmailOptions) => Promise<void>;
   fillQuikForms: (params: FillQuikParams) => Promise<void>;
   sendDocusignEnvelope: (params: SendDocusignParams) => Promise<void>;
-  getDocusignEnvelope: (params: GetDocusignEnvelopeParams) => Promise<any>;
+  getDocusignEnvelope: (
+    params: GetDocusignEnvelopeParams
+  ) => Promise<DocusignEnvelope>;
   updateDocusignEnvelope: (
     params: UpdateDocusignEnvelopeParams
-  ) => Promise<any>;
-  uploadFileToEgnyte: (params: UploadFileToEgnyteParams) => Promise<any>;
-  createEgnyteFolder: (params: CreateEgnyteFolderParams) => Promise<any>;
-  listEgnyteFolder: (params?: ListEgnyteFolderParams) => Promise<any>;
-  getEgnyteFile: (params: GetEgnyteFileParams) => Promise<any>;
-  getDocusignBrands: () => Promise<any>;
+  ) => Promise<{ status: string }>;
+  uploadFileToEgnyte: (
+    params: UploadFileToEgnyteParams
+  ) => Promise<EgnyteUploadedFile>;
+  createEgnyteFolder: (
+    params: CreateEgnyteFolderParams
+  ) => Promise<{ path: string }>;
+  listEgnyteFolder: (params?: ListEgnyteFolderParams) => Promise<EgnyteListing>;
+  getEgnyteFile: (params: GetEgnyteFileParams) => Promise<EgnyteDownload>;
+  getDocusignBrands: () => Promise<DocusignBrands>;
   getConfig: GetConfig;
   // Registered by <Form /> so the `feathery.generateDocuments` logic-rule
   // method can run the full Generate Documents flow (generate → optional review
   // modal → envelope action), reaching component-only state like the review
   // viewer. Absent in headless/vanillajs contexts, where the method falls back
   // to the simpler client path.
-  generateEnvelopeFlow?: (action: Record<string, any>) => Promise<any>;
+  generateEnvelopeFlow?: (
+    action: Record<string, any>
+  ) => Promise<GeneratedDocuments>;
   // Registered by <Form /> so a document-editor container can report its
   // signing outcome in the same toast the generate flow uses.
   showEnvelopeOutcome?: (label: string, documents?: string[]) => void;

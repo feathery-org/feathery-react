@@ -1,5 +1,6 @@
 import { FeatheryFieldTypes } from '../utils/init';
 import { getFormContext } from '../utils/formContext';
+import type { GenerateDocumentRef } from '../utils/featheryClient/integrationClient';
 
 /** Custom props per element, keyed by element ID. */
 export interface ElementProps {
@@ -51,7 +52,7 @@ export type Trigger = {
   /** Table clicks: label of the row action clicked, if any. */
   action?: string;
   /** Table clicks: the clicked row's values, keyed by column name. */
-  rowData?: Record<string, any>;
+  rowData?: Record<string, FeatheryFieldTypes>;
   // Set for data-cell clicks; absent for row-level/action clicks
   /** Table cell clicks: index of the clicked column. */
   columnIndex?: number;
@@ -95,6 +96,21 @@ export type FieldData = {
  */
 export type FormContext = ReturnType<typeof getFormContext>;
 
+/** The address a user picked from an address field's suggestions. Empty for any other change. */
+export interface AddressSelectData {
+  /** Google Places ID of the address. */
+  id?: string;
+  /** The parts of the address, as Google Places returns them. */
+  addressComponents?: {
+    longText: string;
+    shortText: string;
+    types: string[];
+    languageCode?: string;
+  }[];
+  /** Coordinates of the address. */
+  geometry?: { latitude: string; longitude: string };
+}
+
 /** Context passed to `onChange`. */
 export interface ContextOnChange extends FormContext {
   /** The field whose value changed. */
@@ -103,7 +119,7 @@ export interface ContextOnChange extends FormContext {
    * Third-party data for the change. When `trigger.type` is `'addressSelect'`, holds
    * the Google Places ID (`id`), the address components and its latitude/longitude.
    */
-  integrationData: Record<string, any>;
+  integrationData: AddressSelectData;
   /** Which item of a multi-value field changed, 0-indexed. `-1` if an item was removed. */
   valueRepeatIndex: number;
 }
@@ -157,7 +173,7 @@ export type DocumentReviewTrigger = {
    * The action's document sources: template ids, or source objects such as
    * the Quik item.
    */
-  documentIds: (string | Record<string, any>)[];
+  documentIds: GenerateDocumentRef[];
   /**
    * Generated file URLs when the action produced files (download / print / save).
    */
