@@ -6,7 +6,7 @@ This project uses **yarn**. Always use `yarn add` / `yarn` instead of `npm insta
 ## Public SDK docs
 TSDoc on anything exported from `src/index.tsx` is public documentation: it is published as the SDK reference on the docs site (feathery-org/docs, generated with TypeDoc).
 
-- `@category <name>` makes an export public. Top-level pages use `Setup`, `Components`, `Field values`, `Events & context` or `Login`. Members group under `Basics`, `Event handlers`, `Display`, `Customization` (Form props), `Form state`, `Navigation & validation`, `User & theme`, `Integrations` (form context) or `Comparison methods` (fields). A new top-level category also needs adding to `categoryOrder` in the docs repo's `typedoc/typedoc.json`.
+- `@category <name>` makes an export public. Top-level pages use `Setup`, `Components`, `Field values` or `Events & context`. Members group under `Basics`, `Event handlers`, `Display`, `Customization` (Form props), `Form state`, `Navigation & validation`, `User & theme`, `Integrations` (form context) or `Comparison methods` (fields). A new top-level page also needs a sidebar entry in the docs repo's `src/nav.json`, and a new category needs adding to `categoryOrder` in its `typedoc/typedoc.json`.
 - `@internal` hides it from the docs.
 - `@deprecated <what to use instead>` renders it as deprecated.
 - `@example` for code samples.

@@ -78,11 +78,16 @@ jobs:
       - name: Generate SDK reference (base, then head)
         if: steps.src.outputs.changed == 'true'
         run: |
-          out=docs/src/content/docs/sdk-reference
-          node docs/scripts/gen-sdk.mjs --repo "$GITHUB_WORKSPACE/base"
+          out=docs/src/content/docs/develop/react
+          # The docs repo keeps these pages in sdk-reference until its new structure is merged.
+          [ -d docs/src/content/docs/sdk-reference ] && out=docs/src/content/docs/sdk-reference
+          # The base has no public pages until this workflow's own PR is merged.
+          node docs/scripts/gen-sdk.mjs --allow-empty --repo "$GITHUB_WORKSPACE/base"
           cp -R "$out" "$RUNNER_TEMP/sdk-base"
           node docs/scripts/gen-sdk.mjs --repo "$GITHUB_WORKSPACE/head"
           cp -R "$out" "$RUNNER_TEMP/sdk-head"
+          # The docs build requires every page's address to be recorded.
+          (cd docs && npm run urls:add --if-present)
 
       # The trusted workflow swaps the placeholder for the real deploy URL.
       - name: Diff public docs

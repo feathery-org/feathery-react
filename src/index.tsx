@@ -28,7 +28,6 @@ const mountedForms: Record<string, Root> = {};
  *
  * @param elementId - ID of the DOM element to render the form into.
  * @param props - The same props the {@link Form} component takes, e.g. `formId` and event handlers.
- * @param loginEnabled - Pass `true` if the form uses Firebase for login, so it renders as a {@link LoginForm}. Defaults to `false`.
  * @returns The form's {@link FormContext} plus a `destroy()` method that unmounts the form.
  *
  * @remarks
@@ -63,6 +62,16 @@ const mountedForms: Record<string, Root> = {};
  *
  * @category Components
  */
+function renderAt(
+  elementId: any,
+  props: FormProps
+): FormContext & { destroy: () => void };
+/** @internal */
+function renderAt(
+  elementId: any,
+  props: FormProps,
+  loginEnabled?: boolean
+): FormContext & { destroy: () => void };
 function renderAt(elementId: any, props: FormProps, loginEnabled = false) {
   const container = featheryDoc().getElementById(elementId);
 

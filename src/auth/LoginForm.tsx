@@ -46,40 +46,7 @@ export const authState = {
   onLogout: () => {}
 };
 
-/**
- * Shows your login and signup form (built with Firebase login in Feathery)
- * and gates the rest of your app behind it. Use it instead of {@link Form} for login flows.
- *
- * @param props - The login form's props.
- *
- * @remarks
- * Logged-out users see the login form. Once they log in and finish the form
- * (including any onboarding steps), `children` render instead, with the auth
- * client available through {@link useAuthClient}. Users are logged out after a
- * period of inactivity once their session expires.
- *
- * @example
- * ```tsx
- * import { init, LoginForm } from '@feathery/react';
- *
- * init('<SDKKey>');
- *
- * export default function App() {
- *   return (
- *     <LoginForm
- *       formProps={{ formId: 'aBcDeF' }}
- *       loginPath='/'
- *       onLogin={loadAccount}
- *       onLogout={() => (window.location.href = window.location.origin)}
- *     >
- *       <Dashboard />
- *     </LoginForm>
- *   );
- * }
- * ```
- *
- * @category Login
- */
+/** @internal */
 const LoginForm = ({
   authId: authIdProp,
   formProps,

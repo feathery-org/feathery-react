@@ -189,12 +189,15 @@ jobs:
           (cd docs && npm ci)
 
       - name: Generate SDK Reference
-        run: node docs/scripts/gen-sdk.mjs --repo "$GITHUB_WORKSPACE/react"
+        working-directory: docs
+        env:
+          SDK_REPO: ${{ github.workspace }}/react
+        run: npm run gen:sdk
 
       - name: Push SDK Reference
         working-directory: docs
         run: |
-          git add -A -- src/content/docs/sdk-reference src/generated/sdk-sidebar.json
+          git add -A -- src/content/docs src/generated/sdk-sidebar.json scripts/live-urls.txt
           if git diff --cached --quiet; then
             echo "SDK reference unchanged for v$VERSION"
             exit 0
