@@ -237,15 +237,10 @@ export const getFormContext = (formUuid: string) => {
     /** @internal */
     openDataMapping: ({ hubs }: { hubs: any[] }) =>
       formState.setDataMappingState?.({ show: true, hubs }),
-    /**
-     * Switches the session to a different user. Same as the top-level `updateUserId`.
-     * @category User & theme
-     */
+    // Documented once, as the top-level functions
+    /** @internal */
     updateUserId,
-    /**
-     * Switches every rendered form to another dashboard theme. Same as the top-level `updateTheme`.
-     * @category User & theme
-     */
+    /** @internal */
     updateTheme,
     /**
      * Moves the user straight to the step with this name, e.g. `goToStep('Pricing')`.
@@ -791,7 +786,7 @@ export const getFormContext = (formUuid: string) => {
      * `download: true` the user is prompted to download the files; `merge: true` merges
      * PDFs into one, in the order given. `signMethod`, `signers` and `envelopeAction`
      * route the documents to signing or the document editor. Options beyond plain
-     * template IDs require a mounted `<Form />`.
+     * template IDs require the form to be on the page.
      *
      * To generate several copies of a PDF template, pass `{ documentId, values }`
      * once per copy. `values` fills that copy by field key, ahead of the form's

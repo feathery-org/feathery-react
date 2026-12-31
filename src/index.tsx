@@ -23,17 +23,15 @@ import './utils/polyfills';
 
 const mountedForms: Record<string, Root> = {};
 /**
- * Renders a Feathery form into an existing DOM element. This is the entry point
- * for the JavaScript SDK, where it replaces the {@link Form} component.
+ * Renders a Feathery form into an existing element on your page.
  *
  * @param elementId - ID of the DOM element to render the form into.
- * @param props - The same props the {@link Form} component takes, e.g. `formId` and event handlers.
+ * @param options - The form to show and how it behaves. See the options below. Only `formId` is required.
  * @returns The form's {@link FormContext} plus a `destroy()` method that unmounts the form.
  *
  * @remarks
- * Load the SDK from the CDN to use it without React; it attaches a global `Feathery`
- * object with `init`, `renderAt`, `setFieldValues`, `getFieldValues`, `updateUserId`
- * and `updateTheme`. Call {@link init} first.
+ * Call {@link init} first. Event handlers receive a {@link FormContext} with form state
+ * and functions, plus extra properties for that event. They can be async.
  *
  * Calling `renderAt` again with the same `elementId` destroys the form already
  * rendered there before rendering the new one.
@@ -64,7 +62,7 @@ const mountedForms: Record<string, Root> = {};
  */
 function renderAt(
   elementId: any,
-  props: FormProps
+  options: FormProps
 ): FormContext & { destroy: () => void };
 /** @internal */
 function renderAt(

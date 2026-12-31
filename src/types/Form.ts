@@ -14,7 +14,7 @@ export interface PopupOptions {
   show?: boolean;
   /**
    * Called when the user tries to close the popup, by clicking outside it or on
-   * its `X`. Set `show` to `false` here, or the popup stays open.
+   * its `X`. Hide the form here, or the popup stays open.
    */
   onHide?: () => void;
 }
@@ -78,32 +78,18 @@ export type FieldData = {
 
 /**
  * Form state and functions for one rendered form. Event handlers receive it as
- * their argument, `contextRef` points at it, `renderAt` returns it, and advanced
- * logic rules in the dashboard see the same object.
+ * their argument, and advanced logic rules in the dashboard see the same object
+ * as `feathery`.
  *
  * @remarks
  * Each event handler adds its own properties on top of these, such as
- * `submitFields` in `onSubmit` or `trigger` in `onChange`. See the event handler
- * props of {@link Form}.
+ * `submitFields` in `onSubmit` or `trigger` in `onChange`.
  *
  * @example
- * ```tsx
- * import { useRef } from 'react';
- * import { init, Form, FormContext } from '@feathery/react';
- *
- * init('<SDKKey>');
- *
- * function App() {
- *   const context = useRef<FormContext>(null);
- *   const skipAhead = () => context.current?.goToStep('Pricing');
- *
- *   return (
- *     <>
- *       <button onClick={skipAhead}>Skip to pricing</button>
- *       <Form formId='aBcDeF' contextRef={context} />
- *     </>
- *   );
- * }
+ * ```ts
+ * const onSubmit = (context) => {
+ *   if (context.fields.plan.equals('student')) context.goToStep('Student Details');
+ * };
  * ```
  *
  * @category Events & context

@@ -11,8 +11,8 @@ export interface InitialLoader {
    */
   show?: boolean;
   /**
-   * The loader to show. A JSX element in React, or an HTML string such as
-   * `'<div class="loader"></div>'` in the JavaScript SDK. Defaults to a grey spinner.
+   * The loader to show. Can be an HTML string, such as `'<div class="loader"></div>'`.
+   * Defaults to a grey spinner.
    */
   loader?: string | ReactNode;
   /** Any CSS height for the loading container, e.g. `'300px'`. Defaults to `'min-content'`. */

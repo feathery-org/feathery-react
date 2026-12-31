@@ -230,6 +230,16 @@ export const restoredFileKeys = new Set<string>();
  * ```
  *
  * @example
+ * ```js
+ * Feathery.init('<SDKKey>', {
+ *   userId: 'user-123',
+ *   preloadForms: ['aBcDeF'],
+ *   language: 'es,fr'
+ * });
+ * Feathery.renderAt('container', { formId: 'aBcDeF' });
+ * ```
+ *
+ * @example
  * Wait for the user ID Feathery assigned:
  * ```ts
  * const userId = await init('<SDKKey>');

@@ -581,6 +581,18 @@ export interface Props {
    *   }}
    * />
    * ```
+   *
+   * @example
+   * ```js
+   * Feathery.renderAt('container', {
+   *   formId: 'aBcDeF',
+   *   initialLoader: {
+   *     show: true,
+   *     loader: '<div class="spinner"></div>',
+   *     initialContainerHeight: '400px'
+   *   }
+   * });
+   * ```
    * @category Display
    */
   initialLoader?: InitialLoader;
@@ -605,6 +617,17 @@ export interface Props {
    *       />
    *     </>
    *   );
+   * }
+   * ```
+   *
+   * @example
+   * ```js
+   * // Call this when the popup should open, e.g. from a button's click handler
+   * function openForm() {
+   *   const { destroy } = Feathery.renderAt('container', {
+   *     formId: 'aBcDeF',
+   *     popupOptions: { show: true, onHide: () => destroy() }
+   *   });
    * }
    * ```
    * @category Display
