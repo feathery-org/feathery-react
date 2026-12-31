@@ -24,9 +24,11 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     environment: docs-preview
-    env:
-      ARTIFACT_DIR: ${{ runner.temp }}/artifact
     steps:
+      # The runner context isn't available in job-level env.
+      - name: Set artifact folder
+        run: echo "ARTIFACT_DIR=$RUNNER_TEMP/artifact" >> "$GITHUB_ENV"
+
       - name: Download artifact
         uses: actions/download-artifact@v7
         with:
