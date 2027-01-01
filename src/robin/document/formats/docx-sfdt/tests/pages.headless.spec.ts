@@ -211,11 +211,8 @@ describe('a page outline', () => {
     expect(lineIds(first.lines)).not.toContain(last);
   });
 
-  it('refuses a page past the end and keeps the outline hash of the whole document', async () => {
+  it('refuses a page past the end', async () => {
     const pageCount = await lane.call<number>('pageCount');
-    const whole = await dispatch('outline', {});
-    const page = await dispatch('outline', { pagePosition: 1 });
-    expect(page.outlineHash).toBe(whole.outlineHash);
     expect((await lane.call<any>('descriptor')).pageCount).toBe(pageCount);
     const past = await dispatch('outline', { pagePosition: pageCount + 1 });
     expect(past).toEqual(expect.objectContaining({ ok: false, refusal: expect.objectContaining({ invariant: 'page-range' }) }));
@@ -297,7 +294,7 @@ describe('a document read and written through the editor', () => {
     await lane.call('open', controls);
     const after = await lane.call<string>('idAt', ['sections', 0, 'blocks', 6]);
     const run = (await dispatch('read', { ids: [after] })).nodes[0].inlines[0];
-    const written = await dispatch('write', { intent: 'Extend the first closing paragraph', scope: { ids: [after] }, changes: [{ kind: 'replace', id: run.id, base: run.base, node: { id: run.id, kind: 'run', text: 'After 1 extended' } }] });
+    const written = await dispatch('write', { intent: 'Extend the first closing paragraph', changes: [{ kind: 'replace', id: run.id, base: run.base, node: { id: run.id, kind: 'run', text: 'After 1 extended' } }] });
     expect(written.ok).toBe(true);
     const texts = (await dispatch('find', { text: 'extended' })).hits.map((hit: any) => hit.id);
     expect(texts).toEqual([after]);

@@ -24,16 +24,13 @@ const page = { pageWidth: 612, pageHeight: 792, leftMargin: 72, rightMargin: 72,
 it('a new section written without headers and footers lands', async () => {
   await lane.call('open', JSON.stringify({ sections: [{ sectionFormat: page, blocks: [para('Property'), para('Last')], headersFooters: {} }] }));
   const sid = await lane.call<string>('idAt', ['sections', 0]);
-  const root = (await dispatch('read', { ids: ['root'] })).nodes[0];
   const section = (await dispatch('read', { ids: [sid], children: 'stubs' })).nodes[0];
 
   const write = await dispatch('write', {
     intent: 'Add an Umbrella section.',
-    scope: { ids: [] },
     changes: [{
       kind: 'insert_after',
       anchor: sid,
-      container: root.shape,
       node: { kind: 'section', style: section.style, blocks: [{ kind: 'paragraph', inlines: [{ kind: 'run', text: 'Umbrella' }] }] }
     }]
   });

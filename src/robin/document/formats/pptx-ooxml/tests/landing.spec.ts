@@ -10,7 +10,6 @@ const replace = (deck: Deck, id: string, edit: (node: Node) => void) => {
   edit(node);
   return deck.write({
     intent: 'Edit.',
-    scope: { ids: [id] },
     changes: [{ kind: 'replace', id, base: node.base, node }]
   });
 };
@@ -18,14 +17,12 @@ const replace = (deck: Deck, id: string, edit: (node: Node) => void) => {
 const remove = (deck: Deck, id: string) =>
   deck.write({
     intent: 'Remove.',
-    scope: { ids: [id] },
     changes: [{ kind: 'delete', id, base: deck.read(id).base }]
   });
 
-const insertAfter = (deck: Deck, anchor: string, scope: string, node: Node) =>
+const insertAfter = (deck: Deck, anchor: string, node: Node) =>
   deck.write({
     intent: 'Add.',
-    scope: { ids: [scope] },
     changes: [{ kind: 'insert_after', anchor, node }]
   });
 
@@ -63,7 +60,7 @@ const box = (
   ...extra
 });
 const addBox = (deck: Deck, node: Node) =>
-  insertAfter(deck, lastShape(deck, 'n1'), 'n1', node);
+  insertAfter(deck, lastShape(deck, 'n1'), node);
 
 const cases: Array<[string, boolean, string, (deck: Deck) => WriteResult]> = [
   [
@@ -82,13 +79,11 @@ const cases: Array<[string, boolean, string, (deck: Deck) => WriteResult]> = [
     (d) =>
       d.write({
         intent: 'Bold.',
-        scope: { ids: [footer(d)] },
         changes: [
           {
             kind: 'set',
             target: {
-              ids: [footer(d)],
-              shape: { [footer(d)]: d.read(footer(d)).shape }
+              ids: [footer(d)]
             },
             props: { bold: true }
           }
@@ -299,7 +294,6 @@ const cases: Array<[string, boolean, string, (deck: Deck) => WriteResult]> = [
     (d) =>
       d.write({
         intent: 'Copy.',
-        scope: { ids: ['n7'] },
         changes: [{ kind: 'insert_before', anchor: 'n7', node: d.read('n7') }]
       })
   ],
@@ -392,7 +386,6 @@ const cases: Array<[string, boolean, string, (deck: Deck) => WriteResult]> = [
     (d) =>
       d.write({
         intent: 'Copy.',
-        scope: { ids: ['n7'] },
         changes: [
           {
             kind: 'insert_after',
@@ -429,11 +422,10 @@ const cases: Array<[string, boolean, string, (deck: Deck) => WriteResult]> = [
       const found = d.call('find', find) as { total: number; shape: string };
       return d.write({
         intent: 'Bigger.',
-        scope: { ids: [], bulk: [{ find, total: found.total }] },
         changes: [
           {
             kind: 'set',
-            target: { find, total: found.total, shape: found.shape },
+            target: { find, total: found.total },
             props: { size: 20 }
           }
         ]
@@ -467,8 +459,7 @@ const cases: Array<[string, boolean, string, (deck: Deck) => WriteResult]> = [
     'a slide written from scratch',
     false,
     'marketing-parity.pptx',
-    (d) =>
-      insertAfter(d, slides(d)[0], slides(d)[0], { kind: 'slide', shapes: [] })
+    (d) => insertAfter(d, slides(d)[0], { kind: 'slide', shapes: [] })
   ],
   [
     'every slide removed',
@@ -477,7 +468,6 @@ const cases: Array<[string, boolean, string, (deck: Deck) => WriteResult]> = [
     (d) =>
       d.write({
         intent: 'Remove every slide.',
-        scope: { ids: slides(d) },
         changes: slides(d).map((id) => ({
           kind: 'delete',
           id,

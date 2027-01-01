@@ -7,7 +7,7 @@ import {
   hash64,
   indexTree,
   listAt,
-  ownContentKey,
+  ownContentText,
   walk,
   withoutLists
 } from './tree';
@@ -95,14 +95,14 @@ describe('tree mechanics', () => {
   it('own content changes with own fields and child membership, not with a child edit', () => {
     const t = tree();
     const n1 = t.kids as NfNode[];
-    const before = ownContentKey(n1[0], shape);
+    const before = ownContentText(n1[0], shape);
     (n1[0].kids as NfNode[])[0].text = 'changed';
-    expect(ownContentKey(n1[0], shape)).toBe(before);
+    expect(ownContentText(n1[0], shape)).toBe(before);
     (n1[0].kids as NfNode[]).push({ id: 'n4', kind: 'b' });
-    expect(ownContentKey(n1[0], shape)).not.toBe(before);
+    expect(ownContentText(n1[0], shape)).not.toBe(before);
     n1[0].text = 'other';
-    expect(ownContentKey(n1[0], shape)).not.toBe(
-      ownContentKey({ ...n1[0], text: 'x' }, shape)
+    expect(ownContentText(n1[0], shape)).not.toBe(
+      ownContentText({ ...n1[0], text: 'x' }, shape)
     );
   });
 

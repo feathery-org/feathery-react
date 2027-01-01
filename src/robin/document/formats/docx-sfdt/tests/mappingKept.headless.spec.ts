@@ -38,9 +38,8 @@ it("a write doesn't hand back a format the document doesn't hold", async () => {
 
   const first = await dispatch('write', {
     intent: 'Add a line.',
-    scope: { ids: [] },
     formats: { 'tmp:body': { verticalAlignment: 'Center' } },
-    changes: [{ kind: 'insert_after', anchor: rows[1].id, container: table.shape, node: newRow('tmp:body') }]
+    changes: [{ kind: 'insert_after', anchor: rows[1].id, node: newRow('tmp:body') }]
   });
   if (!first.ok) throw new Error(JSON.stringify(first).slice(0, 1200));
 

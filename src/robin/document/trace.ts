@@ -33,13 +33,7 @@ export class TraceBuilder {
       protocolVersion: PROTOCOL_VERSION,
       format,
       turnId,
-      requested: {
-        changes: 0,
-        kinds: {},
-        scopeIds: 0,
-        bulk: 0,
-        formats: 0
-      },
+      requested: { changes: 0, kinds: {} },
       verified: { outcome: 'refused', checks: [], ms: 0 },
       committed: { outcome: 'skipped', seams: [], touched: 0, ms: 0 },
       proof: {
@@ -67,13 +61,7 @@ export class TraceBuilder {
     const kinds: Record<string, number> = {};
     for (const change of write.changes)
       kinds[change.kind] = (kinds[change.kind] ?? 0) + 1;
-    this.trace.requested = {
-      changes: write.changes.length,
-      kinds,
-      scopeIds: write.scope.ids.length,
-      bulk: write.scope.bulk?.length ?? 0,
-      formats: write.scope.formats?.length ?? 0
-    };
+    this.trace.requested = { changes: write.changes.length, kinds };
     return this;
   }
 

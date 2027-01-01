@@ -200,23 +200,19 @@ describe.each(SHAPES)('a table of contents is refreshed by the editor after ever
     return { native, headings: listedHeadings(native, stylesOf(tocOf(native).code)) };
   }
   /** The node a heading stands for: its section when it opens one, else the paragraph itself. */
-  async function headingUnit(h: { si: number; bi: number }): Promise<{ id: string; node: any; container: string }> {
+  async function headingUnit(h: { si: number; bi: number; }): Promise<{ id: string; node: any }> {
     const secId = await at(['sections', h.si]);
-    if (h.bi === 0) {
-      const rootId = await at([]);
-      const root = (await read([rootId], 'stubs'))[rootId];
-      return { id: secId, node: (await read([secId]))[secId], container: root.shape };
-    }
-    const sec = (await read([secId], 'stubs'))[secId];
+    if (h.bi === 0)
+      return { id: secId, node: (await read([secId]))[secId] };
     const id = await at(['sections', h.si, 'blocks', h.bi]);
-    return { id, node: (await read([id]))[id], container: sec.shape };
+    return { id, node: (await read([id]))[id] };
   }
 
   /** The first listed heading whose section (or paragraph) the document lets a write delete. */
   async function deletable(headings: Array<{ si: number; bi: number }>): Promise<{ unit: { id: string; node: any }; text: string }> {
     for (const h of headings) {
       const unit = await headingUnit(h);
-      const change = { intent: 'Remove it.', scope: { ids: [unit.id] }, changes: [{ kind: 'delete', id: unit.id, base: unit.node.base }] };
+      const change = { intent: 'Remove it.', changes: [{ kind: 'delete', id: unit.id, base: unit.node.base }] };
       if (await lane.call<boolean>('verifies', change)) {
         const heading = unit.node.kind === 'section' ? unit.node.blocks[0] : unit.node;
         return { unit, text: clean(textRuns(heading).map((x: any) => x.text).join('')) };
@@ -229,7 +225,7 @@ describe.each(SHAPES)('a table of contents is refreshed by the editor after ever
     const { headings } = await fresh();
     const before = await state();
     const { unit, text } = await deletable(headings);
-    const r = await write({ intent: 'Remove it.', scope: { ids: [unit.id] }, changes: [{ kind: 'delete', id: unit.id, base: unit.node.base }] });
+    const r = await write({ intent: 'Remove it.', changes: [{ kind: 'delete', id: unit.id, base: unit.node.base }] });
     const after = await state();
     expect(before.toc.entries.map((e) => e.text)).toContain(text);
     expect(after.toc.entries.map((e) => e.text)).not.toContain(text);
@@ -249,7 +245,7 @@ describe.each(SHAPES)('a table of contents is refreshed by the editor after ever
   it('(6) rejecting that card brings the heading back and the contents matches the headings again', async () => {
     const { headings } = await fresh();
     const { unit } = await deletable(headings);
-    await write({ intent: 'Remove it.', scope: { ids: [unit.id] }, changes: [{ kind: 'delete', id: unit.id, base: unit.node.base }] });
+    await write({ intent: 'Remove it.', changes: [{ kind: 'delete', id: unit.id, base: unit.node.base }] });
     await lane.call('clickCard', 0, 'Reject');
     const { toc, headings: now } = await state();
     expect(toc.entries.length).toBe(now.length);
@@ -262,7 +258,7 @@ describe.each(SHAPES)('a table of contents is refreshed by the editor after ever
     const copy = strip(unit.node);
     const heading = copy.kind === 'section' ? copy.blocks[0] : copy;
     textRuns(heading).forEach((x: any, k: number) => (x.text = k ? '' : 'Claims Contacts'));
-    const r = await write({ intent: 'Add one.', scope: { ids: [] }, changes: [{ kind: 'insert_after', anchor: unit.id, container: unit.container, node: copy }] });
+    const r = await write({ intent: 'Add one.', changes: [{ kind: 'insert_after', anchor: unit.id, node: copy }] });
     expect((await state()).toc.entries.map((e) => e.text)).toContain('Claims Contacts');
     await expectCurrent();
     expect(JSON.stringify(r.facts)).toContain(`table of contents refreshed: ${(await state()).toc.entries.length} entries, 1 added, 0 removed`);
@@ -270,7 +266,7 @@ describe.each(SHAPES)('a table of contents is refreshed by the editor after ever
 
   it('(9) a write with no changes rebuilds the contents on its own, with every page the layout page', async () => {
     await fresh();
-    const r = await write({ intent: 'Update the contents.', scope: { ids: [] }, changes: [] });
+    const r = await write({ intent: 'Update the contents.', changes: [] });
     expect(r.landed).toBe('immediate');
     expect(JSON.stringify(r.facts)).toContain(`table of contents refreshed: ${(await state()).toc.entries.length} entries`);
     await expectCurrent();
@@ -292,7 +288,7 @@ describe.each(SHAPES)('a table of contents is refreshed by the editor after ever
     const { si, bi } = headings[0];
     const secId = await at(['sections', si]);
     const sec = (await read([secId], 'stubs'))[secId];
-    await write({ intent: 'Add a long table.', scope: { ids: [] }, changes: [{ kind: 'insert_after', anchor: sec.blocks[bi].id, container: sec.shape, node: table }] });
+    await write({ intent: 'Add a long table.', changes: [{ kind: 'insert_after', anchor: sec.blocks[bi].id, node: table }] });
     const after = await state();
     await expectCurrent();
     // the entries after the first heading are on later pages than the layout put them before
@@ -305,7 +301,7 @@ describe.each(SHAPES)('a table of contents is refreshed by the editor after ever
     const pre = await lane.call<string>('settled');
     const pid = await at(['sections', headings[1].si, 'blocks', headings[1].bi]);
     const run = textRuns((await read([pid]))[pid])[0];
-    const r = await write({ intent: 'Rename the heading.', scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: 'Service Team' } }] });
+    const r = await write({ intent: 'Rename the heading.', changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: 'Service Team' } }] });
     expect(r.landed).toBe('card');
     // one card: the rebuild is untracked, never a change to review
     expect((await lane.call<Array<{ title: string }>>('rail')).length).toBe(1);
@@ -335,7 +331,7 @@ describe.each(SHAPES)('a table of contents is refreshed by the editor after ever
     const { native } = await fresh();
     const pid = await at(entryPath(native));
     const run = (await read([pid]))[pid].inlines.filter((i: any) => i.kind === 'run' && typeof i.text === 'string' && i.text.trim() && !/^\s*(TOC|HYPERLINK|PAGEREF)\s/.test(i.text) && !/^\d+$/.test(i.text.trim()))[0];
-    const result = await dispatch('write', { intent: 'Rename the entry.', scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: run.base, node: { kind: 'run', text: 'Renamed' } }] });
+    const result = await dispatch('write', { intent: 'Rename the entry.', changes: [{ kind: 'replace', id: run.id, base: run.base, node: { kind: 'run', text: 'Renamed' } }] });
     expect(result.ok).toBe(false);
     const problem = (result.refusal?.problems ?? [result.refusal]).find((x: any) => x?.invariant === 'derived-content');
     expect(problem).toBeTruthy();
@@ -363,7 +359,7 @@ describe('the contents rebuild never rebuilds the wrong field, never fails the c
   const rename = async (h: { si: number; bi: number }, text: string) => {
     const pid = await at(['sections', h.si, 'blocks', h.bi]);
     const run = textRuns((await read([pid]))[pid])[0];
-    return dispatch('write', { intent: 'Rename.', scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text } }] });
+    return dispatch('write', { intent: 'Rename.', changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text } }] });
   };
   const factsOf = (r: any) => JSON.stringify(r.facts ?? []);
   const links = (native: string) => native.split(`HYPERLINK \\"${SITE}\\"`).length - 1;
@@ -412,7 +408,7 @@ describe('the contents rebuild never rebuilds the wrong field, never fails the c
     expect(await lane.call<boolean>('pasteOntoNewPage')).toBe(true);
     const pid = await at(['sections', headings[1].si, 'blocks', headings[1].bi]);
     const heading = (await read([pid]))[pid];
-    const r = await dispatch('write', { intent: 'Remove it.', scope: { ids: [pid] }, changes: [{ kind: 'delete', id: pid, base: heading.base }] });
+    const r = await dispatch('write', { intent: 'Remove it.', changes: [{ kind: 'delete', id: pid, base: heading.base }] });
     if (!r.ok) throw new Error(JSON.stringify(r).slice(0, 1200));
 
     expect(factsOf(r)).toContain('table of contents refreshed');
@@ -421,7 +417,7 @@ describe('the contents rebuild never rebuilds the wrong field, never fails the c
 
   it('lists each heading at the number its page prints when numbering restarts before the headings (Hilb TOC 2 -> 3)', async () => {
     await open({ restartAt: 1 });
-    const r = await write({ intent: 'Update the contents.', scope: { ids: [] }, changes: [] });
+    const r = await write({ intent: 'Update the contents.', changes: [] });
     const toc = tocOf(await lane.call<string>('settled'));
     const headings = await lane.call<Array<{ text: string; page: number; printed: number | null }>>('headingPages', ['Heading 1']);
 
@@ -470,7 +466,7 @@ describe('the contents rebuild never rebuilds the wrong field, never fails the c
     const bi = doc.sections[0].blocks.findIndex((b: any) => (b.inlines ?? []).some((i: any) => i.text === 'Contents of this proposal '));
     const pid = await at(['sections', 0, 'blocks', bi]);
     const run = (await read([pid]))[pid].inlines.find((i: any) => i.text === 'Contents of this proposal ');
-    const r = await dispatch('write', { intent: 'Retitle.', scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: 'In this proposal ' } }] });
+    const r = await dispatch('write', { intent: 'Retitle.', changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: 'In this proposal ' } }] });
     if (!r.ok) throw new Error(JSON.stringify(r).slice(0, 1200));
     const now = await lane.call<string>('settled');
     // the editor's rebuild would move the title into a paragraph of its own, drop its style and add
@@ -487,7 +483,7 @@ describe('the contents rebuild never rebuilds the wrong field, never fails the c
     const ids: string[] = [];
     for (let k = first; k <= last; k += 1) ids.push(await at(['sections', 0, 'blocks', k]));
     const nodes = await read(ids, 'stubs');
-    const r = await dispatch('write', { intent: 'Remove the contents.', scope: { ids }, changes: ids.map((id) => ({ kind: 'delete', id, base: nodes[id].base })) });
+    const r = await dispatch('write', { intent: 'Remove the contents.', changes: ids.map((id) => ({ kind: 'delete', id, base: nodes[id].base })) });
     if (!r.ok) throw new Error(JSON.stringify(r).slice(0, 1200));
     await lane.call('acceptAllLive');
     expect(tocOf(await lane.call<string>('settled')).entries).toEqual([]);
@@ -502,7 +498,7 @@ describe('the contents rebuild never rebuilds the wrong field, never fails the c
     const pid = await at(['sections', headings[1].si, 'blocks', headings[1].bi]);
     const run = textRuns((await read([pid]))[pid])[0];
     // a tracked insertion at the heading's start, before its bookmark
-    await write({ intent: 'Prefix.', scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: `Revised ${run.text}` } }] });
+    await write({ intent: 'Prefix.', changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: `Revised ${run.text}` } }] });
     const once = await count();
     await rename(headings[2], 'Second Rename');
     await rename(headings[3], 'Third Rename');
@@ -553,7 +549,7 @@ describe('the contents rebuild never rebuilds the wrong field, never fails the c
     const headings = listedHeadings(native, ['Heading 1']);
     const secId = await at(['sections', headings[3].si]);
     const sec = (await read([secId], 'stubs'))[secId];
-    const r = await dispatch('write', { intent: 'Remove it.', scope: { ids: [secId] }, changes: [{ kind: 'delete', id: secId, base: sec.base }] });
+    const r = await dispatch('write', { intent: 'Remove it.', changes: [{ kind: 'delete', id: secId, base: sec.base }] });
     if (!r.ok) throw new Error(JSON.stringify(r).slice(0, 800));
     const committed = tocOf(await lane.call<string>('settled'));
     expect((await lane.call<Array<{ title: string }>>('rail')).length).toBe(1);
@@ -582,7 +578,7 @@ describe('the contents rebuild never rebuilds the wrong field, never fails the c
     const bi = doc.sections[0].blocks.findIndex((b: any) => (b.inlines ?? []).some((i: any) => typeof i.text === 'string' && /^\s*TOC\s/.test(i.text)));
     const pid = await at(['sections', 0, 'blocks', bi]);
     const code = (await read([pid]))[pid].inlines.find((i: any) => typeof i.text === 'string' && /^\s*TOC\s/.test(i.text));
-    const r = await dispatch('write', { intent: 'List two levels.', scope: { ids: [code.id] }, changes: [{ kind: 'replace', id: code.id, base: code.base, node: { kind: 'run', text: code.text.replace('"1-1"', '"1-2"') } }] });
+    const r = await dispatch('write', { intent: 'List two levels.', changes: [{ kind: 'replace', id: code.id, base: code.base, node: { kind: 'run', text: code.text.replace('"1-1"', '"1-2"') } }] });
     if (!r.ok) throw new Error(JSON.stringify(r).slice(0, 1200));
     const now = tocOf(await lane.call<string>('settled'));
     expect(now.code).toContain('\\o "1-2"');

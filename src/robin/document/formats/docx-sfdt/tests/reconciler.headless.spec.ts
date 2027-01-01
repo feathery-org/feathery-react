@@ -107,7 +107,6 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const run = (await read([pid]))[pid].inlines.find((i: any) => i.kind === 'run');
     const row = await commitAndUndo('D1', pre, {
       intent: 'Replace the clause.',
-      scope: { ids: [run.id] },
       changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: 'This clause was replaced by the engine.' } }]
     });
     expect(row).toEqual(expect.objectContaining(NATIVE_TEXT));
@@ -122,7 +121,6 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const run = control.inlines.find((i: any) => i.kind === 'run');
     const row = await commitAndUndo('D1B', pre, {
       intent: 'Raise the property limit.',
-      scope: { ids: [run.id] },
       changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: '$3,000,000.00' } }]
     });
     expect(row).toEqual(expect.objectContaining(NATIVE_TEXT));
@@ -134,8 +132,7 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const run = (await read([pid]))[pid].inlines.find((i: any) => i.kind === 'run');
     const row = await commitAndUndo('D8', pre, {
       intent: 'Make the clause bold and red.',
-      scope: { ids: [run.id] },
-      changes: [{ kind: 'set', target: { ids: [run.id], shape: { [run.id]: run.shape } }, props: { bold: true, fontColor: '#C00000' } }]
+      changes: [{ kind: 'set', target: { ids: [run.id] }, props: { bold: true, fontColor: '#C00000' } }]
     });
     expect(row).toEqual(expect.objectContaining({ seam: 'format', landed: 'immediate', proof: 'passed', userUndoKept: true }));
     expect(row.undo).toMatch(/^editor \(\+1\): (byte-equal|equivalent)$/);
@@ -145,7 +142,7 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const pre = await fresh();
     const pid = await at(['sections', 3, 'blocks', 16]);
     const run = (await read([pid]))[pid].inlines.find((i: any) => i.kind === 'run');
-    const result = await dispatch('write', { intent: 'Keep the clause.', scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: run.base, node: strip(run) }] });
+    const result = await dispatch('write', { intent: 'Keep the clause.', changes: [{ kind: 'replace', id: run.id, base: run.base, node: strip(run) }] });
     expect(result.ok).toBe(true);
     expect(result.trace.committed.seams).toEqual([]);
     expect(await lane.call<string>('serialize')).toBe(pre);
@@ -158,7 +155,7 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const next = await at(['sections', 3, 'blocks', 17]);
     const sid = await at(['sections', 3]);
     const n = await read([pid, sid]);
-    const result = await dispatch('write', { intent: 'Keep the clause where it is.', scope: { ids: [pid] }, changes: [{ kind: 'move', id: pid, shape: n[pid].shape, anchor: next, container: n[sid].shape, position: 'before' }] });
+    const result = await dispatch('write', { intent: 'Keep the clause where it is.', changes: [{ kind: 'move', id: pid, anchor: next, position: 'before' }] });
     expect(result).toEqual(expect.objectContaining({ ok: true, committed: false, landed: 'none', cardId: null }));
     expect(result.warnings.map((w: any) => w.code)).toContain('no-change');
     expect(result.trace.committed.seams).toEqual([]);
@@ -173,7 +170,7 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const userOpen = await lane.call<string>('openUserGroup', '0;1;0', 'V');
     const run = (await read([pid]))[pid].inlines.find((i: any) => i.kind === 'run');
     await lane.call('injectTypo');
-    const result = await dispatch('write', { intent: 'Replace the clause.', scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: 'Replaced.' } }] });
+    const result = await dispatch('write', { intent: 'Replace the clause.', changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: 'Replaced.' } }] });
     expect(result.ok).toBe(false);
     expect(result.refusal.invariant).toBe('proof-failed');
     const after = await lane.call<string>('settled');
@@ -192,7 +189,6 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const run = p.inlines.find((i: any) => i.kind === 'run');
     const row = await commitAndUndo('D2', pre, {
       intent: 'Rewrite the clause in two runs.',
-      scope: { ids: [pid] },
       changes: [{ kind: 'replace', id: pid, base: p.base, node: { style: p.style, markStyle: p.markStyle, inlines: [{ text: 'A replacement paragraph, first run. ', style: run.style }, { text: 'Second run.', style: run.style }] } }]
     });
     expect(row).toEqual(expect.objectContaining(SPLICE));
@@ -206,8 +202,7 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const n = await read([pid, sid]);
     const row = await commitAndUndo('D3', pre, {
       intent: 'Add a paragraph.',
-      scope: { ids: [] },
-      changes: [{ kind: 'insert_after', anchor: pid, container: n[sid].shape, node: { style: n[pid].style, markStyle: n[pid].markStyle, inlines: [{ text: 'A new paragraph from the engine.' }] } }]
+      changes: [{ kind: 'insert_after', anchor: pid, node: { style: n[pid].style, markStyle: n[pid].markStyle, inlines: [{ text: 'A new paragraph from the engine.' }] } }]
     });
     expect(row).toEqual(expect.objectContaining(SPLICE));
     expect(row.undo).toMatch(/^engine: (byte-equal|equivalent)$/);
@@ -220,8 +215,7 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const n = await read([pid, sid]);
     const row = await commitAndUndo('D3B', pre, {
       intent: 'Add a paragraph.',
-      scope: { ids: [] },
-      changes: [{ kind: 'insert_after', anchor: pid, container: n[sid].shape, node: { kind: 'paragraph', inlines: [{ kind: 'run', text: 'A paragraph with no format of its own.' }] } }]
+      changes: [{ kind: 'insert_after', anchor: pid, node: { kind: 'paragraph', inlines: [{ kind: 'run', text: 'A paragraph with no format of its own.' }] } }]
     });
     expect(row).toEqual(expect.objectContaining(SPLICE));
   });
@@ -231,8 +225,8 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const pid = await at(['sections', 3, 'blocks', 16]);
     const sid = await at(['sections', 3]);
     const n = await read([pid, sid]);
-    const after = (text: string) => ({ kind: 'insert_after', anchor: pid, container: n[sid].shape, node: { kind: 'paragraph', style: n[pid].style, inlines: [{ kind: 'run', text }] } });
-    const row = await commitAndUndo('D3C', pre, { intent: 'Add three paragraphs.', scope: { ids: [] }, changes: [after('First.'), after('Second.'), after('Third.')] }, async () => {
+    const after = (text: string) => ({ kind: 'insert_after', anchor: pid, node: { kind: 'paragraph', style: n[pid].style, inlines: [{ kind: 'run', text }] } });
+    const row = await commitAndUndo('D3C', pre, { intent: 'Add three paragraphs.', changes: [after('First.'), after('Second.'), after('Third.')] }, async () => {
       const sec = (await read([sid]))[sid];
       const i = sec.blocks.findIndex((b: any) => b.id === pid);
       expect(sec.blocks.slice(i + 1, i + 4).map((b: any) => b.inlines.map((x: any) => x.text).join(''))).toEqual(['First.', 'Second.', 'Third.']);
@@ -246,9 +240,9 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const t = (await read([tid]))[tid];
     const changes = t.rows.map((row: any) => {
       const last = row.cells[row.cells.length - 1];
-      return { kind: 'insert_after', anchor: last.id, container: row.shape, node: { ...fresh_(last), blocks: [{ ...fresh_(last.blocks[0]), inlines: [{ text: 'New' }] }] } };
+      return { kind: 'insert_after', anchor: last.id, node: { ...fresh_(last), blocks: [{ ...fresh_(last.blocks[0]), inlines: [{ text: 'New' }] }] } };
     });
-    const row = await commitAndUndo('D4', pre, { intent: 'Add a column.', scope: { ids: t.rows.map((r: any) => r.cells[r.cells.length - 1].id) }, changes });
+    const row = await commitAndUndo('D4', pre, { intent: 'Add a column.', changes });
     expect(row).toEqual(expect.objectContaining(SPLICE));
     expect(row.title).toBe('Added a column');
   });
@@ -260,8 +254,7 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const item = t.rows[2];
     const row = await commitAndUndo('D5', pre, {
       intent: 'Add a line.',
-      scope: { ids: [item.id] },
-      changes: [{ kind: 'insert_after', anchor: item.id, container: t.shape, node: strip(item) }]
+      changes: [{ kind: 'insert_after', anchor: item.id, node: strip(item) }]
     });
     expect(row).toEqual(expect.objectContaining(SPLICE));
   });
@@ -276,14 +269,14 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const tableId = control?.binding?.table;
     expect(typeof tableId).toBe('string');
     const rowsBefore = await lane.call<number>('bindingRows', tableId);
-    const result = await dispatch('write', { intent: 'Remove a line.', scope: { ids: [item.id] }, changes: [{ kind: 'delete', id: item.id, base: item.base }] });
+    const result = await dispatch('write', { intent: 'Remove a line.', changes: [{ kind: 'delete', id: item.id, base: item.base }] });
     expect(result.ok).toBe(true);
     // the bindings re-read the spliced document without a re-attach: the deleted row is out of their index
     expect(await lane.call<number>('bindingRows', tableId)).toBe(rowsBefore - 1);
     await lane.call('sessionUndo');
     const pre2 = await fresh();
     const t2 = (await read([tid]))[tid];
-    const row = await commitAndUndo('D6', pre2, { intent: 'Remove a line.', scope: { ids: [t2.rows[2].id] }, changes: [{ kind: 'delete', id: t2.rows[2].id, base: t2.rows[2].base }] });
+    const row = await commitAndUndo('D6', pre2, { intent: 'Remove a line.', changes: [{ kind: 'delete', id: t2.rows[2].id, base: t2.rows[2].base }] });
     expect(row).toEqual(expect.objectContaining(SPLICE));
   });
 
@@ -295,8 +288,7 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const n = await read([tid, sid]);
     const row = await commitAndUndo('D7', pre, {
       intent: 'Move the coverage table to the front.',
-      scope: { ids: [tid] },
-      changes: [{ kind: 'move', id: tid, shape: n[tid].shape, anchor: aid, position: 'after', container: n[sid].shape }]
+      changes: [{ kind: 'move', id: tid, anchor: aid, position: 'after' }]
     });
     expect(row).toEqual(expect.objectContaining(SPLICE));
   });
@@ -309,8 +301,7 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const n = await read([cid, sid]);
     const row = await commitAndUndo('D7B', pre, {
       intent: 'Move the property premium table to the front.',
-      scope: { ids: [cid] },
-      changes: [{ kind: 'move', id: cid, shape: n[cid].shape, anchor: aid, position: 'after', container: n[sid].shape }]
+      changes: [{ kind: 'move', id: cid, anchor: aid, position: 'after' }]
     });
     expect(row).toEqual(expect.objectContaining(SPLICE));
   });
@@ -323,8 +314,7 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const n = await read([pid, sid]);
     const row = await commitAndUndo('D7C', pre, {
       intent: 'Move the clause up.',
-      scope: { ids: [pid] },
-      changes: [{ kind: 'move', id: pid, shape: n[pid].shape, anchor: aid, position: 'after', container: n[sid].shape }]
+      changes: [{ kind: 'move', id: pid, anchor: aid, position: 'after' }]
     });
     expect(row).toEqual(expect.objectContaining(SPLICE));
     expect(row.native).toBe('accept agrees, reject agrees');
@@ -338,7 +328,6 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const run = (await read([pid]))[pid].inlines.find((i: any) => i.kind === 'run');
     const row = await commitAndUndo('D9', pre, {
       intent: 'Retitle the header.',
-      scope: { ids: [run.id] },
       changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: 'Commercial proposal for ' } }]
     });
     expect(row).toEqual(expect.objectContaining(SPLICE));
@@ -352,11 +341,9 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const body = s.blocks[1];
     const row = await commitAndUndo('D10', pre, {
       intent: 'Add an Exclusions section.',
-      scope: { ids: [] },
       changes: [{
         kind: 'insert_after',
         anchor: sid,
-        container: (await read(['root'])).root.shape,
         node: { style: s.style, headersFooters: fresh_(s.headersFooters), blocks: [{ ...fresh_(heading), inlines: [{ text: '1.4 Exclusions', style: heading.inlines[0]?.style }] }, { ...fresh_(body), inlines: [{ text: 'No exclusions apply.' }] }] }
       }]
     });
@@ -373,7 +360,6 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     expect(control).toBeDefined();
     const row = await commitAndUndo('D11', pre, {
       intent: 'Write the formula out in full.',
-      scope: { ids: [control.id] },
       changes: [{ kind: 'replace', id: control.id, base: control.base, node: { ...strip(control), binding: { ...control.binding, expr: `mul(${control.binding.expr},1)` } } }]
     });
     expect(row).toEqual(expect.objectContaining(SPLICE));
@@ -391,7 +377,7 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const control = formulas.find((n) => formulas.filter((m) => m.binding.name === n.binding.name).length === 1);
     const name = control.binding.name as string;
     const once = await lane.call<number>('bindingOccurrences', name);
-    const r = await dispatch('write', { intent: 'Write the formula out in full.', scope: { ids: [control.id] }, changes: [{ kind: 'replace', id: control.id, base: control.base, node: { ...strip(control), binding: { ...control.binding, expr: `mul(${control.binding.expr},1)` } } }] });
+    const r = await dispatch('write', { intent: 'Write the formula out in full.', changes: [{ kind: 'replace', id: control.id, base: control.base, node: { ...strip(control), binding: { ...control.binding, expr: `mul(${control.binding.expr},1)` } } }] });
     expect(r.committed).toBe(true);
     const saved = await lane.call<string>('settled');
     // a reload: a new editor and bindings over the saved document, before any engine turn
@@ -411,8 +397,7 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
 
   const setOn = (n: any, props: Record<string, unknown>, intent: string) => ({
     intent,
-    scope: { ids: [n.id] },
-    changes: [{ kind: 'set', target: { ids: [n.id], shape: { [n.id]: n.shape } }, props }]
+    changes: [{ kind: 'set', target: { ids: [n.id] }, props }]
   });
   const NATIVE_FORMAT = { seam: 'format', landed: 'immediate', proof: 'passed', userUndoKept: true };
 
@@ -461,7 +446,6 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const run = p.inlines.filter((i: any) => i.kind === 'run').find((i: any) => /valid from/.test(i.text));
     const row = await commitAndUndo('D16', pre, {
       intent: 'Change from to starting.',
-      scope: { ids: [run.id] },
       changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: run.text.replace('valid from', 'valid starting') } }]
     });
     expect(row).toEqual(expect.objectContaining(NATIVE_TEXT));
@@ -513,7 +497,7 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const tid = await at(['sections', 1, 'blocks', 4]);
     const t = (await read([tid]))[tid];
     const lasts = t.rows.map((r: any) => r.cells[r.cells.length - 1]);
-    const row = await commitAndUndo('D18', pre, { intent: 'Remove the last column.', scope: { ids: lasts.map((c: any) => c.id) }, changes: lasts.map((c: any) => ({ kind: 'delete', id: c.id, base: c.base })) });
+    const row = await commitAndUndo('D18', pre, { intent: 'Remove the last column.', changes: lasts.map((c: any) => ({ kind: 'delete', id: c.id, base: c.base })) });
     expect(row).toEqual(expect.objectContaining(SPLICE));
     expect(row.title).toBe('Removed a column');
   });
@@ -523,8 +507,7 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     setOnAll(cells, { preferredWidth: 20, preferredWidthType: 'Percent' }, 'Narrow the first column to 20%.');
   const setOnAll = (ns: any[], props: Record<string, unknown>, intent: string) => ({
     intent,
-    scope: { ids: ns.map((n) => n.id) },
-    changes: [{ kind: 'set', target: { ids: ns.map((n) => n.id), shape: Object.fromEntries(ns.map((n) => [n.id, n.shape])) }, props }]
+    changes: [{ kind: 'set', target: { ids: ns.map((n) => n.id) }, props }]
   });
 
   it('D19 a percent width on a column of a point-width table: the row keeps one unit, proof passes, undo exact', async () => {
@@ -564,7 +547,6 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
     const cell = (text: string, fill?: string) => ({ kind: 'cell', style: fill ? 'tmp:head' : 'tmp:cell', blocks: [{ kind: 'paragraph', inlines: text ? [{ kind: 'run', text }] : [] }] });
     const row = await commitAndUndo('D20', pre, {
       intent: 'Add a section with an options table.',
-      scope: { ids: [] },
       formats: {
         'tmp:tbl': { preferredWidth: 100, preferredWidthType: 'Percent' },
         'tmp:hrow': { isHeader: true },
@@ -574,7 +556,6 @@ describe('WP1 delta by path, through the engine in the real editor', () => {
       changes: [{
         kind: 'insert_after',
         anchor: sid,
-        container: root.shape,
         node: {
           kind: 'section',
           style: sec.style,
@@ -642,7 +623,7 @@ describe("Robin's commits reach the editor's change handling (review: dirty, aut
     const pid = await at(['sections', 3, 'blocks', 16]);
     const run = (await read([pid]))[pid].inlines.find((i: any) => i.kind === 'run');
     await lane.call('changeEvents');
-    const r = await dispatch('write', { intent: 'Replace the clause.', scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: 'Replaced natively.' } }] });
+    const r = await dispatch('write', { intent: 'Replace the clause.', changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: 'Replaced natively.' } }] });
     expect(r.trace.committed.seams).toEqual(['text']);
     const events = await lane.call<string[]>('changeEvents');
     expect(events.length).toBeGreaterThan(0);
@@ -655,7 +636,7 @@ describe("Robin's commits reach the editor's change handling (review: dirty, aut
     const sid = await at(['sections', 3]);
     const n = await read([pid, sid]);
     await lane.call('changeEvents');
-    const r = await dispatch('write', { intent: 'Add a paragraph.', scope: { ids: [] }, changes: [{ kind: 'insert_after', anchor: pid, container: n[sid].shape, node: { style: n[pid].style, markStyle: n[pid].markStyle, inlines: [{ text: 'A new paragraph.' }] } }] });
+    const r = await dispatch('write', { intent: 'Add a paragraph.', changes: [{ kind: 'insert_after', anchor: pid, node: { style: n[pid].style, markStyle: n[pid].markStyle, inlines: [{ text: 'A new paragraph.' }] } }] });
     expect(r.trace.committed.seams).toEqual(['splice']);
     // the editor's open fires no contentChange (only the bindings' re-read can, when it writes a
     // value), so the engine's report is what marks the document changed; all of it is Robin's
@@ -692,7 +673,7 @@ describe('N1: a computed field\'s cached result belongs to the editor (rule 12: 
     const pid = await at(['sections', 3, 'blocks', 16]);
     const sid = await at(['sections', 3]);
     const n = await read([pid, sid]);
-    const r = await dispatch('write', { intent: 'Add a page number.', scope: { ids: [] }, changes: [{ kind: 'insert_after', anchor: pid, container: n[sid].shape, node: { style: n[pid].style, inlines: field('PAGE', '1') } }] });
+    const r = await dispatch('write', { intent: 'Add a page number.', changes: [{ kind: 'insert_after', anchor: pid, node: { style: n[pid].style, inlines: field('PAGE', '1') } }] });
     expect(r).toEqual(expect.objectContaining({ ok: true, committed: true }));
     expect(r.trace.proof.normalizations).toContain('N1');
     const doc = JSON.parse(await lane.call<string>('settled'));
@@ -706,7 +687,7 @@ describe('N1: a computed field\'s cached result belongs to the editor (rule 12: 
     const cells = await read(hits.slice(0, 1).map((h) => h.id));
     const cell = Object.values(cells)[0] as any;
     const paragraph = (cell.blocks ?? []).find((b: any) => b.kind === 'paragraph');
-    const r = await dispatch('write', { intent: 'Count the pages.', scope: { ids: [] }, changes: [{ kind: 'insert_after', anchor: paragraph.id, container: cell.shape, node: { style: paragraph.style, inlines: field('NUMPAGES', '99') } }] });
+    const r = await dispatch('write', { intent: 'Count the pages.', changes: [{ kind: 'insert_after', anchor: paragraph.id, node: { style: paragraph.style, inlines: field('NUMPAGES', '99') } }] });
     expect(r).toEqual(expect.objectContaining({ ok: true, committed: true }));
     expect(r.trace.proof.normalizations).toContain('N1');
   });
@@ -719,7 +700,7 @@ describe('a new table written with no widths (matrix T10)', () => {
     const sid = await at(['sections', 3]);
     const n = await read([pid, sid]);
     const cell = (t: string) => ({ kind: 'cell', blocks: [{ kind: 'paragraph', inlines: [{ kind: 'run', text: t }] }] });
-    const r = await dispatch('write', { intent: 'Add a table.', scope: { ids: [] }, changes: [{ kind: 'insert_after', anchor: pid, container: n[sid].shape, node: { kind: 'table', rows: [{ kind: 'row', cells: [cell('A'), cell('B'), cell('C')] }, { kind: 'row', cells: [cell('1'), cell('2'), cell('3')] }] } }] });
+    const r = await dispatch('write', { intent: 'Add a table.', changes: [{ kind: 'insert_after', anchor: pid, node: { kind: 'table', rows: [{ kind: 'row', cells: [cell('A'), cell('B'), cell('C')] }, { kind: 'row', cells: [cell('1'), cell('2'), cell('3')] }] } }] });
     expect(r).toEqual(expect.objectContaining({ ok: true, committed: true }));
     expect(r.facts.find((f: any) => f.name === 'column-fit')?.summary).toMatch(/no widths.*3 columns/);
     const doc = JSON.parse(await lane.call<string>('settled'));
@@ -737,7 +718,7 @@ describe('a nested table written with only its own width (Codex review 4)', () =
     const cell = Object.values(await read([hits[0].id]))[0] as any;
     const paragraph = (cell.blocks ?? []).find((b: any) => b.kind === 'paragraph');
     const leaf = (t: string) => ({ kind: 'cell', blocks: [{ kind: 'paragraph', inlines: [{ kind: 'run', text: t }] }] });
-    const r = await dispatch('write', { intent: 'Nest a table.', scope: { ids: [] }, formats: { 'tmp:t': { preferredWidth: 120, preferredWidthType: 'Point' } }, changes: [{ kind: 'insert_after', anchor: paragraph.id, container: cell.shape, node: { kind: 'table', style: 'tmp:t', rows: [{ kind: 'row', cells: [leaf('A'), leaf('B')] }] } }] });
+    const r = await dispatch('write', { intent: 'Nest a table.', formats: { 'tmp:t': { preferredWidth: 120, preferredWidthType: 'Point' } }, changes: [{ kind: 'insert_after', anchor: paragraph.id, node: { kind: 'table', style: 'tmp:t', rows: [{ kind: 'row', cells: [leaf('A'), leaf('B')] }] } }] });
     expect(r).toEqual(expect.objectContaining({ ok: true, committed: true }));
     const doc = await lane.call<string>('settled');
     const grids = [...doc.matchAll(/"grid":\[([^\]]*)\]/g)].map((m) => m[1]);
@@ -754,7 +735,7 @@ describe('a new table takes the look of the document\'s tables (Codex review D5)
     const n = await read([sid, source]);
     const width = n[source].rows[0].cells.length;
     const row = (t: string) => ({ kind: 'row', cells: Array.from({ length: width }, (_, k) => ({ kind: 'cell', blocks: [{ kind: 'paragraph', inlines: [{ kind: 'run', text: `${t}${k}` }] }] })) });
-    const r = await dispatch('write', { intent: 'Add a table.', scope: { ids: [] }, changes: [{ kind: 'insert_after', anchor: control, container: n[sid].shape, node: { kind: 'table', rows: [row('H'), row('A'), row('B'), row('C')] } }] });
+    const r = await dispatch('write', { intent: 'Add a table.', changes: [{ kind: 'insert_after', anchor: control, node: { kind: 'table', rows: [row('H'), row('A'), row('B'), row('C')] } }] });
     expect(r).toEqual(expect.objectContaining({ ok: true, committed: true }));
     const doc = JSON.parse(await lane.call<string>('settled'));
     const fillsOf = (t: any) => t.rows.map((x: any) => { const c = String(x.cells[0].cellFormat?.shading?.backgroundColor ?? 'none').toUpperCase(); return c === 'EMPTY' ? 'NONE' : c; });
@@ -766,7 +747,7 @@ describe('a new table takes the look of the document\'s tables (Codex review D5)
   });
 });
 
-describe('the descriptor (protocol 2, section 9): the outline itself and the selection read from the editor', () => {
+describe('the descriptor (protocol 3, section 9): the outline itself and the selection read from the editor', () => {
   const ownText = (p: any): string => {
     let out = '';
     const rec = (inlines: any[]) => {
@@ -783,9 +764,8 @@ describe('the descriptor (protocol 2, section 9): the outline itself and the sel
     await fresh();
     const d = await lane.call<any>('descriptor');
     const outline = await dispatch('outline', {});
-    expect(d.protocolVersion).toBe(2);
+    expect(d.protocolVersion).toBe(3);
     expect(d.outline).toBe(outline.lines);
-    expect(d.outlineHash).toBe(outline.outlineHash);
     await lane.call('selectText', '3;16;7', '3;16;7');
     const caret = (await lane.call<any>('descriptor')).selection;
     expect(caret.start).toEqual(caret.end);
@@ -885,13 +865,13 @@ describe('per-verb time on the flagship', () => {
       // the three commit paths, each on a fresh document
       const pid = await at(['sections', 3, 'blocks', 16]);
       const run = (await read([pid]))[pid].inlines.find((i: any) => i.kind === 'run');
-      await timedWrite('write: text (native)', { intent: 'Replace the clause.', scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: 'Replaced.' } }] });
+      await timedWrite('write: text (native)', { intent: 'Replace the clause.', changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: 'Replaced.' } }] });
       await fresh();
       const run2 = (await read([pid]))[pid].inlines.find((i: any) => i.kind === 'run');
-      await timedWrite('write: format (native)', { intent: 'Bold the clause.', scope: { ids: [run2.id] }, changes: [{ kind: 'set', target: { ids: [run2.id], shape: { [run2.id]: run2.shape } }, props: { bold: true } }] });
+      await timedWrite('write: format (native)', { intent: 'Bold the clause.', changes: [{ kind: 'set', target: { ids: [run2.id] }, props: { bold: true } }] });
       await fresh();
       const t = (await read([tid]))[tid];
-      await timedWrite('write: row copy (splice)', { intent: 'Add a line.', scope: { ids: [t.rows[2].id] }, changes: [{ kind: 'insert_after', anchor: t.rows[2].id, container: t.shape, node: strip(t.rows[2]) }] });
+      await timedWrite('write: row copy (splice)', { intent: 'Add a line.', changes: [{ kind: 'insert_after', anchor: t.rows[2].id, node: strip(t.rows[2]) }] });
     }
     for (const [name, xs] of Object.entries(verbs)) record(name, xs);
     for (const [name, xs] of Object.entries(writes)) record(name, xs);

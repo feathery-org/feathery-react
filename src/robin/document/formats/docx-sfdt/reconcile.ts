@@ -400,13 +400,11 @@ export interface TextOp {
 
 export interface FormatOp {
   /**
-   * What the op formats: a run's span or a paragraph mark (character), or the paragraph, table,
-   * row or cell holding the paragraph at `hi` (its first paragraph for a table, row or cell).
+   * What the op formats: a run's span (character), or the paragraph, table, row or cell holding
+   * the paragraph at `hi` (its first paragraph for a table, row or cell)
    */
   target: 'character' | 'paragraph' | 'table' | 'row' | 'cell';
   hi: string;
-  /** Whole paragraph mark, or a run's span (character ops). */
-  whole: boolean;
   a: number;
   b: number;
   /** `a` as the editor counts it, for a span. */
@@ -540,7 +538,6 @@ function nativePlan(
         format.push({
           target: 'character',
           hi,
-          whole: false,
           at: editorOffset(before, para.id, start),
           a: start,
           b: start + runText.length,
@@ -565,25 +562,9 @@ function nativePlan(
       const paraChanged =
         canonicalJson(charFormat(before, old.style)) !==
         canonicalJson(charFormat(intended, now.style));
-      if ((markChanged || paraChanged) && !hi) return null;
-      if (markChanged) {
-        const props = nativeProps(
-          'character',
-          charFormat(before, old.markStyle),
-          charFormat(intended, now.markStyle)
-        );
-        if (!props) return null;
-        format.push({
-          target: 'character',
-          hi: hi as string,
-          whole: true,
-          at: 0,
-          a: 0,
-          b: 0,
-          expect: ownText(before.get(old.id) as NfNode) ?? '',
-          props
-        });
-      }
+      // The editor's selection API writes a NoColor highlight onto the mark with any character format, so every mark change splices
+      if (markChanged) return null;
+      if (paraChanged && !hi) return null;
       if (paraChanged) {
         const props = nativeProps(
           'paragraph',
@@ -594,7 +575,6 @@ function nativePlan(
         format.push({
           target: 'paragraph',
           hi: hi as string,
-          whole: false,
           at: 0,
           a: 0,
           b: 0,
@@ -620,7 +600,6 @@ function nativePlan(
       format.push({
         target: old.kind as FormatOp['target'],
         hi,
-        whole: false,
         at: 0,
         a: 0,
         b: 0,

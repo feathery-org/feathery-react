@@ -59,7 +59,7 @@ describe('a bookmarked paragraph moved, partly formatted, reopened and rejected'
     const last = await lane.call<string>('idAt', ['sections', 0, 'blocks', 3]);
     const section = await lane.call<string>('idAt', ['sections', 0]);
     const n = Object.fromEntries((await dispatch('read', { ids: [moved, section] })).nodes.map((x: any) => [x.id, x]));
-    const r = await dispatch('write', { intent: 'Move the paragraph to the end.', scope: { ids: [moved] }, changes: [{ kind: 'move', id: moved, shape: n[moved].shape, anchor: last, container: n[section].shape, position: 'after' }] });
+    const r = await dispatch('write', { intent: 'Move the paragraph to the end.', changes: [{ kind: 'move', id: moved, anchor: last, position: 'after' }] });
     expect(r).toEqual(expect.objectContaining({ ok: true, committed: true, landed: 'card' }));
     if (from && to) {
       // the moved copy now sits last (block 4; the deleted copy keeps block 1): select inside it

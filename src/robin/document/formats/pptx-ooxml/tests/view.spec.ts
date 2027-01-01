@@ -35,7 +35,6 @@ describe('PowerPoint outline, pages and selection', () => {
     const run = (deck.read(deck.find('Company Name')[0].id).runs as any)[0];
     deck.write({
       intent: 'Rename the company.',
-      scope: { ids: [run.id] },
       changes: [
         {
           kind: 'replace',

@@ -83,7 +83,6 @@ describe('PowerPoint slide copies', () => {
         write(node);
         const result = deck.write({
           intent: 'Copy the slide.',
-          scope: { ids: [SLIDE] },
           changes: [{ kind: 'insert_after', anchor: SLIDE, node }]
         });
         if (!lands) {
@@ -120,7 +119,6 @@ describe('PowerPoint slide copies', () => {
     node.shapes.forEach(withoutDeckNames);
     const result = deck.write({
       intent: 'Copy the slide.',
-      scope: { ids: [SLIDE] },
       changes: [{ kind: 'insert_after', anchor: SLIDE, node }]
     });
     expect(result).toEqual(
@@ -138,7 +136,6 @@ describe('PowerPoint slide copies', () => {
     const node = { ...deck.read(SLIDE), id: 'tmp:copy' };
     const result = deck.write({
       intent: 'Copy the slide.',
-      scope: { ids: [SLIDE] },
       changes: [{ kind: 'insert_after', anchor: SLIDE, node }]
     });
     expect(result).toEqual(
@@ -158,7 +155,6 @@ describe('PowerPoint slide copies', () => {
     const node = { ...slide, id: 'tmp:copy', shapes: [...shapes, shapes[0]] };
     const result = deck.write({
       intent: 'Copy the slide.',
-      scope: { ids: [SLIDE] },
       changes: [{ kind: 'insert_after', anchor: SLIDE, node }]
     });
     expect(JSON.stringify(result)).toContain('a second time');
@@ -170,7 +166,6 @@ describe('PowerPoint slide copies', () => {
     const part = deck.read(SLIDE).path;
     const result = deck.write({
       intent: 'Copy the slide before itself.',
-      scope: { ids: [SLIDE] },
       changes: [
         {
           kind: 'insert_before',
@@ -200,7 +195,6 @@ describe('PowerPoint slide copies', () => {
     };
     const result = deck.write({
       intent: 'Build a slide from two slides.',
-      scope: { ids: [SLIDE] },
       changes: [{ kind: 'insert_after', anchor: SLIDE, node }]
     });
     expect(result).toEqual(
@@ -225,7 +219,6 @@ describe('PowerPoint slide copies', () => {
     node.shapes.forEach(onlyText);
     const result = deck.write({
       intent: 'Copy the slide.',
-      scope: { ids: [SLIDE] },
       changes: [{ kind: 'insert_after', anchor: SLIDE, node }]
     });
     expect(result).toEqual(
@@ -245,7 +238,6 @@ describe('PowerPoint slide copies', () => {
     const node = deck.read(SLIDE);
     const result = deck.write({
       intent: 'Copy the slide before the first slide and after itself.',
-      scope: { ids: ['n1', SLIDE] },
       changes: [
         { kind: 'insert_before', anchor: 'n1', node },
         { kind: 'insert_after', anchor: SLIDE, node }
@@ -274,7 +266,6 @@ describe('PowerPoint slide copies', () => {
     deck.write(
       {
         intent: 'Remove the quarter label.',
-        scope: { ids: [shape] },
         changes: [{ kind: 'delete', id: shape, base: deck.read(shape).base }]
       },
       'turn-1'
@@ -284,7 +275,6 @@ describe('PowerPoint slide copies', () => {
       deck.write(
         {
           intent: 'Copy the title slide.',
-          scope: { ids: ['n1'] },
           changes: [{ kind: 'insert_after', anchor: 'n1', node: slide }]
         },
         'turn-2'
@@ -304,7 +294,6 @@ describe('PowerPoint slide copies', () => {
     expect(
       deck.write({
         intent: 'Add a numbered note.',
-        scope: { ids: [slide] },
         changes: [
           {
             kind: 'insert_after',

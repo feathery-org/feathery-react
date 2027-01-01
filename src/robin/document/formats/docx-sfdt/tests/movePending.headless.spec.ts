@@ -29,13 +29,13 @@ describe('moving content that holds another card pending replace (Hilb post-v9 B
     const paragraphId = await idAt(['sections', 3, 'blocks', 16]);
     const run = (await read([paragraphId]))[paragraphId].inlines.find((i: any) => i.kind === 'run');
     const { id, base, kind, style } = run;
-    const replaced = await dispatch('card-A', 'write', { intent: 'Replace the clause.', scope: { ids: [id] }, changes: [{ kind: 'replace', id, base, node: { id, kind, style, text: 'This clause was replaced.' } }] });
+    const replaced = await dispatch('card-A', 'write', { intent: 'Replace the clause.', changes: [{ kind: 'replace', id, base, node: { id, kind, style, text: 'This clause was replaced.' } }] });
     expect(replaced.ok).toBe(true);
 
     const anchorId = await idAt(['sections', 3, 'blocks', 2]);
     const sectionId = await idAt(['sections', 3]);
     const nodes = await read([paragraphId, anchorId, sectionId]);
-    const move = await dispatch('card-B', 'write', { intent: 'Move it.', scope: { ids: [paragraphId, anchorId, sectionId] }, changes: [{ kind: 'move', id: paragraphId, shape: nodes[paragraphId].shape, anchor: anchorId, position: 'after', container: nodes[sectionId].shape }] });
+    const move = await dispatch('card-B', 'write', { intent: 'Move it.', changes: [{ kind: 'move', id: paragraphId, anchor: anchorId, position: 'after' }] });
     expect(move).toMatchObject({ ok: true, committed: true });
 
     await lane.call('acceptAllLive');
@@ -52,11 +52,11 @@ describe('moving content that holds another card pending replace (Hilb post-v9 B
     const nodes = await read([paragraphId, anchorId, sectionId]);
     const { id, kind, style } = nodes[paragraphId].inlines.find((i: any) => i.kind === 'run');
 
-    const move = await dispatch('move', 'write', { intent: 'Move it.', scope: { ids: [paragraphId, anchorId, sectionId] }, changes: [{ kind: 'move', id: paragraphId, shape: nodes[paragraphId].shape, anchor: anchorId, position: 'after', container: nodes[sectionId].shape }] });
+    const move = await dispatch('move', 'write', { intent: 'Move it.', changes: [{ kind: 'move', id: paragraphId, anchor: anchorId, position: 'after' }] });
     expect(move).toMatchObject({ ok: true, committed: true });
 
     const base = move.fingerprints[id]?.base;
-    const edit = await dispatch('edit', 'write', { intent: 'Reword it.', scope: { ids: [id] }, changes: [{ kind: 'replace', id, base, node: { id, kind, style, text: 'This clause was reworded.' } }] });
+    const edit = await dispatch('edit', 'write', { intent: 'Reword it.', changes: [{ kind: 'replace', id, base, node: { id, kind, style, text: 'This clause was reworded.' } }] });
     expect(edit).toMatchObject({ ok: true, committed: true });
   });
 });

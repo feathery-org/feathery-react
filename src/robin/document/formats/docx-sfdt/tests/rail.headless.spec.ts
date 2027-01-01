@@ -49,7 +49,7 @@ describe('the review rail and undo routing in the real editor', () => {
     const pre = await fresh();
     const pid = await at(['sections', 3, 'blocks', 16]);
     const run = (await read([pid]))[pid].inlines.find((i: any) => i.kind === 'run');
-    const r = await dispatch('write', { intent: 'Replace the clause.', scope: { ids: [run.id] }, changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: 'This clause was replaced.' } }] });
+    const r = await dispatch('write', { intent: 'Replace the clause.', changes: [{ kind: 'replace', id: run.id, base: run.base, node: { ...strip(run), text: 'This clause was replaced.' } }] });
     expect(r.landed).toBe('card');
     const cards = await lane.call<Array<{ title: string; perEditButtons: number }>>('rail');
     expect(cards.map((c) => c.title)).toEqual(['Edited a paragraph']);
@@ -65,7 +65,7 @@ describe('the review rail and undo routing in the real editor', () => {
     const tid = await at(['sections', 3, 'blocks', 10, 'blocks', 0]);
     const t = (await read([tid]))[tid];
     const rowsBefore = t.rows.length;
-    const r = await dispatch('write', { intent: 'Remove a line.', scope: { ids: [t.rows[2].id] }, changes: [{ kind: 'delete', id: t.rows[2].id, base: t.rows[2].base }] });
+    const r = await dispatch('write', { intent: 'Remove a line.', changes: [{ kind: 'delete', id: t.rows[2].id, base: t.rows[2].base }] });
     expect(r.landed).toBe('card');
     const committed = await settled();
     const cards = await lane.call<Array<{ title: string; perEditButtons: number }>>('rail');
@@ -89,7 +89,7 @@ describe('the review rail and undo routing in the real editor', () => {
     await fresh();
     const tid = await at(['sections', 3, 'blocks', 10, 'blocks', 0]);
     const t = (await read([tid]))[tid];
-    await dispatch('write', { intent: 'Remove a line.', scope: { ids: [t.rows[2].id] }, changes: [{ kind: 'delete', id: t.rows[2].id, base: t.rows[2].base }] });
+    await dispatch('write', { intent: 'Remove a line.', changes: [{ kind: 'delete', id: t.rows[2].id, base: t.rows[2].base }] });
     const place = await lane.call<number>('viewerScroll', 2400);
     expect(place).toBeGreaterThan(1000);
     await lane.call('clickCard', 0, 'Accept');
@@ -106,10 +106,9 @@ describe('the review rail and undo routing in the real editor', () => {
     const style = n[pid].style;
     const r = await dispatch('write', {
       intent: 'Start a new page with a note.',
-      scope: { ids: [sid] },
       changes: [
-        { kind: 'insert_after', anchor: pid, container: sec.shape, node: { kind: 'paragraph', id: 'tmp:p1', style, inlines: [{ kind: 'run', text: '\f' }] } },
-        { kind: 'insert_after', anchor: 'tmp:p1', container: sec.shape, node: { kind: 'paragraph', style, inlines: [{ kind: 'run', text: 'A note on its own page.' }] } }
+        { kind: 'insert_after', anchor: pid, node: { kind: 'paragraph', id: 'tmp:p1', style, inlines: [{ kind: 'run', text: '\f' }] } },
+        { kind: 'insert_after', anchor: 'tmp:p1', node: { kind: 'paragraph', style, inlines: [{ kind: 'run', text: 'A note on its own page.' }] } }
       ]
     });
     if (!r.ok) throw new Error(JSON.stringify(r).slice(0, 800));
@@ -152,7 +151,7 @@ describe('the review rail and undo routing in the real editor', () => {
     const sid = await at(['sections', 2]);
     const sec = (await read([sid]))[sid];
     const p = sec.blocks.find((b: any) => b.kind === 'paragraph' && b.inlines?.length);
-    const r2 = await dispatch('write', { intent: 'Add a note.', scope: { ids: [] }, changes: [{ kind: 'insert_after', anchor: p.id, container: sec.shape, node: { kind: 'paragraph', style: p.style, inlines: [{ kind: 'run', text: 'A later note.' }] } }] });
+    const r2 = await dispatch('write', { intent: 'Add a note.', changes: [{ kind: 'insert_after', anchor: p.id, node: { kind: 'paragraph', style: p.style, inlines: [{ kind: 'run', text: 'A later note.' }] } }] });
     if (!r2.ok) throw new Error(JSON.stringify(r2).slice(0, 600));
     const cards = await lane.call<Array<{ title: string }>>('rail');
     const column = cards.findIndex((c) => c.title === 'Added a column');
@@ -174,11 +173,9 @@ describe('the review rail and undo routing in the real editor', () => {
     const fresh_ = (v: any): any => (Array.isArray(v) ? v.map(fresh_) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(strip(v)).filter(([k]) => k !== 'id').map(([k, x]) => [k, fresh_(x)])) : v);
     const r = await dispatch('write', {
       intent: 'Add an Umbrella section.',
-      scope: { ids: [] },
       changes: [{
         kind: 'insert_after',
         anchor: sid,
-        container: root.shape,
         node: {
           kind: 'section',
           style: s.style,
@@ -219,7 +216,7 @@ describe('the review rail and undo routing in the real editor', () => {
     const aid = await at(['sections', 0, 'blocks', 3]);
     const sid = await at(['sections', 0]);
     const n = await read([cid, sid]);
-    const r = await dispatch('write', { intent: 'Move the property premium table to the front.', scope: { ids: [cid] }, changes: [{ kind: 'move', id: cid, shape: n[cid].shape, anchor: aid, position: 'after', container: n[sid].shape }] });
+    const r = await dispatch('write', { intent: 'Move the property premium table to the front.', changes: [{ kind: 'move', id: cid, anchor: aid, position: 'after' }] });
     expect(r.ok).toBe(true);
     // a reload: the document as saved, opened again, with no engine snapshot behind it
     await lane.call('open', await settled());
@@ -235,7 +232,7 @@ describe('the review rail and undo routing in the real editor', () => {
     const pre = await fresh();
     const tid = await at(['sections', 3, 'blocks', 10, 'blocks', 0]);
     const t = (await read([tid]))[tid];
-    await dispatch('write', { intent: 'Remove a line.', scope: { ids: [t.rows[2].id] }, changes: [{ kind: 'delete', id: t.rows[2].id, base: t.rows[2].base }] });
+    await dispatch('write', { intent: 'Remove a line.', changes: [{ kind: 'delete', id: t.rows[2].id, base: t.rows[2].base }] });
     await lane.call('clickToolbar', 'Undo');
     expect(await settled()).toBe(pre);
     await lane.call('clickToolbar', 'Redo');
@@ -249,7 +246,7 @@ describe('the review rail and undo routing in the real editor', () => {
     const formulas = Object.values(nodes).filter((n: any) => n.kind === 'control' && typeof n.binding?.expr === 'string') as any[];
     const control = formulas.find((n) => formulas.filter((m) => m.binding.name === n.binding.name).length === 1);
     const expr = `mul(${control.binding.expr},1)`;
-    await dispatch('write', { intent: 'Write the formula out.', scope: { ids: [control.id] }, changes: [{ kind: 'replace', id: control.id, base: control.base, node: { ...strip(control), binding: { ...control.binding, expr } } }] });
+    await dispatch('write', { intent: 'Write the formula out.', changes: [{ kind: 'replace', id: control.id, base: control.base, node: { ...strip(control), binding: { ...control.binding, expr } } }] });
     const cards = await lane.call<Array<{ title: string; perEditButtons: number }>>('rail');
     expect(cards).toEqual([{ title: 'Edited a field', perEditButtons: 0 }]);
     await lane.call('clickCard', 0, 'Accept');

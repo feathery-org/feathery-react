@@ -56,10 +56,10 @@ describe('table format writes land', () => {
     const { base } = (await dispatch('read', { ids, formats: 'all' })).formats[entry.id];
     const change =
       via === 'rows'
-        ? { scope: { ids }, target: { ids, shape: Object.fromEntries(rows.map((r) => [r.id, r.shape])) } }
-        : { scope: { ids: [], formats: [entry] }, target: { formatId: entry.id, base, referrers: 2 } };
+        ? { target: { ids } }
+        : { target: { formatId: entry.id, base, referrers: 2 } };
 
-    const write = await dispatch('write', { intent: 'even rows', scope: change.scope, changes: [{ kind: 'set', target: change.target, props }] });
+    const write = await dispatch('write', { intent: 'even rows', changes: [{ kind: 'set', target: change.target, props }] });
 
     expect(write).toMatchObject({ ok: true, committed: true });
     const landed = expect.objectContaining({ ...before, ...props });
@@ -81,9 +81,8 @@ describe('table format writes land', () => {
 
     const write = await dispatch('write', {
       intent: 'add a location column',
-      scope: { ids: lastCells },
       formats: { 'tmp:auto': { preferredWidthType: 'Auto', columnSpan: 1, rowSpan: 1 } },
-      changes: rows.map((r, i) => ({ kind: 'insert_after', anchor: lastCells[i], container: r.shape, node: newCell(i ? 'Main Street' : 'Location') }))
+      changes: rows.map((r, i) => ({ kind: 'insert_after', anchor: lastCells[i], node: newCell(i ? 'Main Street' : 'Location') }))
     });
 
     expect(write).toMatchObject({ ok: true, committed: true });
@@ -115,9 +114,8 @@ describe('table format writes land', () => {
 
     const write = await dispatch('write', {
       intent: 'add a location column',
-      scope: { ids: lastCells },
       formats: { 'tmp:auto': { preferredWidthType: 'Auto', columnSpan: 1, rowSpan: 1 } },
-      changes: rows.map((r, i) => ({ kind: 'insert_after', anchor: lastCells[i], container: r.shape, node: newCell(i ? 'Main Street' : '') }))
+      changes: rows.map((r, i) => ({ kind: 'insert_after', anchor: lastCells[i], node: newCell(i ? 'Main Street' : '') }))
     });
 
     expect(write).toMatchObject({ ok: true, committed: true });

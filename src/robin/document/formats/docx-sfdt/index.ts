@@ -30,7 +30,14 @@ import { orphanedDependents } from './invariants/formulas';
 import { controlShape } from './invariants/identity';
 import { styleReferences } from './invariants/references';
 import { listStyles } from './lists';
-import { belowBlocks, detail, features, listLabel, ownText } from './outline';
+import {
+  belowBlocks,
+  detail,
+  features,
+  listLabel,
+  ownText,
+  searchText
+} from './outline';
 import {
   NORMALIZATIONS,
   UNDO_NORMALIZATIONS,
@@ -77,6 +84,7 @@ export const docxPack: Pack = {
   },
   outline: { defaultDepth: 3, belowBlocks, detail, listLabel },
   text: ownText,
+  searchText,
   features,
   annotate: (view) => tocAnnotations(view, bindingAnnotations(view.nf)),
   properties: {

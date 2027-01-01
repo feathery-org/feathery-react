@@ -2,7 +2,6 @@
 // the form instance so the form's `liveDocument` accessor reaches it.
 import {
   EditorFacts,
-  journalFor,
   lazySession,
   mountDocument,
   registerCardResolver,
@@ -44,7 +43,6 @@ export function createRobinSession(
   editor: LiveEditor,
   envelopeId: string,
   editorId?: string,
-  journal?: SessionOptions['journal'],
   onActivity?: () => void
 ): DocumentSession {
   return new DocumentSession({
@@ -52,7 +50,6 @@ export function createRobinSession(
     host: createHost(editor),
     target: { type: 'envelope', id: envelopeId },
     ...(editorId ? { editorId } : {}),
-    ...(journal ? { journal } : {}),
     ...robinMarks(editor, onActivity)
   });
 }
@@ -97,13 +94,8 @@ export function mountRobinDocument({
   let unroute = () => {};
   let guard: { activity(): void; dispose(): void } | null = null;
   const mounted = lazySession(newEditorId(), (editorId) => {
-    // the form session's journal: a resent write finds its record after a remount
-    const session = createRobinSession(
-      editor,
-      envelopeId,
-      editorId,
-      journalFor(formKey),
-      () => guard?.activity()
+    const session = createRobinSession(editor, envelopeId, editorId, () =>
+      guard?.activity()
     );
     // the turn mark clears itself if the form's settle signal never comes
     guard = settleTurnWhenIdle(editor, session);

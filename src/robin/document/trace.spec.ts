@@ -8,13 +8,12 @@ const ticking = (steps: number[]) => {
 
 const write = parseVerbInput('write', {
   intent: 'Two inserts and a set.',
-  scope: { ids: ['n1', 'n2'], bulk: [{ find: { kind: 'para' }, total: 3 }] },
   changes: [
-    { kind: 'insert_after', anchor: 'n1', container: 'c', node: { text: 'a' } },
-    { kind: 'insert_after', anchor: 'n2', container: 'c', node: { text: 'b' } },
+    { kind: 'insert_after', anchor: 'n1', node: { text: 'a' } },
+    { kind: 'insert_after', anchor: 'n2', node: { text: 'b' } },
     {
       kind: 'set',
-      target: { find: { kind: 'para' }, total: 3, shape: 's' },
+      target: { find: { kind: 'para' }, total: 3 },
       props: { bold: true }
     }
   ]
@@ -30,7 +29,7 @@ describe('trace', () => {
       .requested((write as { value: WriteInput }).value)
       .verified('passed', [
         { name: 'envelope', pass: true },
-        { name: 'scope', pass: true }
+        { name: 'base-hashes', pass: true }
       ])
       .committed('committed', ['splice'], 9)
       .proof({
@@ -42,21 +41,15 @@ describe('trace', () => {
       })
       .build();
     expect(t).toEqual({
-      protocolVersion: 2,
+      protocolVersion: 3,
       format: 'toy-format',
       turnId: 'turn-1',
-      requested: {
-        changes: 3,
-        kinds: { insert_after: 2, set: 1 },
-        scopeIds: 2,
-        bulk: 1,
-        formats: 0
-      },
+      requested: { changes: 3, kinds: { insert_after: 2, set: 1 } },
       verified: {
         outcome: 'passed',
         checks: [
           { name: 'envelope', pass: true },
-          { name: 'scope', pass: true }
+          { name: 'base-hashes', pass: true }
         ],
         ms: 11
       },

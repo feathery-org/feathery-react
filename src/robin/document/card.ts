@@ -18,7 +18,7 @@
  */
 import type { DocumentView, Pack } from './pack';
 import type { NfNode } from './tree';
-import type { TreeDiff } from './verifier/scope';
+import type { TreeDiff } from './diff';
 
 type Verb = 'Added' | 'Moved' | 'Edited' | 'Formatted' | 'Removed';
 const ORDER: Verb[] = ['Added', 'Moved', 'Edited', 'Formatted', 'Removed'];
