@@ -65,7 +65,7 @@ describe('pack invariants', () => {
     expect(invariants(run({ changes: [{ kind: 'insert_after', anchor: 'n119', node: { kind: 'paragraph', inlines: [] } }] }))).toEqual(['verified']);
   });
 
-  it('control: a table, row, or cell missing or with empty children (including an unexpanded stub) is refused', () => {
+  it('control: a table, row, cell, or new section missing or with empty children (including an unexpanded stub) is refused', () => {
     const cellId = arr<NfNode>(node('n58').cells)[0].id;
     const cases: Array<Record<string, unknown>> = [
       { kind: 'insert_after', anchor: 'n119', node: { kind: 'table' } },
@@ -74,7 +74,9 @@ describe('pack invariants', () => {
       { kind: 'insert_after', anchor: 'n58', node: { kind: 'row', cells: [] } },
       { kind: 'insert_after', anchor: 'n58', node: { id: 'n58', base: b('n58'), shape: 'deadbeef', kind: 'row' } },
       { kind: 'insert_after', anchor: cellId, node: { kind: 'cell' } },
-      { kind: 'insert_after', anchor: cellId, node: { kind: 'cell', blocks: [] } }
+      { kind: 'insert_after', anchor: cellId, node: { kind: 'cell', blocks: [] } },
+      { kind: 'insert_after', anchor: 'n1', node: { kind: 'section' } },
+      { kind: 'insert_after', anchor: 'n1', node: { kind: 'section', blocks: [] } }
     ];
     for (const change of cases)
       expect(invariants(run({ changes: [change as never] }))).toContain('control');

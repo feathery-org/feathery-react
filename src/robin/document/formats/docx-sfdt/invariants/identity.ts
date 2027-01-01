@@ -1,7 +1,8 @@
 /**
  * Structural identity: a content control holds what its place requires (inlines inside a
- * paragraph, blocks among blocks), a paragraph holds inlines, and a table, row, or cell holds at
- * least one row, cell, or block, so the editor never opens a container it would drop or fail on
+ * paragraph, blocks among blocks), a paragraph holds inlines, and a table, row, cell, or new
+ * section holds at least one row, cell, or block, so the editor never opens a container it would
+ * drop or fail on
  */
 import type { Invariant } from '../../../pack';
 import type { NfNode } from '../../../tree';
@@ -35,7 +36,12 @@ export const controlShape: Invariant = {
       .map((id) => after.get(id))
       .filter(
         (n): n is NfNode =>
-          !!n && missingContent(n, after.placement(n.id)?.key ?? '')
+          !!n &&
+          (missingContent(n, after.placement(n.id)?.key ?? '') ||
+            // Emptying an existing section lands as a tracked deletion
+            (n.kind === KIND.section &&
+              created.has(n.id) &&
+              !(n.blocks as unknown[] | undefined)?.length))
       );
     if (!bad.length) return [];
     return [
@@ -45,7 +51,7 @@ export const controlShape: Invariant = {
           .map((n) => n.id)
           .join(
             ', '
-          )} hold the wrong content for their place: a control inside a paragraph holds inlines, a control among blocks holds blocks, a paragraph holds inlines (empty when it has none), and a table, row, or cell holds at least one row, cell, or block.`,
+          )} hold the wrong content for their place: a control inside a paragraph holds inlines, a control among blocks holds blocks, a paragraph holds inlines (empty when it has none), and a table, row, cell, or new section holds at least one row, cell, or block.`,
         bad.map((n) => ({ id: n.id })),
         ['control']
       )
