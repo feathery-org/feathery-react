@@ -55,6 +55,7 @@ describe('ColorPickerField', () => {
       // Out of flow, it would open over the label when the element is a column.
       expect((await getColorDisplay()).nextElementSibling).toHaveStyle({
         position: 'relative',
+        width: '0px',
         height: '0px'
       });
     });
