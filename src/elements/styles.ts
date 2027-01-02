@@ -1348,24 +1348,27 @@ export default class ResponsiveStyles {
       return isSet(unit) ? { flexShrink: 1 } : {};
     });
     // The box can grow in height as more options are selected, so its height
-    // is a floor rather than fixed. Listed under the padding keys too, so a
-    // mobile padding override puts this floor back over applyInputBoxMinHeight's.
-    const heightKeys = ['height', 'height_unit', ...gateKeys];
-    this.apply('sub-fc', heightKeys, (h: any, unit: any) => {
-      if (unit !== '%') {
-        return { minHeight: `${h}${unit}`, flexGrow: 0, height: 'auto' };
+    // is a floor rather than fixed. It shares applyInputBoxMinHeight's keys so
+    // that on mobile neither floor is emitted without the other.
+    this.apply(
+      'sub-fc',
+      VERTICAL_PLACEMENT_KEYS,
+      (_: any, h: any, unit: any) => {
+        if (unit !== '%') {
+          return { minHeight: `${h}${unit}`, flexGrow: 0, height: 'auto' };
+        }
+        // In the column, the box fills what the label leaves rather than the
+        // whole element. A percentage would measure the box from the
+        // element's top, so a label made it that much too tall and dropped
+        // everything centred in it -- chips, placeholder, chevron -- by half
+        // of the label.
+        return {
+          minHeight: `${DEFAULT_MIN_SIZE}px`,
+          flexGrow: 1,
+          height: 'auto'
+        };
       }
-      // In the column, the box fills what the label leaves rather than the
-      // whole element. A percentage would measure the box from the
-      // element's top, so a label made it that much too tall and dropped
-      // everything centred in it -- chips, placeholder, chevron -- by half
-      // of the label.
-      return {
-        minHeight: `${DEFAULT_MIN_SIZE}px`,
-        flexGrow: 1,
-        height: 'auto'
-      };
-    });
+    );
   }
 
   // dropdown_multi's chips are laid out by react-select's value container, so

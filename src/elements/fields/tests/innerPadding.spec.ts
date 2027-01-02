@@ -2169,6 +2169,14 @@ describe('a mobile alignment override can return a field to the default', () => 
     }
   );
 
+  it('keeps a multiselect tall when mobile only moves its side padding', () => {
+    const base = { ...untouched(), ...SIZED, inner_padding_top: 40 };
+    const mobile = { inner_padding_left: 12 };
+    const block = mobileBlock('dropdown_multi', 'sub-fc', base, mobile);
+
+    expect(block).not.toHaveProperty('minHeight');
+  });
+
   it('re-centres multiselect chips a desktop alignment moved', () => {
     const block = mobileBlock(
       'dropdown_multi',
