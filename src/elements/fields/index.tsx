@@ -206,6 +206,11 @@ export const preloadStepFields = (
 
 const Fields = { ...preloadableFields };
 
+// A slider's height sizes its round handle, where a % would stretch it across
+// the form. 15px is the theme default.
+const sliderHandleSize = (height: any, unit: any): [any, any] =>
+  unit === '%' ? [15, 'px'] : [height, unit];
+
 const justifyContentTextAlignMap = {
   'flex-start': 'left',
   center: 'center',
@@ -553,11 +558,11 @@ export function applyFieldStyles(field: any, styles: any) {
     case 'slider':
       styles.addTargets('handle', 'track');
       styles.apply('handle', ['height', 'height_unit'], (a: any, b: any) => {
-        const value = `${a}${b}`;
+        const [size, unit] = sliderHandleSize(a, b);
         return {
-          height: value,
-          width: value,
-          marginTop: `-${Math.max(a - 4, 0) / 2}${b}`
+          height: `${size}${unit}`,
+          width: `${size}${unit}`,
+          marginTop: `-${Math.max(size - 4, 0) / 2}${unit}`
         };
       });
       styles.applyColor('handle', 'background_color', 'backgroundColor');
@@ -566,8 +571,8 @@ export function applyFieldStyles(field: any, styles: any) {
       styles.applyBoxShadow('handle');
       styles.applyColor('track', 'background_color', 'backgroundColor');
       styles.apply('field', ['height', 'height_unit'], (a: any, b: any) => {
-        const value = `${a / 2 - 6}${b}`;
-        return { marginBottom: value };
+        const [size, unit] = sliderHandleSize(a, b);
+        return { marginBottom: `${size / 2 - 6}${unit}` };
       });
       break;
     case 'payment_method':
@@ -674,9 +679,12 @@ export function applyFieldStyles(field: any, styles: any) {
   // percentage height brings a floor of its own to merge with.
   if (INPUT_BOX_FIELDS.includes(type) || type === MULTISELECT_FIELD)
     styles.applyInputBoxMinHeight(type);
-  // Not the multiselect: it keeps block layout until the theme sets padding or
-  // alignment, and restacking it here would shift untouched chips.
-  if (INPUT_BOX_FIELDS.includes(type)) styles.applyInputBoxLabelFlow();
+  // The multiselect is not here: applyMultiselectLayout does this for it.
+  if ([...INPUT_BOX_FIELDS, 'audio_recording', 'payment_method'].includes(type))
+    styles.applyLabelFlow('sub-fc');
+  else if (type === 'button_group')
+    styles.applyLabelFlow('bc', 'horizontal_align');
+  else if (type === 'hex_color') styles.applyLabelFlow('field');
   return styles;
 }
 

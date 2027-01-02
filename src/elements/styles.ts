@@ -1316,47 +1316,57 @@ export default class ResponsiveStyles {
   // element, with flex-start keeping the label the shrink-to-fit box it is in
   // normal flow, and flexShrink: 0 letting wrapped chips overflow a capped
   // element rather than be compressed across its bottom border -- but only
-  // once the theme moves the padding or alignment. Untouched forms keep
-  // master's plain block layout, its label-overflow behavior deliberately
-  // included: restructuring them would shift chips that asked for nothing.
+  // once the theme moves the padding or alignment, or sets a % height. Other
+  // forms keep plain block layout: restructuring them would shift chips that
+  // asked for nothing.
   applyMultiselectLayout() {
     const gateKeys = [...INNER_PADDING_KEYS, CONTENT_VERTICAL_ALIGN];
     // One direction only. The restructure is keyed on the theme having spoken at
     // all, and a mobile pass cannot see fewer keys than the desktop one -- an
     // override the builder deleted resolves back to the desktop value, not to
     // undefined -- so an element restructured on desktop stays restructured
-    // across the breakpoint, and there is no return path to emit neutrals for.
-    this.apply('fc', gateKeys, (t: any, r: any, b: any, l: any, align: any) =>
-      isSet(t, r, b, l, align)
-        ? {
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'flex-start'
-          }
-        : {}
-    );
-    this.apply(
-      'sub-fc',
-      gateKeys,
-      (t: any, r: any, b: any, l: any, align: any) =>
-        isSet(t, r, b, l, align) ? { flexShrink: 0 } : {}
-    );
+    // across the breakpoint. A % height is different: without the column its
+    // label pushes the box over whatever comes next, and a mobile px height can
+    // undo it, so the other units emit neutrals.
+    const columnKeys = ['height_unit', ...gateKeys];
+    const inColumn = (unit: any, ...gate: any[]) =>
+      unit === '%' || isSet(...gate);
+    this.apply('fc', columnKeys, (unit: any, ...gate: any[]) => {
+      if (inColumn(unit, ...gate)) {
+        return {
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'flex-start'
+        };
+      }
+      return isSet(unit)
+        ? { display: 'block', flexDirection: 'row', alignItems: 'normal' }
+        : {};
+    });
+    this.apply('sub-fc', columnKeys, (unit: any, ...gate: any[]) => {
+      if (inColumn(unit, ...gate)) return { flexShrink: 0 };
+      return isSet(unit) ? { flexShrink: 1 } : {};
+    });
     // The box can grow in height as more options are selected, so its height
-    // is a floor rather than fixed.
+    // is a floor rather than fixed. It shares applyInputBoxMinHeight's keys so
+    // that on mobile neither floor is emitted without the other.
     this.apply(
       'sub-fc',
-      ['height', 'height_unit', ...gateKeys],
-      (h: any, unit: any, t: any, r: any, b: any, l: any, align: any) => {
-        if (unit !== '%') return { minHeight: `${h}${unit}` };
-        const minHeight = `${DEFAULT_MIN_SIZE}px`;
+      VERTICAL_PLACEMENT_KEYS,
+      (_: any, h: any, unit: any) => {
+        if (unit !== '%') {
+          return { minHeight: `${h}${unit}`, flexGrow: 0, height: 'auto' };
+        }
         // In the column, the box fills what the label leaves rather than the
         // whole element. A percentage would measure the box from the
         // element's top, so a label made it that much too tall and dropped
         // everything centred in it -- chips, placeholder, chevron -- by half
         // of the label.
-        return isSet(t, r, b, l, align)
-          ? { minHeight, flexGrow: 1, height: 'auto' }
-          : { minHeight, height: '100%', flexGrow: 0 };
+        return {
+          minHeight: `${DEFAULT_MIN_SIZE}px`,
+          flexGrow: 1,
+          height: 'auto'
+        };
       }
     );
   }
@@ -1711,18 +1721,30 @@ export default class ResponsiveStyles {
     );
   }
 
-  // Fits a %-height input box into the room its label leaves, so it cannot
-  // hang out of the cell. Input-box types only: others lay out 'fc' as a row.
-  applyInputBoxLabelFlow() {
+  // Fits a %-height box into the room its label leaves, so it cannot hang out of
+  // the cell. Only for types that stack the label above one box: others lay out
+  // 'fc' as a row. labelAlign names the style that places the label, if any.
+  applyLabelFlow(target: string, labelAlign?: string) {
     // Non-% units emit neutrals, not nothing, so a mobile px override can take
     // the box back off the flex path; see RESET SEMANTICS.
-    this.apply('fc', 'height_unit', (unit: any) => {
-      if (!isSet(unit)) return {};
-      return unit === '%'
-        ? { display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }
-        : { display: 'block', flexDirection: 'row', alignItems: 'normal' };
-    });
-    this.apply('sub-fc', 'height_unit', (unit: any) => {
+    this.apply(
+      'fc',
+      labelAlign ? ['height_unit', labelAlign] : ['height_unit'],
+      (unit: any, align: any) => {
+        if (!isSet(unit)) return {};
+        return unit === '%'
+          ? {
+              display: 'flex',
+              flexDirection: 'column',
+              // The spacing values (space-between etc.) only place the options.
+              alignItems: ['center', 'flex-end'].includes(align)
+                ? align
+                : 'flex-start'
+            }
+          : { display: 'block', flexDirection: 'row', alignItems: 'normal' };
+      }
+    );
+    this.apply(target, 'height_unit', (unit: any) => {
       if (!isSet(unit)) return {};
       // Basis auto, not 0: under a Fit container `height: 100%` falls back to
       // auto, and a 0 basis would collapse the cell's intrinsic height.

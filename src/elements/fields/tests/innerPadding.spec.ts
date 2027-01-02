@@ -1369,29 +1369,21 @@ describe('input box minimum height', () => {
     ).toBe('39.2px');
   });
 
-  it('fills what a label leaves once the padding or alignment moves', () => {
+  it('fills what a label leaves at a percentage height', () => {
     // A percentage measures the box from the element's top, so a label above
-    // it made the box that much too tall -- and dropped the chips, the
-    // placeholder and the chevron centred in it by half the label. The fix
-    // needs the element restructured into a column, so it is spent only when
-    // the theme moves the padding or alignment.
+    // it made the box that much too tall -- pushing it over the next field, and
+    // dropping the chips, the placeholder and the chevron centred in it by half
+    // the label.
     const PERCENT = { height: 100, height_unit: '%', font_size: 16 };
-    const moved = boxTarget(
-      'dropdown_multi',
-      untouched({ ...PERCENT, inner_padding_top: 20 })
-    );
-
-    // 'auto' is the initial height, so the box is sized by flexGrow alone.
-    expect(moved.height).toBe('auto');
-    expect(moved.flexGrow).toBe(1);
-
-    // Untouched, the box keeps master's whole-element percentage, label
-    // overflow deliberately included.
-    const legacy = boxTarget('dropdown_multi', untouched(PERCENT));
-
-    expect(legacy.height).toBe('100%');
-    // 0 is the initial flex-grow, so the percentage height governs.
-    expect(legacy.flexGrow).toBe(0);
+    [{}, { inner_padding_top: 20 }].forEach((moved) => {
+      const box = boxTarget(
+        'dropdown_multi',
+        untouched({ ...PERCENT, ...moved })
+      );
+      // 'auto' is the initial height, so the box is sized by flexGrow alone.
+      expect(box.height).toBe('auto');
+      expect(box.flexGrow).toBe(1);
+    });
   });
 });
 
@@ -1429,16 +1421,14 @@ describe('an untouched theme emits no inner spacing at all', () => {
   });
 
   it('leaves a multiselect in the block layout it always had', () => {
-    // The column restructure exists for a moved padding or alignment. Emitted
-    // for an untouched theme it would change where existing labels and chips
-    // render, so the element keeps the plain block it renders as today.
+    // The column restructure exists for a moved padding or alignment, or a
+    // percentage height. Emitted for any other theme it would change where
+    // existing labels and chips render, so the element keeps the plain block.
     const styles = targets('dropdown_multi', untouched(SIZED));
     const fc = styles.getTarget('fc', true);
 
-    expect(fc).not.toHaveProperty('display');
-    expect(fc).not.toHaveProperty('flexDirection');
-    expect(fc).not.toHaveProperty('alignItems');
-    expect(styles.getTarget('sub-fc', true)).not.toHaveProperty('flexShrink');
+    expect(fc.display).toBe('block');
+    expect(styles.getTarget('sub-fc', true).flexGrow).toBe(0);
   });
 
   it('leaves the placeholder to the anchors the component declares', () => {
@@ -2162,6 +2152,29 @@ describe('a mobile alignment override can return a field to the default', () => 
         { inner_padding_top: 6 }
       ).minHeight
     ).toBe('50px');
+  });
+
+  it.each([
+    ['pixel', SIZED, '60px'],
+    ['percentage', { ...SIZED, height: 100, height_unit: '%' }, '50px']
+  ])(
+    'lets a lowered padding shrink a multiselect with a %s height',
+    (_, size, floor) => {
+      const base = { ...untouched(), ...size, inner_padding_top: 40 };
+      const mobile = { inner_padding_top: 6 };
+
+      expect(
+        mobileBlock('dropdown_multi', 'sub-fc', base, mobile).minHeight
+      ).toBe(floor);
+    }
+  );
+
+  it('keeps a multiselect tall when mobile only moves its side padding', () => {
+    const base = { ...untouched(), ...SIZED, inner_padding_top: 40 };
+    const mobile = { inner_padding_left: 12 };
+    const block = mobileBlock('dropdown_multi', 'sub-fc', base, mobile);
+
+    expect(block).not.toHaveProperty('minHeight');
   });
 
   it('re-centres multiselect chips a desktop alignment moved', () => {

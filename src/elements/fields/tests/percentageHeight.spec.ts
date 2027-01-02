@@ -75,6 +75,87 @@ describe('a percentage-height input box', () => {
   });
 });
 
+// The box these types draw below the label is not always 'sub-fc'.
+const LABELLED_BOXES: [string, string][] = [
+  ['audio_recording', 'sub-fc'],
+  ['button_group', 'bc'],
+  ['dropdown_multi', 'sub-fc'],
+  ['hex_color', 'field'],
+  ['payment_method', 'sub-fc']
+];
+
+describe('a percentage height on other fields with a label above one box', () => {
+  it.each(LABELLED_BOXES)('leaves %s room for its label', (type, target) => {
+    const t = targets(type, PCT);
+    expect(t.getTarget('fc', true)).toEqual(
+      expect.objectContaining({ display: 'flex', flexDirection: 'column' })
+    );
+    const box = t.getTarget(target, true);
+    expect(box.minHeight).toBe('50px');
+    if (type === 'dropdown_multi') {
+      // Its box grows with the chips, so it may not shrink below them.
+      expect(box).toEqual(
+        expect.objectContaining({ flexGrow: 1, flexShrink: 0, height: 'auto' })
+      );
+    } else {
+      expect(box).toEqual(
+        expect.objectContaining({ flex: '1 1 auto', alignSelf: 'stretch' })
+      );
+    }
+  });
+
+  it.each(LABELLED_BOXES)(
+    'lets a mobile pixel height take %s back off the flex path',
+    (type, target) => {
+      const t = targets(type, PCT, { mobileStyles: PX });
+      const key = `@media (max-width: ${DEFAULT_MOBILE_BREAKPOINT}px)`;
+      expect((t.getTarget('fc') as any)[key]).toEqual(
+        expect.objectContaining({ display: 'block', flexDirection: 'row' })
+      );
+      const box = (t.getTarget(target) as any)[key];
+      expect(type === 'dropdown_multi' ? box.flexGrow : box.flex).toBe(
+        type === 'dropdown_multi' ? 0 : '0 1 auto'
+      );
+    }
+  );
+
+  it.each(LABELLED_BOXES)(
+    'puts %s on the flex path when only mobile is a percentage',
+    (type, target) => {
+      const t = targets(type, PX, { mobileStyles: PCT });
+      const key = `@media (max-width: ${DEFAULT_MOBILE_BREAKPOINT}px)`;
+      expect((t.getTarget('fc') as any)[key]).toEqual(
+        expect.objectContaining({ display: 'flex', flexDirection: 'column' })
+      );
+      const box = (t.getTarget(target) as any)[key];
+      expect(type === 'dropdown_multi' ? box.flexGrow : box.flex).toBe(
+        type === 'dropdown_multi' ? 1 : '1 1 auto'
+      );
+    }
+  );
+
+  // The spacing values place the options, and align-items does not accept them.
+  it.each([
+    ['center', 'center'],
+    ['flex-end', 'flex-end'],
+    ['flex-start', 'flex-start'],
+    ['space-between', 'flex-start'],
+    ['space-around', 'flex-start'],
+    ['space-evenly', 'flex-start']
+  ])('aligns the label for a %s button group', (align, label) => {
+    const t = targets('button_group', { ...PCT, horizontal_align: align });
+    expect(t.getTarget('fc', true).alignItems).toBe(label);
+  });
+
+  it('keeps a slider handle round instead of stretching it', () => {
+    const t = targets('slider', PCT);
+    expect(t.getTarget('handle', true)).toEqual(
+      expect.objectContaining({ height: '15px', width: '15px' })
+    );
+    expect(t.getTarget('field', true).marginBottom).toBe('1.5px');
+  });
+});
+
 describe('what a percentage height must not disturb', () => {
   it.each([
     ['pixel', PX],
@@ -94,6 +175,15 @@ describe('what a percentage height must not disturb', () => {
     }
   );
 
+  it.each(LABELLED_BOXES)('keeps %s in the block layout', (type) => {
+    [PX, FIT].forEach((styles) => {
+      expect(targets(type, styles).getTarget('fc', true).display).toBe('block');
+    });
+    expect(targets(type, {}).getTarget('fc', true)).not.toHaveProperty(
+      'display'
+    );
+  });
+
   it('emits nothing at all when no height unit is stored', () => {
     const t = targets('text_field', {});
     expect(t.getTarget('sub-fc', true)).not.toHaveProperty('flex');
@@ -103,7 +193,7 @@ describe('what a percentage height must not disturb', () => {
   // The rule is about a label stacked above a box. Other field types spend
   // 'fc' differently -- a checkbox lays it out as an inline row -- so a column
   // there would restack them.
-  it.each(['checkbox', 'select', 'multiselect', 'button_group', 'file_upload'])(
+  it.each(['checkbox', 'select', 'multiselect', 'file_upload'])(
     'leaves %s alone',
     (type) => {
       const t = targets(type, PCT);

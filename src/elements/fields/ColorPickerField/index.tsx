@@ -62,7 +62,12 @@ function ColorPickerField({
       {showPicker ? (
         <div
           css={{
-            position: 'absolute',
+            // In flow but taking no room, so the picker opens just below the
+            // swatch whether the element is a block or a column
+            // (applyLabelFlow), and never widens a narrow one.
+            position: 'relative',
+            width: 0,
+            height: 0,
             zIndex: FORM_Z_INDEX + 1
           }}
         >

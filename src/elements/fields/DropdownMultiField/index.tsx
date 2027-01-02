@@ -303,8 +303,9 @@ export default function DropdownMultiField({
         height: '100%',
         position: 'relative',
         pointerEvents: editMode ? 'none' : 'auto',
-        // A moved padding or alignment turns the element into a column here
-        // (applyMultiselectLayout); untouched forms keep this block layout.
+        // A moved padding or alignment, or a % height, turns the element into a
+        // column here (applyMultiselectLayout); other forms keep this block
+        // layout.
         ...responsiveStyles.getTarget('fc')
       }}
       {...elementProps}
