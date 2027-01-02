@@ -1348,8 +1348,10 @@ export default class ResponsiveStyles {
       return isSet(unit) ? { flexShrink: 1 } : {};
     });
     // The box can grow in height as more options are selected, so its height
-    // is a floor rather than fixed.
-    this.apply('sub-fc', ['height', 'height_unit'], (h: any, unit: any) => {
+    // is a floor rather than fixed. Listed under the padding keys too, so a
+    // mobile padding override puts this floor back over applyInputBoxMinHeight's.
+    const heightKeys = ['height', 'height_unit', ...gateKeys];
+    this.apply('sub-fc', heightKeys, (h: any, unit: any) => {
       if (unit !== '%') {
         return { minHeight: `${h}${unit}`, flexGrow: 0, height: 'auto' };
       }

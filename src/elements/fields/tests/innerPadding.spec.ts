@@ -2154,6 +2154,21 @@ describe('a mobile alignment override can return a field to the default', () => 
     ).toBe('50px');
   });
 
+  it.each([
+    ['pixel', SIZED, '60px'],
+    ['percentage', { ...SIZED, height: 100, height_unit: '%' }, '50px']
+  ])(
+    'lets a lowered padding shrink a multiselect with a %s height',
+    (_, size, floor) => {
+      const base = { ...untouched(), ...size, inner_padding_top: 40 };
+      const mobile = { inner_padding_top: 6 };
+
+      expect(
+        mobileBlock('dropdown_multi', 'sub-fc', base, mobile).minHeight
+      ).toBe(floor);
+    }
+  );
+
   it('re-centres multiselect chips a desktop alignment moved', () => {
     const block = mobileBlock(
       'dropdown_multi',
