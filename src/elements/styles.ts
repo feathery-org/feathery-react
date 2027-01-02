@@ -1711,18 +1711,27 @@ export default class ResponsiveStyles {
     );
   }
 
-  // Fits a %-height input box into the room its label leaves, so it cannot
-  // hang out of the cell. Input-box types only: others lay out 'fc' as a row.
-  applyInputBoxLabelFlow() {
+  // Fits a %-height box into the room its label leaves, so it cannot hang out of
+  // the cell. Only for types that stack the label above one box: others lay out
+  // 'fc' as a row. labelAlign names the style that places the label, if any.
+  applyLabelFlow(target: string, labelAlign?: string) {
     // Non-% units emit neutrals, not nothing, so a mobile px override can take
     // the box back off the flex path; see RESET SEMANTICS.
-    this.apply('fc', 'height_unit', (unit: any) => {
-      if (!isSet(unit)) return {};
-      return unit === '%'
-        ? { display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }
-        : { display: 'block', flexDirection: 'row', alignItems: 'normal' };
-    });
-    this.apply('sub-fc', 'height_unit', (unit: any) => {
+    this.apply(
+      'fc',
+      labelAlign ? ['height_unit', labelAlign] : ['height_unit'],
+      (unit: any, align: any) => {
+        if (!isSet(unit)) return {};
+        return unit === '%'
+          ? {
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: align || 'flex-start'
+            }
+          : { display: 'block', flexDirection: 'row', alignItems: 'normal' };
+      }
+    );
+    this.apply(target, 'height_unit', (unit: any) => {
       if (!isSet(unit)) return {};
       // Basis auto, not 0: under a Fit container `height: 100%` falls back to
       // auto, and a 0 basis would collapse the cell's intrinsic height.
