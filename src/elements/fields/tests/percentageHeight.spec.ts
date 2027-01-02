@@ -79,6 +79,7 @@ describe('a percentage-height input box', () => {
 const LABELLED_BOXES: [string, string][] = [
   ['audio_recording', 'sub-fc'],
   ['button_group', 'bc'],
+  ['dropdown_multi', 'sub-fc'],
   ['hex_color', 'field'],
   ['payment_method', 'sub-fc']
 ];
@@ -91,9 +92,16 @@ describe('a percentage height on other fields with a label above one box', () =>
     );
     const box = t.getTarget(target, true);
     expect(box.minHeight).toBe('50px');
-    expect(box).toEqual(
-      expect.objectContaining({ flex: '1 1 auto', alignSelf: 'stretch' })
-    );
+    if (type === 'dropdown_multi') {
+      // Its box grows with the chips, so it may not shrink below them.
+      expect(box).toEqual(
+        expect.objectContaining({ flexGrow: 1, flexShrink: 0, height: 'auto' })
+      );
+    } else {
+      expect(box).toEqual(
+        expect.objectContaining({ flex: '1 1 auto', alignSelf: 'stretch' })
+      );
+    }
   });
 
   it.each(LABELLED_BOXES)(
@@ -105,7 +113,9 @@ describe('a percentage height on other fields with a label above one box', () =>
         expect.objectContaining({ display: 'block', flexDirection: 'row' })
       );
       const box = (t.getTarget(target) as any)[key];
-      expect(box.flex).toBe('0 1 auto');
+      expect(type === 'dropdown_multi' ? box.flexGrow : box.flex).toBe(
+        type === 'dropdown_multi' ? 0 : '0 1 auto'
+      );
     }
   );
 

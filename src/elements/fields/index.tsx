@@ -679,8 +679,7 @@ export function applyFieldStyles(field: any, styles: any) {
   // percentage height brings a floor of its own to merge with.
   if (INPUT_BOX_FIELDS.includes(type) || type === MULTISELECT_FIELD)
     styles.applyInputBoxMinHeight(type);
-  // Not the multiselect: it keeps block layout until the theme sets padding or
-  // alignment, and restacking it here would shift untouched chips.
+  // The multiselect is not here: applyMultiselectLayout does this for it.
   if (INPUT_BOX_FIELDS.includes(type)) styles.applyLabelFlow('sub-fc');
   else if (type === 'button_group')
     styles.applyLabelFlow('bc', 'horizontal_align');
