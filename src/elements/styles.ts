@@ -1733,7 +1733,10 @@ export default class ResponsiveStyles {
           ? {
               display: 'flex',
               flexDirection: 'column',
-              alignItems: align || 'flex-start'
+              // The spacing values (space-between etc.) only place the options.
+              alignItems: ['center', 'flex-end'].includes(align)
+                ? align
+                : 'flex-start'
             }
           : { display: 'block', flexDirection: 'row', alignItems: 'normal' };
       }

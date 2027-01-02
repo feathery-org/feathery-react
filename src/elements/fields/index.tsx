@@ -680,12 +680,11 @@ export function applyFieldStyles(field: any, styles: any) {
   if (INPUT_BOX_FIELDS.includes(type) || type === MULTISELECT_FIELD)
     styles.applyInputBoxMinHeight(type);
   // The multiselect is not here: applyMultiselectLayout does this for it.
-  if (INPUT_BOX_FIELDS.includes(type)) styles.applyLabelFlow('sub-fc');
+  if ([...INPUT_BOX_FIELDS, 'audio_recording', 'payment_method'].includes(type))
+    styles.applyLabelFlow('sub-fc');
   else if (type === 'button_group')
     styles.applyLabelFlow('bc', 'horizontal_align');
   else if (type === 'hex_color') styles.applyLabelFlow('field');
-  else if (['audio_recording', 'payment_method'].includes(type))
-    styles.applyLabelFlow('sub-fc');
   return styles;
 }
 

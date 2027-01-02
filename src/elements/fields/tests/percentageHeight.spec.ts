@@ -119,9 +119,32 @@ describe('a percentage height on other fields with a label above one box', () =>
     }
   );
 
-  it('keeps the label where horizontal alignment puts it', () => {
-    const t = targets('button_group', { ...PCT, horizontal_align: 'center' });
-    expect(t.getTarget('fc', true).alignItems).toBe('center');
+  it.each(LABELLED_BOXES)(
+    'puts %s on the flex path when only mobile is a percentage',
+    (type, target) => {
+      const t = targets(type, PX, { mobileStyles: PCT });
+      const key = `@media (max-width: ${DEFAULT_MOBILE_BREAKPOINT}px)`;
+      expect((t.getTarget('fc') as any)[key]).toEqual(
+        expect.objectContaining({ display: 'flex', flexDirection: 'column' })
+      );
+      const box = (t.getTarget(target) as any)[key];
+      expect(type === 'dropdown_multi' ? box.flexGrow : box.flex).toBe(
+        type === 'dropdown_multi' ? 1 : '1 1 auto'
+      );
+    }
+  );
+
+  // The spacing values place the options, and align-items does not accept them.
+  it.each([
+    ['center', 'center'],
+    ['flex-end', 'flex-end'],
+    ['flex-start', 'flex-start'],
+    ['space-between', 'flex-start'],
+    ['space-around', 'flex-start'],
+    ['space-evenly', 'flex-start']
+  ])('aligns the label for a %s button group', (align, label) => {
+    const t = targets('button_group', { ...PCT, horizontal_align: align });
+    expect(t.getTarget('fc', true).alignItems).toBe(label);
   });
 
   it('keeps a slider handle round instead of stretching it', () => {
@@ -151,6 +174,15 @@ describe('what a percentage height must not disturb', () => {
       );
     }
   );
+
+  it.each(LABELLED_BOXES)('keeps %s in the block layout', (type) => {
+    [PX, FIT].forEach((styles) => {
+      expect(targets(type, styles).getTarget('fc', true).display).toBe('block');
+    });
+    expect(targets(type, {}).getTarget('fc', true)).not.toHaveProperty(
+      'display'
+    );
+  });
 
   it('emits nothing at all when no height unit is stored', () => {
     const t = targets('text_field', {});
